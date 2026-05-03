@@ -1,0 +1,45 @@
+package com.example.signupbackend.entity;
+
+import com.fasterxml.jackson.annotation.JsonFormat;
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+@Data
+public class Event {
+    private Long id;
+    private String name;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private LocalDate date;
+    
+    private String location;
+    private String status;
+    private String auditStatus;
+    private String host;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime signupStart;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime signupEnd;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime gameStart;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime gameEnd;
+    
+    private String contact;
+    private Long creatorId;
+    private String creatorName;
+    private Long organizerId;
+    private String organizerNickname;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime createdAt;
+    
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime updatedAt;
+}

@@ -1,0 +1,182 @@
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: 'http://localhost:8080/api',
+  timeout: 10000,
+  headers: {
+    'Content-Type': 'application/json'
+  }
+})
+
+api.interceptors.request.use(
+  config => {
+    const token = localStorage.getItem('token')
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
+    return config
+  },
+  error => {
+    return Promise.reject(error)
+  }
+)
+
+api.interceptors.response.use(
+  response => {
+    const res = response.data
+    if (res.code !== 200) {
+      console.error('API错误:', res.message)
+      return Promise.reject(res)
+    }
+    return res
+  },
+  error => {
+    console.error('网络错误:', error)
+    let errorMessage = '网络连接失败，请检查网络设置'
+    if (error.response) {
+      const status = error.response.status
+      switch (status) {
+        case 401:
+          errorMessage = '未授权，请重新登录'
+          break
+        case 403:
+          errorMessage = '权限不足，无法访问'
+          break
+        case 404:
+          errorMessage = '请求的资源不存在'
+          break
+        case 500:
+          errorMessage = '服务器内部错误'
+          break
+        default:
+          errorMessage = `请求失败 (${status})`
+      }
+    } else if (error.request) {
+      errorMessage = '服务器无响应，请稍后再试'
+    }
+    return Promise.reject({ message: errorMessage, original: error })
+  }
+)
+
+export const userApi = {
+  login: (data) => api.post('/user/login', data),
+  getList: () => api.get('/user/list'),
+  getDetail: (id) => api.get(`/user/detail/${id}`),
+  create: (data) => api.post('/user/create', data),
+  update: (data) => api.put('/user/update', data),
+  updateInfo: (data) => api.put('/user/update-info', data),
+  delete: (id) => api.delete(`/user/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/user/delete-batch', { data: ids }),
+  resetPassword: (id, password) => api.put(`/user/reset-password/${id}`, { password })
+}
+
+export const eventApi = {
+  getList: () => api.get('/event/list'),
+  getAllList: () => api.get('/event/list/all'),
+  getMyEvents: () => api.get('/event/my-events'),
+  getDetail: (id) => api.get(`/event/detail/${id}`),
+  getListWithPage: (params) => api.get('/event/list/page', { params }),
+  getOrganizers: () => api.get('/event/organizers'),
+  create: (data) => api.post('/event/create', data),
+  update: (data) => api.put('/event/update', data),
+  updateStatus: (id, status) => api.put(`/event/update-status/${id}`, { status }),
+  audit: (id, auditStatus) => api.put(`/event/audit/${id}`, { auditStatus }),
+  delete: (id) => api.delete(`/event/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/event/delete-batch', { data: ids })
+}
+
+export const signupApi = {
+  getList: () => api.get('/signup/list'),
+  getMySignups: () => api.get('/signup/my-signups'),
+  create: (data) => api.post('/signup/create', data),
+  update: (data) => api.put('/signup/update', data),
+  getDetail: (id) => api.get(`/signup/detail/${id}`),
+  getByEventId: (eventId) => api.get(`/signup/event/${eventId}`),
+  getByUnitId: (unitId) => api.get(`/signup/unit/${unitId}`),
+  getByUserId: (userId) => api.get(`/signup/user/${userId}`),
+  delete: (id) => api.delete(`/signup/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/signup/delete-batch', { data: ids }),
+  approveBatch: (ids) => api.put('/signup/approve-batch', ids),
+  rejectBatch: (ids) => api.put('/signup/reject-batch', ids),
+  audit: (id, status) => api.put(`/signup/audit/${id}`, { status }),
+  getFullInfoByEventId: (eventId) => api.get(`/signup/full-info/${eventId}`)
+}
+
+export const signupDetailApi = {
+  getList: () => api.get('/signup-detail/list'),
+  getFullList: () => api.get('/signup-detail/full-list'),
+  getDetail: (id) => api.get(`/signup-detail/detail/${id}`),
+  getBySignupId: (signupId) => api.get('/signup-detail/list', { params: { signupId } }),
+  create: (data) => api.post('/signup-detail/create', data),
+  update: (data) => api.put('/signup-detail/update', data),
+  delete: (id) => api.delete(`/signup-detail/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/signup-detail/delete-batch', { data: ids })
+}
+
+export const signupCoachApi = {
+  getList: () => api.get('/signup-coach/list'),
+  getBySignupId: (signupId) => api.get('/signup-coach/list', { params: { signupId } }),
+  create: (data) => api.post('/signup-coach/create', data),
+  update: (data) => api.put('/signup-coach/update', data),
+  delete: (id) => api.delete(`/signup-coach/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/signup-coach/delete-batch', { data: ids })
+}
+
+export const unitApi = {
+  getList: () => api.get('/unit/list'),
+  getDetail: (id) => api.get(`/unit/detail/${id}`),
+  create: (data) => api.post('/unit/create', data),
+  update: (data) => api.put('/unit/update', data),
+  delete: (id) => api.delete(`/unit/delete/${id}`)
+}
+
+export const athleteApi = {
+  getList: (params = {}) => api.get('/athlete/list', { params }),
+  getDetail: (id) => api.get(`/athlete/detail/${id}`),
+  create: (data) => api.post('/athlete/create', data),
+  update: (data) => api.put('/athlete/update', data),
+  delete: (id) => api.delete(`/athlete/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/athlete/delete-batch', { data: ids }),
+  batchCreate: (data) => api.post('/athlete/batch-create', data)
+}
+
+export const coachApi = {
+  getList: (params = {}) => api.get('/coach/list', { params }),
+  create: (data) => api.post('/coach/create', data),
+  update: (data) => api.put('/coach/update', data),
+  delete: (id) => api.delete(`/coach/delete/${id}`)
+}
+
+export const leaderApi = {
+  getList: (params = {}) => api.get('/leader/list', { params }),
+  create: (data) => api.post('/leader/create', data),
+  update: (data) => api.put('/leader/update', data),
+  delete: (id) => api.delete(`/leader/delete/${id}`)
+}
+
+export const contestApi = {
+  getList: (eventId) => api.get('/contest/list', { params: { eventId } }),
+  getDetail: (id) => api.get(`/contest/detail/${id}`),
+  create: (data) => api.post('/contest/create', data),
+  createBatch: (data) => api.post('/contest/create-batch', data),
+  update: (data) => api.put('/contest/update', data),
+  delete: (id) => api.delete(`/contest/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/contest/delete-batch', { data: ids })
+}
+
+export const contestGroupApi = {
+  getList: (params = {}) => api.get('/contest-group/list', { params }),
+  getDetail: (id) => api.get(`/contest-group/detail/${id}`),
+  create: (data) => api.post('/contest-group/create', data),
+  createBatch: (data) => api.post('/contest-group/create-batch', data),
+  update: (data) => api.put('/contest-group/update', data),
+  delete: (id) => api.delete(`/contest-group/delete/${id}`),
+  deleteBatch: (ids) => api.delete('/contest-group/delete-batch', { data: ids })
+}
+
+export const schedulerApi = {
+  getList: () => api.get('/schedulers/list'),
+  getNames: () => api.get('/schedulers/names')
+}
+
+export default api

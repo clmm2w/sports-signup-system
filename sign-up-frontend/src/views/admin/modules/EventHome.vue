@@ -1,0 +1,1948 @@
+<script setup>
+import { computed, ref, onMounted } from 'vue'
+import { useToast } from '../../../composables/useToast'
+import { useAuth } from '../../../composables/useAuth'
+import { useSignupExport } from '../../../composables/useSignupExport'
+import { eventApi, contestGroupApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
+import configTemplate from '../../../assets/files/竞赛项目模板.xlsx?url'
+
+const { showToast } = useToast()
+const { currentUser } = useAuth()
+const { exportSingleEvent } = useSignupExport()
+
+const loading = ref(false)
+const adminEventList = ref([])
+const adminEventSearch = ref('')
+const adminEventSelectedId = ref(null)
+const adminContestGroups = ref([])
+const adminContestOpenKeys = ref(new Set())
+
+const adminEventOptions = computed(() => {
+  const word = adminEventSearch.value.trim().toLowerCase()
+  if (!word) return adminEventList.value
+  return adminEventList.value.filter((item) => item.name.toLowerCase().includes(word))
+})
+
+const adminSelectedEvent = computed(() => {
+  return adminEventList.value.find((item) => item.id === adminEventSelectedId.value) || adminEventList.value[0] || null
+})
+
+async function loadEvents() {
+  loading.value = true
+  try {
+    const res = await eventApi.getList()
+    adminEventList.value = res.data || []
+    if (adminEventList.value.length > 0) {
+      adminEventSelectedId.value = adminEventList.value[0].id
+      await loadContestGroups(adminEventSelectedId.value)
+    }
+  } catch (error) {
+    console.error('加载赛事列表失败:', error)
+    showToast('加载赛事列表失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadContestGroups(eventId) {
+  try {
+    console.log('开始加载组别数据, eventId:', eventId)
+    const [groupRes, contestRes] = await Promise.all([
+      contestGroupApi.getList({ eventId }),
+      contestApi.getList(eventId)
+    ])
+    console.log('groupRes:', groupRes)
+    console.log('contestRes:', contestRes)
+
+    const groups = groupRes.data || []
+    const contestMap = new Map()
+    const contestInfoMap = new Map()
+    ;(contestRes.data || []).forEach(c => {
+      contestMap.set(String(c.id), c.name)
+      contestInfoMap.set(String(c.id), c)
+    })
+
+    const contestGroups = new Map()
+
+    groups.forEach(group => {
+      const contestId = String(group.contestId)
+      const contestName = contestMap.get(contestId) || '竞技'
+      const contestInfo = contestInfoMap.get(contestId)
+
+      if (!contestGroups.has(contestName)) {
+        contestGroups.set(contestName, {
+          key: `contest-${contestId}`,
+          title: contestName,
+          contestId: contestInfo?.id,
+          rows: []
+        })
+      }
+
+      const contestGroup = contestGroups.get(contestName)
+      const existingRow = contestGroup.rows.find(r => r.name === group.name && r.years === (group.years || '-'))
+
+      if (existingRow) {
+        if (group.maleItems && !existingRow.male.includes(group.maleItems)) {
+          existingRow.male = existingRow.male ? existingRow.male + '，' + group.maleItems : group.maleItems
+        }
+        if (group.femaleItems && !existingRow.female.includes(group.femaleItems)) {
+          existingRow.female = existingRow.female ? existingRow.female + '，' + group.femaleItems : group.femaleItems
+        }
+      } else {
+        contestGroup.rows.push({
+          id: group.id,
+          name: group.name,
+          years: group.years || '-',
+          male: group.maleItems || '',
+          female: group.femaleItems || ''
+        })
+      }
+    })
+
+    adminContestGroups.value = Array.from(contestGroups.values())
+    console.log('最终处理后的组别数据:', adminContestGroups.value)
+    if (adminContestGroups.value.length > 0) {
+      adminContestOpenKeys.value = new Set(adminContestGroups.value.map((g) => g.key))
+    }
+  } catch (error) {
+    console.error('加载组别列表失败:', error)
+    showToast('加载组别列表失败: ' + (error.message || '未知错误'), 'error')
+    adminContestGroups.value = []
+  }
+}
+
+async function chooseAdminEvent() {
+  if (adminEventSelectedId.value) {
+    await loadContestGroups(adminEventSelectedId.value)
+  }
+}
+
+async function searchAdminEvent() {
+  if (!adminEventOptions.value.length) {
+    showToast('未找到匹配赛事', 'error')
+    return
+  }
+  adminEventSelectedId.value = adminEventOptions.value[0].id
+  adminEventSearch.value = adminEventOptions.value[0].name
+  await loadContestGroups(adminEventSelectedId.value)
+}
+
+function isAdminContestOpen(key) {
+  return adminContestOpenKeys.value.has(key)
+}
+
+function toggleAdminContest(key) {
+  const next = new Set(adminContestOpenKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  adminContestOpenKeys.value = next
+}
+
+async function adminDownloadSignup() {
+  await exportSingleEvent(
+    adminEventSelectedId.value,
+    adminSelectedEvent.value,
+    (id) => signupApi.getFullInfoByEventId(id),
+    showToast
+  )
+}
+
+function adminDownloadConfigTemplate() {
+  const link = document.createElement('a')
+  link.href = configTemplate
+  link.download = '竞赛项目模板.xlsx'
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  showToast('配置模板下载成功', 'success')
+}
+
+function adminGenerateData() {
+  showToast('生成数据功能已触发', 'success')
+}
+
+async function deleteContestGroup(groupId, groupName) {
+  if (!groupId) {
+    showToast('组别信息不完整，无法删除', 'error')
+    return
+  }
+
+  const confirmed = confirm(`确定要删除组别"${groupName}"吗？此操作不可恢复。`)
+  if (!confirmed) return
+
+  loading.value = true
+  try {
+    await contestGroupApi.delete(groupId)
+    showToast('删除成功', 'success')
+    await loadContestGroups(adminEventSelectedId.value)
+  } catch (error) {
+    console.error('删除组别失败:', error)
+    showToast('删除失败，请重试', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function deleteContest(contestId, contestName) {
+  if (!contestId) {
+    showToast('竞赛项目信息不完整，无法删除', 'error')
+    return
+  }
+
+  const confirmed = confirm(`确定要删除竞赛项目"${contestName}"吗？此操作将同时删除该竞赛下的所有组别，且不可恢复。`)
+  if (!confirmed) return
+
+  loading.value = true
+  try {
+    await contestApi.delete(contestId)
+    showToast('删除成功', 'success')
+    await loadContestGroups(adminEventSelectedId.value)
+  } catch (error) {
+    console.error('删除竞赛项目失败:', error)
+    showToast('删除失败，请重试', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openAdminConfigImport() {
+  const input = document.getElementById('admin-config-upload')
+  input?.click()
+}
+
+async function onAdminConfigImportChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    event.target.value = ''
+    return
+  }
+
+  loading.value = true
+  try {
+    const arrayBuffer = await file.arrayBuffer()
+    const workbook = XLSX.read(arrayBuffer, { type: 'array' })
+    const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
+    const jsonData = XLSX.utils.sheet_to_json(firstSheet)
+
+    console.log('=== Excel解析完整信息:')
+    console.log('1. 解析后的总行数:', jsonData.length)
+    console.log('2. 所有行数据:', jsonData)
+    
+    if (jsonData.length > 0) {
+      console.log('3. 第一行列名:', Object.keys(jsonData[0]))
+    }
+
+    const contestMap = new Map()
+    const mergedGroups = new Map()
+
+    const formatDate = (excelDate) => {
+      if (!excelDate) return null
+      if (typeof excelDate === 'string') {
+        return excelDate.trim()
+      }
+      const date = XLSX.SSF.parse_date_code(excelDate)
+      if (date) {
+        const d = new Date(date.y, date.m - 1, date.d)
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+      }
+      return null
+    }
+
+    for (let i = 0; i < jsonData.length; i++) {
+      const row = jsonData[i]
+      console.log('处理第 ' + (i + 1) + ' 行数据:', row)
+      
+      const contestName = row['竞赛项目'] || row['项目'] || row['竞赛'] || row['项目名称'] || ''
+      
+      if (!contestName.trim()) continue
+      
+      console.log('找到竞赛项目: ' + contestName)
+      
+      if (!contestMap.has(contestName)) {
+        contestMap.set(contestName, {
+          name: contestName,
+          eventId: adminEventSelectedId.value
+        })
+      }
+
+      const groupName = row['组别'] || row['组'] || row['组名'] || row['项目组别'] || ''
+      if (!groupName.trim()) continue
+
+      const startAgeDate = row['开始年龄段']
+      const endAgeDate = row['结束年龄段']
+      const startDate = formatDate(startAgeDate)
+      const endDate = formatDate(endAgeDate)
+      const yearsText = startDate && endDate ? (startDate + ' 至 ' + endDate) : '-'
+      
+      const levelName = row['级别名称'] || row['项目级别'] || ''
+      const projectLevel = row['项目级别'] || row['级别名称'] || ''
+      
+      const mergeKey = contestName + '|' + groupName + '|' + yearsText
+      
+      if (!mergedGroups.has(mergeKey)) {
+        mergedGroups.set(mergeKey, {
+          contestName: contestName,
+          groupName: groupName,
+          years: yearsText,
+          maleItems: '',
+          femaleItems: ''
+        })
+      }
+      
+      const existingGroup = mergedGroups.get(mergeKey)
+      
+      if (projectLevel.includes('男')) {
+        if (levelName && !existingGroup.maleItems.includes(levelName)) {
+          if (existingGroup.maleItems) {
+            existingGroup.maleItems += ',' + levelName
+          } else {
+            existingGroup.maleItems = levelName
+          }
+        }
+      } else if (projectLevel.includes('女')) {
+        if (levelName && !existingGroup.femaleItems.includes(levelName)) {
+          if (existingGroup.femaleItems) {
+            existingGroup.femaleItems += ',' + levelName
+          } else {
+            existingGroup.femaleItems = levelName
+          }
+        }
+      } else if (projectLevel === '不分性别' || projectLevel === '混合') {
+        if (levelName && !existingGroup.maleItems.includes(levelName)) {
+          existingGroup.maleItems = existingGroup.maleItems ? (existingGroup.maleItems + ',' + levelName) : levelName
+        }
+        if (levelName && !existingGroup.femaleItems.includes(levelName)) {
+          existingGroup.femaleItems = existingGroup.femaleItems ? (existingGroup.femaleItems + ',' + levelName) : levelName
+        }
+      }
+    }
+
+    const groupRows = Array.from(mergedGroups.values())
+    
+    console.log('收集到的竞赛项目:', Array.from(contestMap.keys()))
+    console.log('合并后的组:', groupRows)
+
+    if (contestMap.size === 0) {
+      showToast('未找到竞赛项目数据，请检查Excel格式', 'error')
+      loading.value = false
+      event.target.value = ''
+      return
+    }
+
+    const contestsToCreate = Array.from(contestMap.values())
+    console.log('准备创建竞赛项目:', contestsToCreate)
+    const contestRes = await contestApi.createBatch(contestsToCreate)
+    const savedContests = contestRes.data || []
+    console.log('保存的竞赛项目:', savedContests)
+
+    const savedContestMap = new Map()
+    for (const contest of savedContests) {
+      savedContestMap.set(contest.name, contest.id)
+    }
+
+    const groupsToCreate = []
+    for (const row of groupRows) {
+      const contestId = savedContestMap.get(row.contestName)
+      if (!contestId) continue
+      groupsToCreate.push({
+        name: row.groupName,
+        contestId: contestId,
+        eventId: adminEventSelectedId.value,
+        years: row.years,
+        maleItems: row.maleItems,
+        femaleItems: row.femaleItems
+      })
+    }
+
+    if (groupsToCreate.length > 0) {
+      console.log('准备创建组别:', groupsToCreate)
+      await contestGroupApi.createBatch(groupsToCreate)
+    }
+
+    showToast('成功导入 ' + savedContests.length + ' 个竞赛项目，' + groupsToCreate.length + ' 个组别', 'success')
+
+    await loadContestGroups(adminEventSelectedId.value)
+  } catch (error) {
+    console.error('导入失败:', error)
+    showToast('导入失败: ' + (error.message || '未知错误'), 'error')
+  } finally {
+    loading.value = false
+    event.target.value = ''
+  }
+}
+
+const showAdminSignupModal = ref(false)
+const adminCurrentStep = ref(1)
+const showAddMemberModal = ref(false)
+const addMemberRole = ref('')
+const addMemberForm = ref({
+  name: '',
+  idCard: '',
+  phone: ''
+})
+const showSelectAthleteModal = ref(false)
+const selectedAthletes = ref([])
+
+const adminUnits = ref([])
+const adminSelectedUnit = ref(null)
+const adminHeadCoaches = ref([])
+const adminAssistantCoaches = ref([])
+const adminLeaders = ref([])
+const adminStaff = ref([])
+const adminAthletes = ref([])
+const adminRegisteredAthletes = ref([])
+const adminAthleteTypes = ['个人', '团体', '混双']
+const adminSelectedAthleteType = ref('个人')
+const adminSelectedAthletePair = ref('')
+const adminAthletePairs = []
+const adminSelectedContest = ref('')
+const adminContests = []
+const adminSignupContestGroups = ref([])
+const adminSignupContests = ref([])
+const adminAthleteSelections = ref({})
+
+function getAthleteSelection(athleteId) {
+  return adminAthleteSelections.value[athleteId] || { contestId: '', groupId: '', levelName: '' }
+}
+
+function setAthleteSelection(athleteId, key, value) {
+  if (!adminAthleteSelections.value[athleteId]) {
+    adminAthleteSelections.value[athleteId] = { contestId: '', groupId: '', levelName: '' }
+  }
+  adminAthleteSelections.value[athleteId][key] = value
+
+  if (key === 'contestId') {
+    adminAthleteSelections.value[athleteId].groupId = ''
+    adminAthleteSelections.value[athleteId].levelName = ''
+  } else if (key === 'groupId') {
+    adminAthleteSelections.value[athleteId].levelName = ''
+  }
+}
+
+function getContestsForAthlete() {
+  return adminSignupContests.value
+}
+
+function getGroupsForAthlete(athlete) {
+  const selection = getAthleteSelection(athlete.id)
+  if (!selection.contestId) return adminSignupContestGroups.value
+  return adminSignupContestGroups.value.filter(g => g.contestId === parseInt(selection.contestId))
+}
+
+function getLevelsForAthlete(athlete) {
+  const selection = getAthleteSelection(athlete.id)
+  if (!selection.groupId) return []
+
+  const group = adminSignupContestGroups.value.find(g => g.id === parseInt(selection.groupId))
+  if (!group) return []
+
+  const items = athlete.gender === '男' ? group.maleItems : group.femaleItems
+  return items ? items.split(',').map(item => item.trim()).filter(item => item) : []
+}
+
+async function loadUnits() {
+  try {
+    const res = await unitApi.getList()
+    adminUnits.value = res.data || []
+  } catch (error) {
+    console.error('加载单位列表失败:', error)
+    adminUnits.value = []
+  }
+}
+
+async function loadTeamMembersForUnit(unitId) {
+  try {
+    const res = await coachApi.getList({ unitId })
+    const members = res.data || []
+    adminHeadCoaches.value = members.filter(m => m.role === '主教练').map(m => ({ ...m, checked: false }))
+    adminAssistantCoaches.value = members.filter(m => m.role === '副教练').map(m => ({ ...m, checked: false }))
+    adminLeaders.value = members.filter(m => m.role === '领队').map(m => ({ ...m, checked: false }))
+    adminStaff.value = members.filter(m => m.role === '工作人员').map(m => ({ ...m, checked: false }))
+  } catch (error) {
+    console.error('加载带队成员失败:', error)
+  }
+}
+
+async function loadAthletesForUnit(unitId) {
+  try {
+    const res = await athleteApi.getList({ unitId })
+    adminAthletes.value = res.data || []
+  } catch (error) {
+    console.error('加载运动员失败:', error)
+  }
+}
+
+async function openAdminSignup() {
+  loadUnits()
+  if (adminEventSelectedId.value) {
+    try {
+      const [groupRes, contestRes] = await Promise.all([
+        contestGroupApi.getList({ eventId: adminEventSelectedId.value }),
+        contestApi.getList(adminEventSelectedId.value)
+      ])
+      adminSignupContestGroups.value = groupRes.data || []
+      adminSignupContests.value = contestRes.data || []
+    } catch (error) {
+      console.error('加载数据失败:', error)
+      adminSignupContestGroups.value = []
+      adminSignupContests.value = []
+    }
+  }
+  showAdminSignupModal.value = true
+  adminCurrentStep.value = 1
+}
+
+function closeAdminSignup() {
+  showAdminSignupModal.value = false
+  adminCurrentStep.value = 1
+  adminSelectedUnit.value = null
+}
+
+async function selectAdminUnit(unit) {
+  adminSelectedUnit.value = unit
+  await loadTeamMembersForUnit(unit.id)
+  await loadAthletesForUnit(unit.id)
+}
+
+function toggleAdminHeadCoach(coach) {
+  coach.checked = !coach.checked
+}
+
+function toggleAdminAssistantCoach(coach) {
+  coach.checked = !coach.checked
+}
+
+function toggleAdminLeader(leader) {
+  leader.checked = !leader.checked
+}
+
+function toggleAdminStaff(staff) {
+  staff.checked = !staff.checked
+}
+
+function openAddMemberModal(role) {
+  addMemberRole.value = role
+  addMemberForm.value = {
+    name: '',
+    idCard: '',
+    phone: ''
+  }
+  showAddMemberModal.value = true
+}
+
+function closeAddMemberModal() {
+  showAddMemberModal.value = false
+  addMemberRole.value = ''
+  addMemberForm.value = {
+    name: '',
+    idCard: '',
+    phone: ''
+  }
+}
+
+async function submitAddMember() {
+  if (!addMemberForm.value.name.trim()) {
+    showToast('请输入姓名', 'error')
+    return
+  }
+  
+  try {
+    const memberData = {
+      name: addMemberForm.value.name,
+      idCard: addMemberForm.value.idCard,
+      phone: addMemberForm.value.phone,
+      role: addMemberRole.value,
+      unitId: adminSelectedUnit.value.id
+    }
+    
+    await coachApi.create(memberData)
+    showToast('添加成功', 'success')
+    await loadTeamMembersForUnit(adminSelectedUnit.value.id)
+    closeAddMemberModal()
+  } catch (error) {
+    console.error('添加成员失败:', error)
+    showToast('添加失败，请重试', 'error')
+  }
+}
+
+function openSelectAthleteModal() {
+  selectedAthletes.value = adminRegisteredAthletes.value.map(a => a.id)
+  showSelectAthleteModal.value = true
+}
+
+function closeSelectAthleteModal() {
+  showSelectAthleteModal.value = false
+}
+
+function toggleSelectAthlete(athleteId) {
+  const index = selectedAthletes.value.indexOf(athleteId)
+  if (index > -1) {
+    selectedAthletes.value.splice(index, 1)
+  } else {
+    selectedAthletes.value.push(athleteId)
+  }
+}
+
+function toggleSelectAllAthletes() {
+  if (selectedAthletes.value.length === adminAthletes.value.length) {
+    selectedAthletes.value = []
+  } else {
+    selectedAthletes.value = adminAthletes.value.map(a => a.id)
+  }
+}
+
+function confirmSelectAthletes() {
+  adminRegisteredAthletes.value = adminAthletes.value.filter(a => selectedAthletes.value.includes(a.id))
+  closeSelectAthleteModal()
+}
+
+function deleteAdminRegisteredAthlete(id) {
+  adminRegisteredAthletes.value = adminRegisteredAthletes.value.filter(a => a.id !== id)
+}
+
+async function submitAdminSignup() {
+  if (!adminEventSelectedId.value || !adminSelectedUnit.value) {
+    showToast('请先选择赛事和单位', 'error')
+    return
+  }
+
+  if (!currentUser.value || !currentUser.value.id) {
+    showToast('请先登录', 'error')
+    return
+  }
+
+  loading.value = true
+  try {
+    const existingSignups = await signupApi.getByEventId(adminEventSelectedId.value)
+    const hasValidSignup = existingSignups.data?.some(s => 
+      s.unitId === adminSelectedUnit.value.id && s.status !== 'rejected'
+    )
+    
+    if (hasValidSignup) {
+      showToast('该单位已报名此赛事，无法重复报名', 'error')
+      loading.value = false
+      return
+    }
+
+    if (adminRegisteredAthletes.value.length === 0) {
+      showToast('请至少选择一个运动员', 'error')
+      loading.value = false
+      return
+    }
+
+    const signupData = {
+      eventId: adminEventSelectedId.value,
+      unitId: adminSelectedUnit.value.id,
+      userId: currentUser.value.id,
+      status: 'pending'
+    }
+
+    const signupRes = await signupApi.create(signupData)
+    const signupId = signupRes.data.id
+
+    const selectedCoaches = [
+      ...adminHeadCoaches.value.filter(c => c.checked),
+      ...adminAssistantCoaches.value.filter(c => c.checked),
+      ...adminLeaders.value.filter(c => c.checked),
+      ...adminStaff.value.filter(c => c.checked)
+    ]
+
+    for (const coach of selectedCoaches) {
+      await signupCoachApi.create({
+        signupId: signupId,
+        coachId: coach.id
+      })
+    }
+
+    for (const athlete of adminRegisteredAthletes.value) {
+      const selection = getAthleteSelection(athlete.id)
+      if (selection.groupId) {
+        await signupDetailApi.create({
+          signupId: signupId,
+          athleteId: athlete.id,
+          contestGroupId: parseInt(selection.groupId),
+          item: selection.levelName || ''
+        })
+      }
+    }
+
+    showToast('报名成功', 'success')
+    adminCurrentStep.value = 5
+  } catch (error) {
+    console.error('提交报名失败:', error)
+    showToast('报名失败，请重试', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+function adminNextStep() {
+  // 步骤1：选择单位
+  if (adminCurrentStep.value === 1) {
+    if (!adminSelectedUnit.value) {
+      showToast('请选择单位', 'error')
+      return
+    }
+  }
+
+  // 步骤2：录入领队及教练（可选，但建议至少选择一个）
+  if (adminCurrentStep.value === 2) {
+    const hasSelectedCoach = adminHeadCoaches.value.some(c => c.checked) ||
+      adminAssistantCoaches.value.some(c => c.checked) ||
+      adminLeaders.value.some(l => l.checked) ||
+      adminStaff.value.some(s => s.checked)
+    if (!hasSelectedCoach) {
+      const confirmed = confirm('您还没有选择任何带队成员，确定要继续吗？')
+      if (!confirmed) return
+    }
+  }
+
+  // 步骤3：选手报名 - 必须选择至少一个运动员且选择项目
+  if (adminCurrentStep.value === 3) {
+    if (adminRegisteredAthletes.value.length === 0) {
+      showToast('请至少选择一个运动员', 'error')
+      return
+    }
+
+    // 检查每个运动员是否都选择了项目
+    const allAthletesHaveSelection = adminRegisteredAthletes.value.every(athlete => {
+      const selection = getAthleteSelection(athlete.id)
+      return selection.contestId && selection.groupId && selection.levelName
+    })
+
+    if (!allAthletesHaveSelection) {
+      showToast('请为每个选择的运动员选择项目、组别和级别', 'error')
+      return
+    }
+  }
+
+  if (adminCurrentStep.value < 5) {
+    adminCurrentStep.value++
+  }
+}
+
+function adminPrevStep() {
+  if (adminCurrentStep.value > 1) {
+    adminCurrentStep.value--
+  }
+}
+
+onMounted(() => {
+  loadEvents()
+})
+</script>
+
+<template>
+  <div class="panel-card event-home-panel">
+    <section class="admin-event-top">
+      <p class="panel-kicker">赛事主页</p>
+      <div class="admin-event-picker">
+        <label>赛事名称</label>
+        <div class="admin-event-picker-main">
+          <input v-model="adminEventSearch" type="text" placeholder="请输入赛事名称" />
+          <button type="button" class="btn btn-primary" @click="searchAdminEvent">查询</button>
+          <select v-model="adminEventSelectedId" @change="chooseAdminEvent">
+            <option v-for="item in adminEventOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-event-hero">
+      <div class="admin-event-logo" aria-hidden="true">赛事图</div>
+      <h2>{{ adminSelectedEvent.name }}</h2>
+      <div class="admin-event-meta">
+        <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
+        <span>⌖ 赛事地址：{{ adminSelectedEvent.location }}</span>
+      </div>
+      <div class="admin-event-hero-actions">
+        <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
+        <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
+      </div>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-event-info-grid">
+      <article class="admin-event-info-panel">
+        <h3>组织机构</h3>
+        <div class="admin-field-grid">
+          <p class="label">主办单位</p>
+          <p class="value">{{ adminSelectedEvent.host || '-' }}</p>
+          <p class="label">承办单位</p>
+          <p class="value">{{ adminSelectedEvent.organizer || '-' }}</p>
+        </div>
+      </article>
+
+      <article class="admin-event-info-panel">
+        <h3>报名时间</h3>
+        <div class="admin-field-grid">
+          <p class="label">状态</p>
+          <p class="value">{{ adminSelectedEvent.status }}</p>
+          <p class="label">报名时间</p>
+          <p class="value">{{ adminSelectedEvent.signupStart }} - {{ adminSelectedEvent.signupEnd }}</p>
+          <p class="label">比赛时间</p>
+          <p class="value">{{ adminSelectedEvent.gameStart }} - {{ adminSelectedEvent.gameEnd }}</p>
+          <p class="label">联系方式</p>
+          <p class="value">{{ adminSelectedEvent.contact || '-' }}</p>
+        </div>
+      </article>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-contest-section">
+      <div class="admin-contest-head-row">
+        <h3 class="admin-section-title">竞技项目</h3>
+        <div class="admin-contest-actions">
+          <button type="button" class="btn btn-orange" @click="adminDownloadConfigTemplate">配置模板下载</button>
+          <input id="admin-config-upload" class="hidden-upload" type="file" accept=".xlsx,.xls,.csv,.json" @change="onAdminConfigImportChange" />
+          <button type="button" class="btn btn-primary" @click="openAdminConfigImport">导入配置</button>
+          <button type="button" class="btn btn-green" @click="adminGenerateData">生成数据</button>
+        </div>
+      </div>
+
+      <article v-for="group in adminContestGroups" :key="group.key" class="admin-contest-card">
+        <div class="admin-contest-header">
+          <button type="button" class="admin-contest-toggle" @click="toggleAdminContest(group.key)">
+            <span class="admin-triangle" :class="{ closed: !isAdminContestOpen(group.key) }">▼</span>
+            <span>{{ group.title }}</span>
+          </button>
+          <button type="button" class="admin-delete-contest-btn" @click="deleteContest(group.contestId, group.title)" title="删除整个竞赛项目">
+            删除
+          </button>
+        </div>
+
+        <div class="admin-contest-table" v-show="isAdminContestOpen(group.key)">
+          <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row">
+            <div class="admin-cell age">
+              <p class="admin-group-name">{{ row.name }}</p>
+              <p class="admin-group-years">({{ row.years }})</p>
+            </div>
+
+            <div class="admin-cell types">
+              <p class="admin-type-title">男子组</p>
+              <p class="admin-type-value">{{ row.male }}</p>
+            </div>
+
+            <div class="admin-cell types">
+              <p class="admin-type-title">女子组</p>
+              <p class="admin-type-value">{{ row.female }}</p>
+            </div>
+
+            <div class="admin-cell action">
+              <button type="button" class="admin-delete-group-btn" @click="deleteContestGroup(row.id, row.name)" title="删除组别">
+                删除
+              </button>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <div v-if="showAdminSignupModal" class="admin-modal-overlay" @click.self="closeAdminSignup">
+      <div class="admin-signup-modal">
+        <div class="admin-modal-header">
+          <h2>报名流程</h2>
+          <button type="button" class="admin-close-btn" @click="closeAdminSignup">×</button>
+        </div>
+
+        <div class="admin-progress-steps">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 1, completed: adminCurrentStep > 1 }">
+            <div class="admin-step-circle">1</div>
+            <div class="admin-step-label">选择单位</div>
+          </div>
+          <div class="admin-step-line" :class="{ active: adminCurrentStep > 1 }"></div>
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 2, completed: adminCurrentStep > 2 }">
+            <div class="admin-step-circle">2</div>
+            <div class="admin-step-label">录入领队及教练</div>
+          </div>
+          <div class="admin-step-line" :class="{ active: adminCurrentStep > 2 }"></div>
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 3, completed: adminCurrentStep > 3 }">
+            <div class="admin-step-circle">3</div>
+            <div class="admin-step-label">选手报名</div>
+          </div>
+          <div class="admin-step-line" :class="{ active: adminCurrentStep > 3 }"></div>
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 4, completed: adminCurrentStep > 4 }">
+            <div class="admin-step-circle">4</div>
+            <div class="admin-step-label">参赛选手</div>
+          </div>
+          <div class="admin-step-line" :class="{ active: adminCurrentStep > 4 }"></div>
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 5 }">
+            <div class="admin-step-circle">5</div>
+            <div class="admin-step-label">报名完成</div>
+          </div>
+        </div>
+
+        <div class="admin-modal-content">
+          <div v-if="adminCurrentStep === 1" class="admin-step-content">
+            <h3>选择单位</h3>
+            <div class="admin-unit-list">
+              <div
+                v-for="unit in adminUnits"
+                :key="unit.id"
+                class="admin-unit-item"
+                :class="{ selected: adminSelectedUnit?.id === unit.id }"
+                @click="selectAdminUnit(unit)"
+              >
+                <div class="admin-unit-info">
+                  <div class="admin-field">
+                    <span class="admin-field-label">名称</span>
+                    <span class="admin-field-value">{{ unit.name }}</span>
+                  </div>
+                  <div class="admin-field">
+                    <span class="admin-field-label">地区</span>
+                    <span class="admin-field-value">{{ unit.area || '-' }}</span>
+                  </div>
+                  <div class="admin-field">
+                    <span class="admin-field-label">类型</span>
+                    <span class="admin-field-value">{{ unit.type }}</span>
+                  </div>
+                </div>
+                <div class="admin-unit-check" v-if="adminSelectedUnit?.id === unit.id">✓</div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="adminCurrentStep === 2" class="admin-step-content">
+            <h3>选择带队成员</h3>
+            <div class="admin-member-section">
+              <div class="admin-section-header">
+                <span class="admin-section-title">主教练</span>
+                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
+                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('主教练')">添加成员</button> -->
+              </div>
+              <div class="admin-member-list">
+                <div v-for="coach in adminHeadCoaches" :key="coach.id" class="admin-member-item">
+                  <div class="admin-member-name">{{ coach.name }}</div>
+                  <input type="checkbox" :checked="coach.checked" @change="toggleAdminHeadCoach(coach)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-member-section">
+              <div class="admin-section-header">
+                <span class="admin-section-title">副教练</span>
+                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
+                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('副教练')">添加成员</button> -->
+              </div>
+              <div class="admin-member-list">
+                <div v-for="coach in adminAssistantCoaches" :key="coach.id" class="admin-member-item">
+                  <div class="admin-member-name">{{ coach.name }}</div>
+                  <input type="checkbox" :checked="coach.checked" @change="toggleAdminAssistantCoach(coach)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-member-section">
+              <div class="admin-section-header">
+                <span class="admin-section-title">领队</span>
+                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
+                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('领队')">添加成员</button> -->
+              </div>
+              <div class="admin-member-list">
+                <div v-for="leader in adminLeaders" :key="leader.id" class="admin-member-item">
+                  <div class="admin-member-name">{{ leader.name }}</div>
+                  <input type="checkbox" :checked="leader.checked" @change="toggleAdminLeader(leader)" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-member-section">
+              <div class="admin-section-header">
+                <span class="admin-section-title">工作人员</span>
+                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
+                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('工作人员')">添加成员</button> -->
+              </div>
+              <div class="admin-member-list">
+                <div v-for="staff in adminStaff" :key="staff.id" class="admin-member-item">
+                  <div class="admin-member-name">{{ staff.name }}</div>
+                  <input type="checkbox" :checked="staff.checked" @change="toggleAdminStaff(staff)" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="adminCurrentStep === 3" class="admin-step-content">
+            <div class="admin-athlete-type-tabs">
+              <button
+                class="admin-type-tab active"
+                @click="adminSelectedAthleteType = '个人'"
+              >
+                个人
+              </button>
+              <button
+                class="admin-type-tab disabled"
+                disabled
+              >
+                团体（未开放）
+              </button>
+              <button
+                class="admin-type-tab disabled"
+                disabled
+              >
+                混双（未开放）
+              </button>
+            </div>
+
+            <div class="admin-select-athlete-section">
+              <button type="button" class="btn btn-primary" @click="openSelectAthleteModal">选择运动员</button>
+            </div>
+
+            <h3>已选择的参赛人员</h3>
+            <div v-if="adminRegisteredAthletes.length === 0" class="admin-empty-state">
+              <p>暂无已选择的运动员，请点击上方按钮选择</p>
+            </div>
+            <div v-else class="admin-registered-athlete-list">
+              <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-athlete-item">
+                <div class="admin-athlete-info">
+                  <div class="admin-athlete-name">{{ athlete.name }}</div>
+                  <div class="admin-athlete-idcard">{{ athlete.idCard }}</div>
+                  <div class="admin-athlete-gender">性别：{{ athlete.gender === '男' ? '男' : (athlete.gender === '女' ? '女' : '未知') }}</div>
+                </div>
+                <div class="admin-athlete-actions">
+                  <select
+                    class="admin-athlete-select"
+                    :value="getAthleteSelection(athlete.id).contestId"
+                    @change="setAthleteSelection(athlete.id, 'contestId', $event.target.value)"
+                  >
+                    <option value="">选择项目名称</option>
+                    <option v-for="contest in getContestsForAthlete()" :key="contest.id" :value="contest.id">
+                      {{ contest.name }}
+                    </option>
+                  </select>
+                  <select
+                    class="admin-athlete-select"
+                    :value="getAthleteSelection(athlete.id).groupId"
+                    @change="setAthleteSelection(athlete.id, 'groupId', $event.target.value)"
+                  >
+                    <option value="">选择项目级别</option>
+                    <option v-for="group in getGroupsForAthlete(athlete)" :key="group.id" :value="group.id">
+                      {{ group.name }}
+                    </option>
+                  </select>
+                  <select
+                    class="admin-athlete-select"
+                    :value="getAthleteSelection(athlete.id).levelName"
+                    @change="setAthleteSelection(athlete.id, 'levelName', $event.target.value)"
+                    :disabled="!getAthleteSelection(athlete.id).groupId"
+                  >
+                    <option value="">选择级别名称</option>
+                    <option v-for="level in getLevelsForAthlete(athlete)" :key="level" :value="level">
+                      {{ level }}
+                    </option>
+                  </select>
+                  <button type="button" class="admin-action-btn red" @click="deleteAdminRegisteredAthlete(athlete.id)">删除</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="adminCurrentStep === 4" class="admin-step-content">
+            <h3>带队成员</h3>
+            <div class="admin-selected-members">
+              <div v-for="coach in adminHeadCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
+                {{ coach.name }}
+                <span class="admin-member-role">主教练</span>
+              </div>
+              <div v-for="coach in adminAssistantCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
+                {{ coach.name }}
+                <span class="admin-member-role">副教练</span>
+              </div>
+              <div v-for="leader in adminLeaders.filter(l => l.checked)" :key="leader.id" class="admin-selected-member">
+                {{ leader.name }}
+                <span class="admin-member-role">领队</span>
+              </div>
+              <div v-for="staff in adminStaff.filter(s => s.checked)" :key="staff.id" class="admin-selected-member">
+                {{ staff.name }}
+                <span class="admin-member-role">工作人员</span>
+              </div>
+            </div>
+
+            <h3 style="margin-top: 2rem;">运动员参赛信息</h3>
+
+            <div class="admin-registered-list">
+              <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-item">
+                <div class="admin-athlete-avatar">👤</div>
+                <div class="admin-athlete-info">
+                  <div class="admin-athlete-name">{{ athlete.name }}</div>
+                </div>
+                <button type="button" class="admin-delete-btn" @click="deleteAdminRegisteredAthlete(athlete.id)">🗑 删除</button>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="adminCurrentStep === 5" class="admin-step-content admin-complete-step">
+            <div class="admin-complete-icon">✓</div>
+            <h3>报名完成</h3>
+            <p>您的报名信息已成功提交</p>
+            <button type="button" class="admin-complete-btn" @click="closeAdminSignup">完成</button>
+          </div>
+        </div>
+
+        <div v-if="adminCurrentStep < 5" class="admin-modal-footer">
+          <button v-if="adminCurrentStep > 1" type="button" class="admin-nav-btn prev-btn" @click="adminPrevStep">上一步</button>
+          <div class="admin-spacer"></div>
+          <button
+            v-if="adminCurrentStep < 4"
+            type="button"
+            class="admin-nav-btn next-btn"
+            @click="adminNextStep"
+          >
+            下一步
+          </button>
+          <button
+            v-if="adminCurrentStep === 4"
+            type="button"
+            class="admin-nav-btn next-btn"
+            @click="submitAdminSignup"
+          >
+            提交报名
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showAddMemberModal" class="admin-modal-overlay" @click.self="closeAddMemberModal">
+      <div class="admin-signup-modal">
+        <div class="admin-modal-header">
+          <h2>添加{{ addMemberRole }}</h2>
+          <button type="button" class="admin-close-btn" @click="closeAddMemberModal">×</button>
+        </div>
+
+        <div class="admin-modal-content">
+          <div class="admin-add-member-form">
+            <div class="admin-form-group">
+              <label class="admin-form-label">姓名</label>
+              <input v-model="addMemberForm.name" type="text" class="admin-form-input" placeholder="请输入姓名" />
+            </div>
+            <div class="admin-form-group">
+              <label class="admin-form-label">身份证号</label>
+              <input v-model="addMemberForm.idCard" type="text" class="admin-form-input" placeholder="请输入身份证号" />
+            </div>
+            <div class="admin-form-group">
+              <label class="admin-form-label">联系电话</label>
+              <input v-model="addMemberForm.phone" type="text" class="admin-form-input" placeholder="请输入联系电话" />
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-modal-footer">
+          <button type="button" class="admin-nav-btn prev-btn" @click="closeAddMemberModal">取消</button>
+          <div class="admin-spacer"></div>
+          <button type="button" class="admin-nav-btn next-btn" @click="submitAddMember">确认添加</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="showSelectAthleteModal" class="admin-modal-overlay" @click.self="closeSelectAthleteModal">
+      <div class="admin-signup-modal">
+        <div class="admin-modal-header">
+          <h2>选择运动员</h2>
+          <button type="button" class="admin-close-btn" @click="closeSelectAthleteModal">×</button>
+        </div>
+
+        <div class="admin-modal-content">
+          <div class="admin-athlete-select-header-row">
+            <label class="admin-select-all-label">
+              <input 
+                type="checkbox" 
+                :checked="adminAthletes.length > 0 && selectedAthletes.length === adminAthletes.length" 
+                @change="toggleSelectAllAthletes" 
+                :disabled="adminAthletes.length === 0"
+              />
+              <span>全选</span>
+            </label>
+            <span class="admin-select-count">已选择 {{ selectedAthletes.length }} 人</span>
+          </div>
+          
+          <div class="admin-athlete-select-list">
+            <div class="admin-athlete-select-header">
+              <div class="admin-select-col-name">姓名</div>
+              <div class="admin-select-col-idcard">身份证号</div>
+              <div class="admin-select-col-gender">性别</div>
+              <div class="admin-select-col-action">选择</div>
+            </div>
+            <div v-for="athlete in adminAthletes" :key="athlete.id" class="admin-athlete-select-row">
+              <div class="admin-select-col-name">{{ athlete.name }}</div>
+              <div class="admin-select-col-idcard">{{ athlete.idCard }}</div>
+              <div class="admin-select-col-gender">{{ athlete.gender === '男' ? '男' : (athlete.gender === '女' ? '女' : '未知') }}</div>
+              <div class="admin-select-col-action">
+                <input type="checkbox" :checked="selectedAthletes.includes(athlete.id)" @change="toggleSelectAthlete(athlete.id)" />
+              </div>
+            </div>
+            <div v-if="adminAthletes.length === 0" class="admin-empty-state">
+              <p>该单位暂无运动员</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-modal-footer">
+          <button type="button" class="admin-nav-btn prev-btn" @click="closeSelectAthleteModal">取消</button>
+          <div class="admin-spacer"></div>
+          <button type="button" class="admin-nav-btn next-btn" @click="confirmSelectAthletes">确认选择</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
+.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
+.admin-event-top { border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding-bottom: 0.95rem; }
+.admin-event-picker { margin-top: 0.7rem; display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0.8rem; align-items: center; }
+.admin-event-picker label { color: #334155; font-weight: 560; }
+.admin-event-picker-main { display: grid; grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr); gap: 0.6rem; align-items: center; }
+.admin-event-picker-main input, .admin-event-picker-main select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; padding: 0 0.7rem; background: #fff; }
+.admin-event-hero { margin-top: 1rem; border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding: 1.4rem 1rem 1rem; text-align: center; }
+.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; }
+.admin-event-hero h2 { margin-top: 0.9rem; color: #0f172a; font-size: clamp(1.25rem, 2.3vw, 1.8rem); }
+.admin-event-meta { margin-top: 0.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; color: #475569; }
+.admin-event-hero-actions { margin-top: 0.85rem; display: inline-flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
+.admin-event-info-grid { margin-top: 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
+.admin-event-info-panel { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.95rem; }
+.admin-event-info-panel h3 { margin: 0 0 0.85rem; color: #0f172a; font-size: 1.2rem; }
+.admin-field-grid { display: grid; grid-template-columns: 110px 1fr; gap: 0.7rem 0.85rem; }
+.admin-contest-section { margin-top: 1rem; }
+.admin-contest-head-row { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; margin-bottom: 0.8rem; }
+.admin-section-title { margin: 0; color: #0f172a; font-size: 1.4rem; }
+.admin-contest-actions { display: inline-flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; }
+.hidden-upload { display: none; }
+.admin-contest-card { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 10px; overflow: hidden; background: #fff; margin-bottom: 0.65rem; }
+.admin-contest-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-contest-toggle { flex: 1; border: none; background: #f8fafc; text-align: left; padding: 0.7rem 0.9rem; font-size: 1.2rem; font-weight: 650; color: #1f2937; display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+.admin-delete-contest-btn { padding: 0.4rem 0.8rem; border: none; background: #ef4444; color: #fff; border-radius: 6px; font-size: 0.85rem; font-weight: 600; cursor: pointer; margin-right: 0.8rem; white-space: nowrap; }
+.admin-delete-contest-btn:hover { background: #dc2626; }
+.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform 0.2s ease; }
+.admin-triangle.closed { transform: rotate(-90deg); }
+.admin-contest-row { display: grid; grid-template-columns: 280px 1fr 1fr 80px; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-contest-row:first-child { border-top: none; }
+.admin-cell { padding: 0.9rem 1rem; }
+.admin-cell + .admin-cell { border-left: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-cell.action { display: flex; align-items: center; justify-content: center; }
+.admin-delete-group-btn { padding: 0.3rem 0.6rem; border: none; background: #ef4444; color: #fff; border-radius: 6px; font-size: 0.8rem; font-weight: 600; cursor: pointer; }
+.admin-delete-group-btn:hover { background: #dc2626; }
+.admin-group-name { margin: 0; font-weight: 700; color: #111827; }
+.admin-group-years { margin: 0.4rem 0 0; color: #6b7280; }
+.admin-type-title { margin: 0 0 0.48rem; color: #374151; font-weight: 600; border-bottom: 1px dashed rgba(148, 163, 184, 0.4); padding-bottom: 0.3rem; }
+.admin-type-value { margin: 0; color: #4b5563; line-height: 1.65; }
+.label { color: #374151; font-weight: 560; }
+.value { padding: 0.65rem 0.75rem; border: 1px solid rgba(255, 106, 0, 0.22); border-radius: 10px; background: rgba(255, 255, 255, 0.94); color: #475569; }
+.btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.btn-primary { background: #2563eb; }
+.btn-green { background: #16a34a; }
+.btn-orange { background: #f97316; }
+.btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
+
+@media (max-width: 980px) { .admin-event-info-grid { grid-template-columns: 1fr; } .admin-event-picker { grid-template-columns: 1fr; } .admin-event-picker-main { grid-template-columns: 1fr; } .admin-contest-row { grid-template-columns: 1fr; } .admin-cell + .admin-cell { border-left: none; border-top: 1px solid rgba(148, 163, 184, 0.2); } }
+
+.admin-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 1rem;
+}
+
+.admin-signup-modal {
+  width: min(900px, 100%);
+  max-height: 90vh;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 106, 0, 0.16);
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.1);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.admin-modal-header {
+  padding: 1.2rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+}
+
+.admin-modal-header h2 {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: #111827;
+}
+
+.admin-close-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 106, 0, 0.3);
+  background: rgba(255, 255, 255, 0.9);
+  font-size: 1.5rem;
+  color: #7c2d12;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.admin-close-btn:hover {
+  background: rgba(255, 106, 0, 0.1);
+}
+
+.admin-progress-steps {
+  display: flex;
+  align-items: center;
+  padding: 1.2rem 1.5rem;
+  gap: 0.5rem;
+}
+
+.admin-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+}
+
+.admin-step-circle {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 1.1rem;
+  background: #e5e7eb;
+  color: #6b7280;
+  border: 2px solid #d1d5db;
+  transition: all 0.3s ease;
+}
+
+.admin-step.active .admin-step-circle,
+.admin-step.completed .admin-step-circle {
+  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  color: #fff;
+  border-color: transparent;
+}
+
+.admin-step-label {
+  font-size: 0.85rem;
+  color: #6b7280;
+  text-align: center;
+  font-weight: 500;
+}
+
+.admin-step.active .admin-step-label,
+.admin-step.completed .admin-step-label {
+  color: #111827;
+}
+
+.admin-step-line {
+  height: 3px;
+  flex: 1;
+  background: #e5e7eb;
+  border-radius: 2px;
+  transition: background 0.3s ease;
+}
+
+.admin-step-line.active {
+  background: linear-gradient(90deg, #ff3b30, #ff6a00);
+}
+
+.admin-modal-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.5rem;
+}
+
+.admin-step-content h3 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-bottom: 1.2rem;
+  color: #111827;
+}
+
+.admin-unit-list {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.admin-unit-item {
+  padding: 1rem;
+  border: 2px solid rgba(255, 106, 0, 0.2);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.9);
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: all 0.2s ease;
+}
+
+.admin-unit-item:hover {
+  border-color: rgba(255, 106, 0, 0.4);
+  background: rgba(255, 106, 0, 0.05);
+}
+
+.admin-unit-item.selected {
+  border-color: #ff6a00;
+  background: rgba(255, 106, 0, 0.1);
+}
+
+.admin-unit-info {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 0.6rem 1rem;
+}
+
+.admin-field {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.admin-field-label {
+  font-weight: 600;
+  color: #374151;
+  min-width: 60px;
+}
+
+.admin-field-value {
+  color: #111827;
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+
+.admin-unit-check {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.admin-member-section {
+  margin-bottom: 1.5rem;
+}
+
+.admin-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.8rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+}
+
+.admin-section-title {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #374151;
+}
+
+.admin-add-btn {
+  padding: 0.4rem 0.9rem;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-member-list {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.admin-member-item {
+  padding: 1rem;
+  border: 1px solid rgba(255, 106, 0, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.admin-member-name {
+  font-weight: 600;
+  color: #111827;
+  font-size: 1rem;
+}
+
+.admin-athlete-type-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-type-tab {
+  padding: 0.6rem 1.2rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 106, 0, 0.3);
+  background: rgba(255, 255, 255, 0.9);
+  color: #7c2d12;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.admin-type-tab.active {
+  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  color: #fff;
+  border-color: transparent;
+}
+
+.admin-athlete-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.admin-form-field {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+}
+
+.admin-form-label {
+  font-weight: 600;
+  color: #374151;
+  min-width: 100px;
+  font-size: 1rem;
+}
+
+.admin-form-value {
+  color: #111827;
+  font-size: 1.1rem;
+  flex: 1;
+}
+
+.admin-form-buttons {
+  display: flex;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.admin-action-btn {
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  border: none;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-action-btn.blue {
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
+}
+
+.admin-action-btn.orange {
+  background: linear-gradient(145deg, #f97316, #ea580c);
+}
+
+.admin-action-btn.green {
+  background: linear-gradient(145deg, #22c55e, #16a34a);
+}
+
+.admin-selected-members {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.admin-selected-member {
+  padding: 0.8rem 1rem;
+  border: 1px solid rgba(255, 106, 0, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.admin-member-role {
+  font-size: 0.85rem;
+  color: #6b7280;
+}
+
+.admin-contest-selector {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.admin-contest-select {
+  flex: 1;
+  min-width: 200px;
+  padding: 0.7rem 1rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 106, 0, 0.3);
+  background: rgba(255, 255, 255, 0.95);
+  font-size: 1rem;
+  color: #111827;
+}
+
+.admin-query-btn {
+  padding: 0.7rem 1.2rem;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-note {
+  color: #dc2626;
+  font-size: 0.95rem;
+  margin-bottom: 1rem;
+}
+
+.admin-registered-list {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.admin-registered-item {
+  padding: 1rem;
+  border: 1px solid rgba(255, 106, 0, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.admin-athlete-avatar {
+  width: 50px;
+  height: 50px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #fff2e8, #fff8f2);
+  display: grid;
+  place-items: center;
+  font-size: 1.8rem;
+}
+
+.admin-athlete-name {
+  font-weight: 700;
+  color: #111827;
+  font-size: 1.1rem;
+}
+
+.admin-athlete-info {
+  flex: 1;
+}
+
+.admin-delete-btn {
+  padding: 0.5rem 0.9rem;
+  border-radius: 8px;
+  border: none;
+  background: linear-gradient(145deg, #ef4444, #dc2626);
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-complete-step {
+  text-align: center;
+  padding: 2rem;
+}
+
+.admin-complete-icon {
+  width: 100px;
+  height: 100px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #22c55e, #16a34a);
+  color: #fff;
+  font-size: 3rem;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 1.5rem;
+}
+
+.admin-complete-step h3 {
+  font-size: 1.6rem;
+  margin-bottom: 0.5rem;
+}
+
+.admin-complete-step p {
+  color: #6b7280;
+  margin-bottom: 1.5rem;
+}
+
+.admin-complete-btn {
+  padding: 0.8rem 2rem;
+  border-radius: 12px;
+  border: none;
+  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  color: #fff;
+  font-size: 1.1rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.admin-modal-footer {
+  padding: 1rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid rgba(255, 106, 0, 0.15);
+}
+
+.admin-nav-btn {
+  padding: 0.7rem 1.5rem;
+  border-radius: 10px;
+  border: none;
+  font-weight: 600;
+  font-size: 1rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.admin-nav-btn.prev-btn {
+  background: linear-gradient(145deg, #2563eb, #1d4ed8);
+  color: #fff;
+}
+
+.admin-nav-btn.next-btn {
+  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  color: #fff;
+}
+
+.admin-nav-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+}
+
+.admin-spacer {
+  flex: 1;
+}
+
+.admin-type-tab.disabled {
+  background: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.admin-select-athlete-section {
+  margin-bottom: 1.5rem;
+}
+
+.admin-empty-state {
+  padding: 2rem;
+  text-align: center;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px dashed rgba(255, 106, 0, 0.2);
+  border-radius: 12px;
+  color: #6b7280;
+}
+
+.admin-registered-athlete-list {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.admin-registered-athlete-item {
+  padding: 1rem;
+  border: 1px solid rgba(255, 106, 0, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.9);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.admin-athlete-idcard {
+  color: #6b7280;
+  font-size: 0.95rem;
+  margin-top: 0.25rem;
+}
+
+.admin-athlete-gender {
+  color: #9ca3af;
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.admin-athlete-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.admin-action-btn.red {
+  background: linear-gradient(145deg, #ef4444, #dc2626);
+}
+
+.admin-athlete-select {
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 106, 0, 0.3);
+  background: rgba(255, 255, 255, 0.95);
+  font-size: 0.9rem;
+  color: #111827;
+  min-width: 140px;
+  cursor: pointer;
+}
+
+.admin-athlete-select:disabled {
+  background: #f3f4f6;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
+
+.admin-athlete-select-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.8rem 1rem;
+  background: rgba(255, 106, 0, 0.05);
+  border-radius: 8px;
+  margin-bottom: 0.5rem;
+}
+
+.admin-select-all-label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 600;
+  color: #374151;
+  cursor: pointer;
+}
+
+.admin-select-all-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  cursor: pointer;
+}
+
+.admin-select-all-label input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.admin-select-count {
+  color: #6b7280;
+  font-size: 0.9rem;
+}
+
+.admin-athlete-select-list {
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.admin-athlete-select-header {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 80px 60px;
+  padding: 0.8rem 1rem;
+  background: rgba(255, 106, 0, 0.05);
+  border-radius: 8px;
+  font-weight: 600;
+  color: #374151;
+  font-size: 0.95rem;
+}
+
+.admin-athlete-select-row {
+  display: grid;
+  grid-template-columns: 1fr 1.5fr 80px 60px;
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid rgba(255, 106, 0, 0.1);
+  align-items: center;
+}
+
+.admin-athlete-select-row:hover {
+  background: rgba(255, 106, 0, 0.03);
+}
+
+.admin-select-col-name {
+  font-weight: 600;
+  color: #111827;
+}
+
+.admin-select-col-idcard {
+  color: #6b7280;
+  font-size: 0.9rem;
+}
+
+.admin-select-col-gender {
+  color: #9ca3af;
+  font-size: 0.9rem;
+}
+
+.admin-select-col-action {
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .admin-progress-steps {
+    overflow-x: auto;
+  }
+
+  .admin-step-label {
+    font-size: 0.75rem;
+  }
+
+  .admin-unit-info {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-contest-selector {
+    flex-direction: column;
+  }
+
+  .admin-contest-select {
+    width: 100%;
+  }
+
+  .admin-registered-athlete-item {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1rem;
+  }
+
+  .admin-athlete-select-header,
+  .admin-athlete-select-row {
+    grid-template-columns: 1fr 1fr 60px 50px;
+    font-size: 0.8rem;
+  }
+
+  .admin-select-col-idcard {
+    display: none;
+  }
+
+  .admin-contest-row {
+    grid-template-columns: 1fr 1fr 60px;
+    font-size: 0.85rem;
+  }
+
+  .admin-contest-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+  }
+
+  .admin-delete-contest-btn {
+    margin-right: 0;
+    margin-left: 0.9rem;
+  }
+}
+</style>

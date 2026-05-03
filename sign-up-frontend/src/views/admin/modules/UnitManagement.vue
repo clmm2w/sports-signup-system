@@ -1,0 +1,667 @@
+<script setup>
+import { computed, reactive, ref, onMounted } from 'vue'
+import { useToast } from '../../../composables/useToast'
+import { unitApi, coachApi } from '../../../utils/api'
+import RegionPicker from '../../../components/RegionPicker.vue'
+
+const { showToast } = useToast()
+
+const loading = ref(false)
+const units = ref([])
+
+const unitFilter = reactive({
+  name: '',
+  type: '',
+  region: '',
+})
+const unitPageSize = ref(20)
+const unitCurrentPage = ref(1)
+const checkedUnitIds = ref([])
+const unitTypeOptions = ['企业', '学校', '俱乐部', '个人']
+
+const unitMemberStore = ref({})
+const showUnitEditModal = ref(false)
+
+async function loadUnits() {
+  loading.value = true
+  try {
+    const response = await unitApi.getList()
+    units.value = response.data.map(unit => ({
+      id: `unit-${unit.id}`,
+      name: unit.name,
+      region: unit.area || '',
+      type: unit.type || '企业',
+      contactPerson: unit.contactPerson || '',
+      contactPhone: unit.contactPhone || '',
+      address: unit.address || '',
+      updatedAt: unit.updatedAt ? new Date(unit.updatedAt).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN'),
+      _rawId: unit.id
+    }))
+  } catch (error) {
+    console.error('加载单位列表失败:', error)
+    showToast('加载单位列表失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(() => {
+  loadUnits()
+})
+
+const unitModalMode = ref('add')
+const showUnitMemberModal = ref(false)
+const unitMemberModalMode = ref('add')
+const unitEditForm = reactive({
+  id: '',
+  name: '',
+  region: '',
+  type: '企业',
+  contactPerson: '',
+  contactPhone: '',
+  address: '',
+  avatar: '',
+})
+const unitMemberForm = reactive({
+  id: '',
+  role: '',
+  name: '',
+  phone: '',
+  idNumber: '',
+  avatar: '',
+})
+
+const filteredUnits = computed(() => {
+  const name = unitFilter.name.trim().toLowerCase()
+  const region = unitFilter.region.trim().toLowerCase()
+  return units.value.filter((item) => {
+    const nameMatched = !name || item.name.toLowerCase().includes(name)
+    const typeMatched = !unitFilter.type || item.type === unitFilter.type
+    const regionMatched = !region || item.region.toLowerCase().includes(region)
+    return nameMatched && typeMatched && regionMatched
+  })
+})
+
+const unitTotal = computed(() => filteredUnits.value.length)
+const unitTotalPages = computed(() => Math.max(1, Math.ceil(unitTotal.value / unitPageSize.value)))
+const pagedUnits = computed(() => {
+  const start = (unitCurrentPage.value - 1) * unitPageSize.value
+  return filteredUnits.value.slice(start, start + unitPageSize.value)
+})
+const allUnitsChecked = computed(() => {
+  if (pagedUnits.value.length === 0) return false
+  return pagedUnits.value.every((item) => checkedUnitIds.value.includes(item.id))
+})
+
+const unitMembers = computed(() => {
+  if (!unitEditForm.id) return []
+  return unitMemberStore.value[unitEditForm.id] || []
+})
+
+function updateUnits(newUnits) {
+  units.value = newUnits
+}
+
+function updateUnitMemberStore(newStore) {
+  unitMemberStore.value = newStore
+}
+
+function queryUnits() {
+  unitCurrentPage.value = 1
+  checkedUnitIds.value = []
+}
+
+function resetUnits() {
+  unitFilter.name = ''
+  unitFilter.type = ''
+  unitFilter.region = ''
+  unitCurrentPage.value = 1
+  checkedUnitIds.value = []
+}
+
+function toggleCheckAllUnits() {
+  const ids = pagedUnits.value.map((item) => item.id)
+  if (allUnitsChecked.value) {
+    checkedUnitIds.value = checkedUnitIds.value.filter((id) => !ids.includes(id))
+    return
+  }
+  checkedUnitIds.value = [...new Set([...checkedUnitIds.value, ...ids])]
+}
+
+function toggleCheckOneUnit(id) {
+  if (checkedUnitIds.value.includes(id)) {
+    checkedUnitIds.value = checkedUnitIds.value.filter((item) => item !== id)
+    return
+  }
+  checkedUnitIds.value = [...checkedUnitIds.value, id]
+}
+
+function toUnitPage(page) {
+  if (page < 1 || page > unitTotalPages.value) return
+  unitCurrentPage.value = page
+}
+
+function onUnitPageSizeChange() {
+  unitCurrentPage.value = 1
+}
+
+function addUnit() {
+  unitModalMode.value = 'add'
+  unitEditForm.id = ''
+  unitEditForm.name = ''
+  unitEditForm.region = ''
+  unitEditForm.type = '企业'
+  unitEditForm.contactPerson = ''
+  unitEditForm.contactPhone = ''
+  unitEditForm.address = ''
+  unitEditForm.avatar = ''
+  showUnitEditModal.value = true
+}
+
+async function editUnit(unit) {
+  unitModalMode.value = 'edit'
+  unitEditForm.id = unit.id
+  unitEditForm.name = unit.name
+  unitEditForm.region = unit.region
+  unitEditForm.type = unit.type
+  unitEditForm.contactPerson = unit.contactPerson || ''
+  unitEditForm.contactPhone = unit.contactPhone || ''
+  unitEditForm.address = unit.address || ''
+  unitEditForm.avatar = unit.avatar || ''
+  
+  // 从后端加载成员列表
+  try {
+    const unitId = unit.id.replace('unit-', '')
+    const response = await coachApi.getList(parseInt(unitId, 10))
+    const members = response.data.map(member => ({
+      id: `mem-${member.id}`,
+      role: member.role || '',
+      name: member.name,
+      phone: member.phone || '',
+      idNumber: member.idNumber || '',
+      avatar: member.avatar || ''
+    }))
+    
+    const newStore = {
+      ...unitMemberStore.value,
+      [unit.id]: members
+    }
+    updateUnitMemberStore(newStore)
+  } catch (error) {
+    console.error('加载成员列表失败:', error)
+  }
+  
+  showUnitEditModal.value = true
+}
+
+function closeUnitEditModal() {
+  showUnitEditModal.value = false
+}
+
+async function saveUnitEdit() {
+  if (!unitEditForm.name.trim()) {
+    showToast('请填写单位名称', 'error')
+    return
+  }
+
+  try {
+    if (unitModalMode.value === 'add') {
+      await unitApi.create({
+        name: unitEditForm.name.trim(),
+        area: unitEditForm.region.trim(),
+        type: unitEditForm.type,
+        contactPerson: unitEditForm.contactPerson.trim(),
+        contactPhone: unitEditForm.contactPhone.trim(),
+        address: unitEditForm.address.trim()
+      })
+      showUnitEditModal.value = false
+      showToast('单位已添加', 'success')
+      loadUnits()
+      return
+    }
+
+    const unitId = unitEditForm.id.replace('unit-', '')
+    await unitApi.update({
+      id: unitId,
+      name: unitEditForm.name.trim(),
+      area: unitEditForm.region.trim(),
+      type: unitEditForm.type,
+      contactPerson: unitEditForm.contactPerson.trim(),
+      contactPhone: unitEditForm.contactPhone.trim(),
+      address: unitEditForm.address.trim()
+    })
+    showUnitEditModal.value = false
+    showToast('单位信息已保存', 'success')
+    loadUnits()
+  } catch (error) {
+    showToast(error.message || '保存失败', 'error')
+  }
+}
+
+function openAddUnitMemberModal() {
+  unitMemberModalMode.value = 'add'
+  unitMemberForm.id = ''
+  unitMemberForm.role = ''
+  unitMemberForm.name = ''
+  unitMemberForm.phone = ''
+  unitMemberForm.idNumber = ''
+  unitMemberForm.avatar = ''
+  showUnitMemberModal.value = true
+}
+
+function openEditUnitMemberModal(member) {
+  unitMemberModalMode.value = 'edit'
+  unitMemberForm.id = member.id
+  unitMemberForm.role = member.role || ''
+  unitMemberForm.name = member.name
+  unitMemberForm.phone = member.phone || ''
+  unitMemberForm.idNumber = member.idNumber || ''
+  unitMemberForm.avatar = member.avatar || ''
+  showUnitMemberModal.value = true
+}
+
+function closeUnitMemberModal() {
+  showUnitMemberModal.value = false
+}
+
+async function saveUnitMember() {
+  if (!unitMemberForm.role || !unitMemberForm.name.trim()) {
+    showToast('请完善成员类型和姓名', 'error')
+    return
+  }
+
+  if (!unitEditForm.id) {
+    showToast('请先选择或创建单位', 'error')
+    return
+  }
+
+  try {
+    const unitId = unitEditForm.id.replace('unit-', '')
+    const memberData = {
+      name: unitMemberForm.name.trim(),
+      phone: unitMemberForm.phone.trim(),
+      idNumber: unitMemberForm.idNumber.trim(),
+      role: unitMemberForm.role,
+      unitId: parseInt(unitId, 10) // 转换为数字
+    }
+
+    let realId = null
+    if (unitMemberModalMode.value === 'add') {
+      const response = await coachApi.create(memberData)
+      realId = response.data.id // 从后端获取真实ID
+      showToast('成员已添加', 'success')
+    } else {
+      const memberId = unitMemberForm.id.replace('mem-', '')
+      await coachApi.update({ id: parseInt(memberId, 10), ...memberData }) // 转换为数字
+      showToast('成员信息已更新', 'success')
+    }
+
+    const currentList = [...(unitMemberStore.value[unitEditForm.id] || [])]
+    let newStore
+    if (unitMemberModalMode.value === 'add') {
+      currentList.push({
+        id: `mem-${realId}`, // 使用真实ID
+        role: unitMemberForm.role,
+        name: unitMemberForm.name.trim(),
+        phone: unitMemberForm.phone.trim(),
+        idNumber: unitMemberForm.idNumber.trim(),
+        avatar: unitMemberForm.avatar,
+      })
+    } else {
+      const idx = currentList.findIndex((item) => item.id === unitMemberForm.id)
+      if (idx >= 0) {
+        currentList[idx] = {
+          ...currentList[idx],
+          role: unitMemberForm.role,
+          name: unitMemberForm.name.trim(),
+          phone: unitMemberForm.phone.trim(),
+          idNumber: unitMemberForm.idNumber.trim(),
+          avatar: unitMemberForm.avatar,
+        }
+      }
+    }
+    newStore = {
+      ...unitMemberStore.value,
+      [unitEditForm.id]: currentList,
+    }
+    updateUnitMemberStore(newStore)
+    showUnitMemberModal.value = false
+  } catch (error) {
+    showToast(error.message || '保存失败', 'error')
+  }
+}
+
+function deleteUnitMember(memberId) {
+  if (!confirm('确定要删除该成员吗？')) return
+  
+  async function doDelete() {
+    try {
+      const id = memberId.replace('mem-', '')
+      await coachApi.delete(parseInt(id, 10)) // 转换为数字
+      const currentList = [...(unitMemberStore.value[unitEditForm.id] || [])]
+      const newStore = {
+        ...unitMemberStore.value,
+        [unitEditForm.id]: currentList.filter((item) => item.id !== memberId),
+      }
+      updateUnitMemberStore(newStore)
+      showToast('成员已删除', 'success')
+    } catch (error) {
+      showToast(error.message || '删除失败', 'error')
+    }
+  }
+  
+  doDelete()
+}
+
+function mockUploadUnitAvatar() {
+  unitEditForm.avatar = '已上传单位头像'
+  showToast('单位头像上传成功（模拟）', 'success')
+}
+
+function mockUploadUnitMemberAvatar() {
+  unitMemberForm.avatar = '已上传成员头像'
+  showToast('成员头像上传成功（模拟）', 'success')
+}
+
+async function deleteUnit(id, name) {
+  if (!confirm(`确定要删除单位 ${name} 吗？`)) return
+  try {
+    const unitId = id.replace('unit-', '')
+    await unitApi.delete(unitId)
+    showToast(`已删除单位：${name}`, 'success')
+    loadUnits()
+  } catch (error) {
+    showToast(error.message || '删除失败', 'error')
+  }
+}
+
+async function deleteBatchUnits() {
+  if (checkedUnitIds.value.length === 0) return
+  if (!confirm(`确定要删除选中的 ${checkedUnitIds.value.length} 个单位吗？`)) return
+  try {
+    const ids = checkedUnitIds.value.map(id => id.replace('unit-', ''))
+    for (const id of ids) {
+      await unitApi.delete(id)
+    }
+    showToast(`已删除 ${ids.length} 个单位`, 'success')
+    checkedUnitIds.value = []
+    loadUnits()
+  } catch (error) {
+    showToast(error.message || '批量删除失败', 'error')
+  }
+}
+</script>
+
+<template>
+  <div class="panel-card">
+    <p class="panel-kicker">系统管理</p>
+    <h1>单位管理</h1>
+
+    <section class="query-block unit-query">
+      <div class="unit-query-grid">
+        <label>
+          <span>单位名称</span>
+          <input v-model="unitFilter.name" type="text" placeholder="请输入单位名称" />
+        </label>
+        <label>
+          <span>单位类型</span>
+          <select v-model="unitFilter.type">
+            <option value="">请选择类型</option>
+            <option v-for="type in unitTypeOptions" :key="type" :value="type">{{ type }}</option>
+          </select>
+        </label>
+        <label>
+          <span>地区</span>
+          <input v-model="unitFilter.region" type="text" placeholder="请输入地区" />
+        </label>
+        <div class="query-actions vertical">
+          <button class="btn btn-primary" type="button" @click="queryUnits">查询</button>
+          <button class="btn btn-muted" type="button" @click="resetUnits">重置</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="table-shell">
+      <div class="table-head-actions split">
+        <button class="btn btn-primary" type="button" @click="addUnit">添加单位</button>
+        <button class="btn btn-danger" type="button" @click="deleteBatchUnits" v-if="checkedUnitIds.length > 0">批量删除</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table unit-table">
+          <thead>
+            <tr>
+              <th class="check-col"><input type="checkbox" :checked="allUnitsChecked" @change="toggleCheckAllUnits" /></th>
+              <th>单位名称</th>
+              <th>单位地区</th>
+              <th>详细地址</th>
+              <th>单位类型</th>
+              <th>联系人</th>
+              <th>联系电话</th>
+              <th>更新时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in pagedUnits" :key="item.id">
+              <td class="check-col"><input type="checkbox" :checked="checkedUnitIds.includes(item.id)" @change="toggleCheckOneUnit(item.id)" /></td>
+              <td>{{ item.name }}</td>
+              <td>{{ item.region }}</td>
+              <td>{{ item.address }}</td>
+              <td>{{ item.type }}</td>
+              <td>{{ item.contactPerson }}</td>
+              <td>{{ item.contactPhone }}</td>
+              <td>{{ item.updatedAt }}</td>
+              <td class="op-col">
+                <button class="text-op" type="button" @click="editUnit(item)">编辑</button>
+                <button class="text-op danger" type="button" @click="deleteUnit(item.id, item.name)">删除</button>
+              </td>
+            </tr>
+            <tr v-if="pagedUnits.length === 0"><td colspan="9" class="empty-cell">暂无匹配单位</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pager">
+        <div class="pager-left">
+          <select v-model.number="unitPageSize" @change="onUnitPageSizeChange"><option :value="10">10条/页</option><option :value="20">20条/页</option><option :value="50">50条/页</option></select>
+          <span>共 {{ unitTotal }} 条</span>
+        </div>
+        <div class="pager-right">
+          <button type="button" class="pager-btn" @click="toUnitPage(unitCurrentPage - 1)">‹</button>
+          <span class="page-no">{{ unitCurrentPage }}</span>
+          <button type="button" class="pager-btn" @click="toUnitPage(unitCurrentPage + 1)">›</button>
+          <span>/ {{ unitTotalPages }}</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="modal-mask" v-if="showUnitEditModal" @click.self="closeUnitEditModal">
+      <section class="unit-detail-modal">
+        <header class="unit-detail-head">
+          <h3>单位管理_详情页</h3>
+          <button type="button" class="modal-close" @click="closeUnitEditModal">×</button>
+        </header>
+
+        <div class="unit-detail-form-grid add-unit-grid">
+          <label>
+            <span class="required">单位名称</span>
+            <input v-model="unitEditForm.name" type="text" />
+          </label>
+          <label>
+            <span>单位地区</span>
+            <RegionPicker v-model="unitEditForm.region" />
+          </label>
+          <label>
+            <span>详细地址</span>
+            <input v-model="unitEditForm.address" type="text" />
+          </label>
+          <label>
+            <span>单位类型</span>
+            <select v-model="unitEditForm.type">
+              <option value="">请选择</option>
+              <option v-for="type in unitTypeOptions" :key="type" :value="type">{{ type }}</option>
+            </select>
+          </label>
+          <label>
+            <span>联系人</span>
+            <input v-model="unitEditForm.contactPerson" type="text" />
+          </label>
+          <label>
+            <span>联系电话</span>
+            <input v-model="unitEditForm.contactPhone" type="text" />
+          </label>
+        </div>
+
+        <section class="unit-logo-section add-unit-logo">
+          <h4>单位头像</h4>
+          <div class="unit-logo-box">{{ unitEditForm.avatar || 'image' }}</div>
+          <button class="btn btn-primary" type="button" @click="mockUploadUnitAvatar">上传</button>
+        </section>
+
+        <section class="unit-member-block">
+          <div class="unit-member-head">
+            <h4>带队成员</h4>
+            <button class="btn btn-primary" type="button" @click="openAddUnitMemberModal">添加成员</button>
+          </div>
+
+          <div class="unit-member-list">
+            <article class="unit-member-card" v-for="member in unitMembers" :key="member.id">
+              <p class="member-name">{{ member.name }}</p>
+              <p class="member-role">{{ member.role }}</p>
+              <div class="member-ops">
+                <button class="text-op" type="button" @click="openEditUnitMemberModal(member)">编辑</button>
+                <button class="text-op danger" type="button" @click="deleteUnitMember(member.id)">删除</button>
+              </div>
+            </article>
+            <p v-if="unitMembers.length === 0" class="empty-bind">暂无成员</p>
+          </div>
+        </section>
+
+        <div class="modal-actions roomy-actions">
+          <button class="btn btn-primary" type="button" @click="saveUnitEdit">{{ unitModalMode.value === 'add' ? '添加' : '保存' }}</button>
+          <button class="btn btn-outline" type="button" @click="closeUnitEditModal">取消</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-mask" v-if="showUnitMemberModal" @click.self="closeUnitMemberModal">
+      <section class="unit-member-modal">
+        <header class="unit-detail-head">
+          <h3>单位管理_成员操作</h3>
+          <button type="button" class="modal-close" @click="closeUnitMemberModal">×</button>
+        </header>
+
+        <div class="unit-member-form-grid">
+          <div class="unit-member-left">
+            <p class="meta-label">单位名称:</p>
+            <p class="meta-value">{{ unitEditForm.name }}</p>
+
+            <p class="meta-label">队员头像:</p>
+            <div class="member-avatar-box">{{ unitMemberForm.avatar || 'image' }}</div>
+            <button class="btn btn-primary" type="button" @click="mockUploadUnitMemberAvatar">上传</button>
+          </div>
+
+          <div class="unit-member-right">
+            <label>
+              <span>队员类型:</span>
+              <select v-model="unitMemberForm.role">
+                <option value="">请选择</option>
+                <option value="主教练">主教练</option>
+                <option value="领队">领队</option>
+                <option value="副教练">副教练</option>
+                <option value="工作人员">工作人员</option>
+              </select>
+            </label>
+            <label><span>队员姓名</span><input v-model="unitMemberForm.name" type="text" /></label>
+            <label><span>联系方式</span><input v-model="unitMemberForm.phone" type="text" /></label>
+            <label><span>身份证号码</span><input v-model="unitMemberForm.idNumber" type="text" /></label>
+          </div>
+        </div>
+
+        <div class="modal-actions roomy-actions">
+          <button class="btn btn-primary" type="button" @click="saveUnitMember">{{ unitMemberModalMode === 'add' ? '添加' : '保存' }}</button>
+          <button class="btn btn-outline" type="button" @click="closeUnitMemberModal">取消</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
+.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
+.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
+.query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
+.unit-query .unit-query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
+.unit-query .unit-query-grid label { display: grid; gap: 0.35rem; }
+.unit-query .unit-query-grid span { font-size: 0.9rem; color: #374151; }
+.unit-query .unit-query-grid input, .unit-query .unit-query-grid select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; background: #fff; padding: 0 0.72rem; }
+.query-actions { display: inline-flex; gap: 0.55rem; }
+.query-actions.vertical { flex-direction: column; align-items: stretch; min-width: 104px; }
+.query-actions.vertical .btn { min-width: 104px; }
+.table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
+.table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
+.table-head-actions.split { justify-content: flex-start; }
+.table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
+.data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
+.unit-table { min-width: 920px; }
+.data-table th, .data-table td { border-bottom: 1px solid #e5e7eb; padding: 0.62rem 0.55rem; text-align: center; }
+.data-table th { background: #f1f5f9; color: #334155; font-weight: 620; white-space: nowrap; }
+.data-table td { color: #1f2937; }
+.check-col { width: 42px; }
+.op-col { white-space: nowrap; }
+.text-op { border: none; background: transparent; color: #2563eb; cursor: pointer; margin-right: 0.5rem; }
+.text-op:last-child { margin-right: 0; }
+.text-op.danger { color: #dc2626; }
+.empty-cell { padding: 1.3rem 0.8rem; color: #64748b; }
+.pager { margin-top: 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; }
+.pager-left { display: inline-flex; align-items: center; gap: 0.72rem; color: #475569; }
+.pager-left select { height: 36px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 8px; padding: 0 0.55rem; }
+.pager-right { display: inline-flex; align-items: center; gap: 0.5rem; color: #475569; }
+.page-no { min-width: 28px; text-align: center; color: #2563eb; font-weight: 620; }
+.pager-btn { width: 30px; height: 30px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 8px; background: #fff; color: #334155; cursor: pointer; }
+.btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.btn-primary { background: #2563eb; }
+.btn-muted { background: #64748b; }
+.btn-danger { background: #dc2626; }
+.btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.unit-detail-modal { width: min(1100px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
+.unit-detail-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
+.unit-detail-head h3 { margin: 0; font-size: 1.1rem; color: #0f172a; }
+.modal-close { border: none; background: transparent; font-size: 1.8rem; line-height: 1; color: #6b7280; cursor: pointer; }
+.unit-detail-form-grid { padding: 1.2rem 1.2rem 0.6rem; display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 2.4rem; }
+.add-unit-grid { align-items: start; }
+.unit-detail-form-grid label { display: grid; gap: 0.38rem; }
+.unit-detail-form-grid span { color: #111827; font-size: 0.92rem; }
+.unit-detail-form-grid input, .unit-detail-form-grid select { height: 40px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.72rem; }
+.add-unit-logo { padding: 0.4rem 1.2rem 1rem; display: grid; gap: 0.5rem; width: 250px; }
+.add-unit-logo h4 { margin: 0; color: #111827; }
+.unit-logo-box { height: 120px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; }
+.unit-member-block { margin: 0.2rem 1.2rem; border-top: 1px solid #e5e7eb; padding-top: 0.9rem; }
+.unit-member-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.8rem; }
+.unit-member-head h4 { margin: 0; color: #111827; }
+.unit-member-list { display: flex; flex-wrap: wrap; gap: 0.75rem; min-height: 120px; }
+.unit-member-card { width: 190px; min-height: 120px; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.7rem; display: grid; align-content: end; justify-items: center; gap: 0.24rem; }
+.member-name { margin: 0; font-size: 1.02rem; color: #111827; }
+.member-role { margin: 0; color: #0ea5e9; }
+.member-ops { display: inline-flex; gap: 0.7rem; }
+.unit-member-modal { width: min(930px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
+.unit-member-form-grid { padding: 1.2rem; display: grid; grid-template-columns: 320px 1fr; gap: 1.4rem; }
+.unit-member-left { display: grid; align-content: start; gap: 0.65rem; }
+.meta-label { margin: 0; color: #111827; font-size: 1.05rem; }
+.meta-value { margin: 0; color: #111827; font-size: 2rem; font-weight: 600; }
+.member-avatar-box { width: 170px; height: 130px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; }
+.unit-member-right { display: grid; gap: 0.75rem; }
+.unit-member-right label { display: grid; gap: 0.34rem; }
+.unit-member-right span { color: #111827; font-size: 0.92rem; }
+.unit-member-right input, .unit-member-right select { height: 46px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.75rem; font-size: 1rem; }
+.empty-bind { margin: 0; color: #64748b; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
+.roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
+.required::before { content: '*'; color: #dc2626; margin-right: 4px; }
+
+@media (max-width: 980px) { .info-card { grid-template-columns: 1fr; } .actions { flex-wrap: wrap; } }
+@media (max-width: 700px) { .query-grid { grid-template-columns: 1fr; } .query-actions { justify-content: flex-start; } .pager { flex-direction: column; align-items: flex-start; } }
+</style>

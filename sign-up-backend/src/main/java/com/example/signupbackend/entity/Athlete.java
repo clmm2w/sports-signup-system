@@ -1,0 +1,19 @@
+package com.example.signupbackend.entity;
+
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+@Data
+public class Athlete {
+    private Long id;
+    private Long unitId;
+    private String name;
+    private String idCard;
+    private String phone;
+    private String gender;
+    private LocalDate birthdate;
+    private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+}

@@ -1,0 +1,277 @@
+<script setup>
+import { computed, ref, onMounted } from 'vue'
+import { useToast } from '../../../composables/useToast'
+import { useAuth } from '../../../composables/useAuth'
+import { useSignupExport } from '../../../composables/useSignupExport'
+import { eventApi, contestGroupApi, contestApi, signupApi } from '../../../utils/api'
+
+const { showToast } = useToast()
+const { currentUser } = useAuth()
+const { exportSingleEvent } = useSignupExport()
+
+const loading = ref(false)
+const adminEventList = ref([])
+const adminEventSearch = ref('')
+const adminEventSelectedId = ref(null)
+const adminContestGroups = ref([])
+const adminContestOpenKeys = ref(new Set())
+
+const adminEventOptions = computed(() => {
+  const word = adminEventSearch.value.trim().toLowerCase()
+  if (!word) return adminEventList.value
+  return adminEventList.value.filter((item) => item.name.toLowerCase().includes(word))
+})
+
+const adminSelectedEvent = computed(() => {
+  return adminEventList.value.find((item) => item.id === adminEventSelectedId.value) || adminEventList.value[0] || null
+})
+
+async function loadEvents() {
+  loading.value = true
+  try {
+    const res = await eventApi.getMyEvents()
+    adminEventList.value = res.data || []
+    if (adminEventList.value.length > 0) {
+      adminEventSelectedId.value = adminEventList.value[0].id
+      await loadContestGroups(adminEventSelectedId.value)
+    }
+  } catch (error) {
+    console.error('加载赛事列表失败:', error)
+    showToast('加载赛事列表失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadContestGroups(eventId) {
+  try {
+    const [groupRes, contestRes] = await Promise.all([
+      contestGroupApi.getList({ eventId }),
+      contestApi.getList(eventId)
+    ])
+
+    const groups = groupRes.data || []
+    const contestMap = new Map()
+    const contestInfoMap = new Map()
+    ;(contestRes.data || []).forEach(c => {
+      contestMap.set(String(c.id), c.name)
+      contestInfoMap.set(String(c.id), c)
+    })
+
+    const contestGroups = new Map()
+
+    groups.forEach(group => {
+      const contestId = String(group.contestId)
+      const contestName = contestMap.get(contestId) || '竞技'
+      const contestInfo = contestInfoMap.get(contestId)
+
+      if (!contestGroups.has(contestName)) {
+        contestGroups.set(contestName, {
+          key: `contest-${contestId}`,
+          title: contestName,
+          contestId: contestInfo?.id,
+          rows: []
+        })
+      }
+
+      const contestGroup = contestGroups.get(contestName)
+      const existingRow = contestGroup.rows.find(r => r.name === group.name && r.years === (group.years || '-'))
+
+      if (existingRow) {
+        if (group.maleItems && !existingRow.male.includes(group.maleItems)) {
+          existingRow.male = existingRow.male ? existingRow.male + '，' + group.maleItems : group.maleItems
+        }
+        if (group.femaleItems && !existingRow.female.includes(group.femaleItems)) {
+          existingRow.female = existingRow.female ? existingRow.female + '，' + group.femaleItems : group.femaleItems
+        }
+      } else {
+        contestGroup.rows.push({
+          id: group.id,
+          name: group.name,
+          years: group.years || '-',
+          male: group.maleItems || '',
+          female: group.femaleItems || ''
+        })
+      }
+    })
+
+    adminContestGroups.value = Array.from(contestGroups.values())
+    if (adminContestGroups.value.length > 0) {
+      adminContestOpenKeys.value = new Set(adminContestGroups.value.map((g) => g.key))
+    }
+  } catch (error) {
+    console.error('加载组别列表失败:', error)
+    showToast('加载组别列表失败: ' + (error.message || '未知错误'), 'error')
+    adminContestGroups.value = []
+  }
+}
+
+async function chooseAdminEvent() {
+  if (adminEventSelectedId.value) {
+    await loadContestGroups(adminEventSelectedId.value)
+  }
+}
+
+async function searchAdminEvent() {
+  if (!adminEventOptions.value.length) {
+    showToast('未找到匹配赛事', 'error')
+    return
+  }
+  adminEventSelectedId.value = adminEventOptions.value[0].id
+  adminEventSearch.value = adminEventOptions.value[0].name
+  await loadContestGroups(adminEventSelectedId.value)
+}
+
+function isAdminContestOpen(key) {
+  return adminContestOpenKeys.value.has(key)
+}
+
+function toggleAdminContest(key) {
+  const next = new Set(adminContestOpenKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  adminContestOpenKeys.value = next
+}
+
+async function adminDownloadSignup() {
+  await exportSingleEvent(
+    adminEventSelectedId.value,
+    adminSelectedEvent.value,
+    (id) => signupApi.getFullInfoByEventId(id),
+    showToast
+  )
+}
+
+onMounted(() => {
+  loadEvents()
+})
+</script>
+
+<template>
+  <div class="panel-card event-home-panel">
+    <section class="admin-event-top">
+      <p class="panel-kicker">赛事主页</p>
+      <div class="admin-event-picker">
+        <label>赛事名称</label>
+        <div class="admin-event-picker-main">
+          <input v-model="adminEventSearch" type="text" placeholder="请输入赛事名称" />
+          <button type="button" class="btn btn-primary" @click="searchAdminEvent">查询</button>
+          <select v-model="adminEventSelectedId" @change="chooseAdminEvent">
+            <option v-for="item in adminEventOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
+          </select>
+        </div>
+      </div>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-event-hero">
+      <div class="admin-event-logo" aria-hidden="true">赛事图</div>
+      <h2>{{ adminSelectedEvent.name }}</h2>
+      <div class="admin-event-meta">
+        <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
+        <span>⌖ 赛事地址：{{ adminSelectedEvent.location }}</span>
+      </div>
+      <div class="admin-event-hero-actions">
+        <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
+      </div>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-event-info-grid">
+      <article class="admin-event-info-panel">
+        <h3>组织机构</h3>
+        <div class="admin-field-grid">
+          <p class="label">主办单位</p>
+          <p class="value">{{ adminSelectedEvent.host || '-' }}</p>
+          <p class="label">承办单位</p>
+          <p class="value">{{ adminSelectedEvent.organizer || '-' }}</p>
+        </div>
+      </article>
+
+      <article class="admin-event-info-panel">
+        <h3>报名时间</h3>
+        <div class="admin-field-grid">
+          <p class="label">状态</p>
+          <p class="value">{{ adminSelectedEvent.status }}</p>
+          <p class="label">报名时间</p>
+          <p class="value">{{ adminSelectedEvent.signupStart }} - {{ adminSelectedEvent.signupEnd }}</p>
+          <p class="label">比赛时间</p>
+          <p class="value">{{ adminSelectedEvent.gameStart }} - {{ adminSelectedEvent.gameEnd }}</p>
+          <p class="label">联系方式</p>
+          <p class="value">{{ adminSelectedEvent.contact || '-' }}</p>
+        </div>
+      </article>
+    </section>
+
+    <section v-if="adminSelectedEvent" class="admin-contest-section">
+      <h3 class="admin-section-title">竞技项目</h3>
+
+      <article v-for="group in adminContestGroups" :key="group.key" class="admin-contest-card">
+        <div class="admin-contest-header">
+          <button type="button" class="admin-contest-toggle" @click="toggleAdminContest(group.key)">
+            <span class="admin-triangle" :class="{ closed: !isAdminContestOpen(group.key) }">▼</span>
+            <span>{{ group.title }}</span>
+          </button>
+        </div>
+
+        <div class="admin-contest-table" v-show="isAdminContestOpen(group.key)">
+          <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row">
+            <div class="admin-cell age">
+              <p class="admin-group-name">{{ row.name }}</p>
+              <p class="admin-group-years">({{ row.years }})</p>
+            </div>
+
+            <div class="admin-cell types">
+              <p class="admin-type-title">男子组</p>
+              <p class="admin-type-value">{{ row.male }}</p>
+            </div>
+
+            <div class="admin-cell types">
+              <p class="admin-type-title">女子组</p>
+              <p class="admin-type-value">{{ row.female }}</p>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
+.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
+.admin-event-top { border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding-bottom: 0.95rem; }
+.admin-event-picker { margin-top: 0.7rem; display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0.8rem; align-items: center; }
+.admin-event-picker label { color: #334155; font-weight: 560; }
+.admin-event-picker-main { display: grid; grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr); gap: 0.6rem; align-items: center; }
+.admin-event-picker-main input, .admin-event-picker-main select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; padding: 0 0.7rem; background: #fff; }
+.admin-event-hero { margin-top: 1rem; border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding: 1.4rem 1rem 1rem; text-align: center; }
+.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; }
+.admin-event-hero h2 { margin-top: 0.9rem; color: #0f172a; font-size: clamp(1.25rem, 2.3vw, 1.8rem); }
+.admin-event-meta { margin-top: 0.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; color: #475569; }
+.admin-event-info-grid { margin-top: 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
+.admin-event-info-panel { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.95rem; }
+.admin-event-info-panel h3 { margin: 0 0 0.85rem; color: #0f172a; font-size: 1.2rem; }
+.admin-field-grid { display: grid; grid-template-columns: 110px 1fr; gap: 0.7rem 0.85rem; }
+.admin-contest-section { margin-top: 1rem; }
+.admin-section-title { margin: 0 0 0.8rem; color: #0f172a; font-size: 1.4rem; }
+.admin-contest-card { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 10px; overflow: hidden; background: #fff; margin-bottom: 0.65rem; }
+.admin-contest-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-contest-toggle { flex: 1; border: none; background: #f8fafc; text-align: left; padding: 0.7rem 0.9rem; font-size: 1.2rem; font-weight: 650; color: #1f2937; display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
+.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform 0.2s ease; }
+.admin-triangle.closed { transform: rotate(-90deg); }
+.admin-contest-row { display: grid; grid-template-columns: 280px 1fr 1fr; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-contest-row:first-child { border-top: none; }
+.admin-cell { padding: 0.9rem 1rem; }
+.admin-cell + .admin-cell { border-left: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-group-name { margin: 0; font-weight: 700; color: #111827; }
+.admin-group-years { margin: 0.4rem 0 0; color: #6b7280; }
+.admin-type-title { margin: 0 0 0.48rem; color: #374151; font-weight: 600; border-bottom: 1px dashed rgba(148, 163, 184, 0.4); padding-bottom: 0.3rem; }
+.admin-type-value { margin: 0; color: #4b5563; line-height: 1.65; }
+.label { color: #374151; font-weight: 560; }
+.value { padding: 0.65rem 0.75rem; border: 1px solid rgba(255, 106, 0, 0.22); border-radius: 10px; background: rgba(255, 255, 255, 0.94); color: #475569; }
+.btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
+.btn-primary { background: #2563eb; }
+.btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
+.admin-event-hero-actions { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.8rem; justify-content: center; }
+
+@media (max-width: 980px) { .admin-event-info-grid { grid-template-columns: 1fr; } .admin-event-picker { grid-template-columns: 1fr; } .admin-event-picker-main { grid-template-columns: 1fr; } .admin-contest-row { grid-template-columns: 1fr; } .admin-cell + .admin-cell { border-left: none; border-top: 1px solid rgba(148, 163, 184, 0.2); } }
+</style>
