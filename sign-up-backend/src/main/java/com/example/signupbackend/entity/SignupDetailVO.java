@@ -21,6 +21,7 @@ public class SignupDetailVO {
     private String item;
     private String levelRange;
     private String status;
+    private String athleteNumber;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

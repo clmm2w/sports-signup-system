@@ -129,6 +129,11 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
+    public void updateOrderBookPath(Long id, String orderBookPath) {
+        eventMapper.updateOrderBookPath(id, orderBookPath);
+    }
+
+    @Override
     public void deleteEvent(Long id) {
         eventMapper.delete(id);
     }

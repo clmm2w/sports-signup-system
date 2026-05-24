@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
-import { unitApi, coachApi } from '../../../utils/api'
+import { unitApi, coachApi, athleteApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
 
 const { showToast } = useToast()
@@ -21,6 +21,10 @@ const unitTypeOptions = ['企业', '学校', '俱乐部', '个人']
 
 const unitMemberStore = ref({})
 const showUnitEditModal = ref(false)
+const showUnitMemberModal = ref(false)
+const unitMemberModalMode = ref('add')
+const showUnitAthleteModal = ref(false)
+const unitAthleteModalMode = ref('add')
 
 async function loadUnits() {
   loading.value = true
@@ -50,8 +54,6 @@ onMounted(() => {
 })
 
 const unitModalMode = ref('add')
-const showUnitMemberModal = ref(false)
-const unitMemberModalMode = ref('add')
 const unitEditForm = reactive({
   id: '',
   name: '',
@@ -69,6 +71,16 @@ const unitMemberForm = reactive({
   phone: '',
   idNumber: '',
   avatar: '',
+})
+
+const unitAthleteStore = ref({})
+const unitAthleteForm = reactive({
+  id: '',
+  name: '',
+  phone: '',
+  gender: '',
+  idCard: '',
+  birthdate: '',
 })
 
 const filteredUnits = computed(() => {
@@ -96,6 +108,11 @@ const allUnitsChecked = computed(() => {
 const unitMembers = computed(() => {
   if (!unitEditForm.id) return []
   return unitMemberStore.value[unitEditForm.id] || []
+})
+
+const unitAthletes = computed(() => {
+  if (!unitEditForm.id) return []
+  return unitAthleteStore.value[unitEditForm.id] || []
 })
 
 function updateUnits(newUnits) {
@@ -172,7 +189,7 @@ async function editUnit(unit) {
   // 从后端加载成员列表
   try {
     const unitId = unit.id.replace('unit-', '')
-    const response = await coachApi.getList(parseInt(unitId, 10))
+    const response = await coachApi.getList({ unitId: parseInt(unitId, 10) })
     const members = response.data.map(member => ({
       id: `mem-${member.id}`,
       role: member.role || '',
@@ -189,6 +206,27 @@ async function editUnit(unit) {
     updateUnitMemberStore(newStore)
   } catch (error) {
     console.error('加载成员列表失败:', error)
+  }
+  
+  // 从后端加载运动员列表
+  try {
+    const unitId = unit.id.replace('unit-', '')
+    const response = await athleteApi.getList({ unitId: parseInt(unitId, 10) })
+    const athletes = response.data.map(athlete => ({
+      id: `ath-${athlete.id}`,
+      name: athlete.name,
+      phone: athlete.phone || '',
+      gender: athlete.gender || '',
+      idCard: athlete.idCard || '',
+      birthdate: athlete.birthdate || ''
+    }))
+    
+    unitAthleteStore.value = {
+      ...unitAthleteStore.value,
+      [unit.id]: athletes
+    }
+  } catch (error) {
+    console.error('加载运动员列表失败:', error)
   }
   
   showUnitEditModal.value = true
@@ -345,6 +383,119 @@ function deleteUnitMember(memberId) {
       }
       updateUnitMemberStore(newStore)
       showToast('成员已删除', 'success')
+    } catch (error) {
+      showToast(error.message || '删除失败', 'error')
+    }
+  }
+  
+  doDelete()
+}
+
+function openAddUnitAthleteModal() {
+  unitAthleteModalMode.value = 'add'
+  unitAthleteForm.id = ''
+  unitAthleteForm.name = ''
+  unitAthleteForm.phone = ''
+  unitAthleteForm.gender = ''
+  unitAthleteForm.idCard = ''
+  unitAthleteForm.birthdate = ''
+  showUnitAthleteModal.value = true
+}
+
+function openEditUnitAthleteModal(athlete) {
+  unitAthleteModalMode.value = 'edit'
+  unitAthleteForm.id = athlete.id
+  unitAthleteForm.name = athlete.name
+  unitAthleteForm.phone = athlete.phone || ''
+  unitAthleteForm.gender = athlete.gender || ''
+  unitAthleteForm.idCard = athlete.idCard || ''
+  unitAthleteForm.birthdate = athlete.birthdate || ''
+  showUnitAthleteModal.value = true
+}
+
+function closeUnitAthleteModal() {
+  showUnitAthleteModal.value = false
+}
+
+async function saveUnitAthlete() {
+  if (!unitAthleteForm.name.trim()) {
+    showToast('请填写运动员姓名', 'error')
+    return
+  }
+
+  if (!unitEditForm.id) {
+    showToast('请先选择或创建单位', 'error')
+    return
+  }
+
+  try {
+    const unitId = unitEditForm.id.replace('unit-', '')
+    const athleteData = {
+      name: unitAthleteForm.name.trim(),
+      phone: unitAthleteForm.phone.trim(),
+      gender: unitAthleteForm.gender,
+      idCard: unitAthleteForm.idCard.trim(),
+      birthdate: unitAthleteForm.birthdate,
+      unitId: parseInt(unitId, 10)
+    }
+
+    let realId = null
+    if (unitAthleteModalMode.value === 'add') {
+      const response = await athleteApi.create(athleteData)
+      realId = response.data.id
+      showToast('运动员已添加', 'success')
+    } else {
+      const athleteId = unitAthleteForm.id.replace('ath-', '')
+      await athleteApi.update({ id: parseInt(athleteId, 10), ...athleteData })
+      showToast('运动员信息已更新', 'success')
+    }
+
+    const currentList = [...(unitAthleteStore.value[unitEditForm.id] || [])]
+    if (unitAthleteModalMode.value === 'add') {
+      currentList.push({
+        id: `ath-${realId}`,
+        name: unitAthleteForm.name.trim(),
+        phone: unitAthleteForm.phone.trim(),
+        gender: unitAthleteForm.gender,
+        idCard: unitAthleteForm.idCard.trim(),
+        birthdate: unitAthleteForm.birthdate,
+      })
+    } else {
+      const idx = currentList.findIndex((item) => item.id === unitAthleteForm.id)
+      if (idx >= 0) {
+        currentList[idx] = {
+          ...currentList[idx],
+          name: unitAthleteForm.name.trim(),
+          phone: unitAthleteForm.phone.trim(),
+          gender: unitAthleteForm.gender,
+          idCard: unitAthleteForm.idCard.trim(),
+          birthdate: unitAthleteForm.birthdate,
+        }
+      }
+    }
+    unitAthleteStore.value = {
+      ...unitAthleteStore.value,
+      [unitEditForm.id]: currentList,
+    }
+    showUnitAthleteModal.value = false
+  } catch (error) {
+    showToast(error.message || '保存失败', 'error')
+  }
+}
+
+function deleteUnitAthlete(athleteId) {
+  if (!confirm('确定要删除该运动员吗？')) return
+  
+  async function doDelete() {
+    try {
+      const id = athleteId.replace('ath-', '')
+      await athleteApi.delete(parseInt(id, 10))
+      const currentList = [...(unitAthleteStore.value[unitEditForm.id] || [])]
+      unitAthleteStore.value = {
+        ...unitAthleteStore.value,
+        [unitEditForm.id]: currentList.filter((item) => item.id !== athleteId),
+      }
+      showToast('运动员已删除', 'success')
     } catch (error) {
       showToast(error.message || '删除失败', 'error')
     }
@@ -538,6 +689,25 @@ async function deleteBatchUnits() {
           </div>
         </section>
 
+        <section class="unit-athlete-block">
+          <div class="unit-member-head">
+            <h4>运动员</h4>
+            <button class="btn btn-primary" type="button" @click="openAddUnitAthleteModal">添加运动员</button>
+          </div>
+
+          <div class="unit-member-list">
+            <article class="unit-member-card" v-for="athlete in unitAthletes" :key="athlete.id">
+              <p class="member-name">{{ athlete.name }}</p>
+              <p class="member-role">{{ athlete.gender === '男' ? '男' : athlete.gender === '女' ? '女' : '' }}</p>
+              <div class="member-ops">
+                <button class="text-op" type="button" @click="openEditUnitAthleteModal(athlete)">编辑</button>
+                <button class="text-op danger" type="button" @click="deleteUnitAthlete(athlete.id)">删除</button>
+              </div>
+            </article>
+            <p v-if="unitAthletes.length === 0" class="empty-bind">暂无运动员</p>
+          </div>
+        </section>
+
         <div class="modal-actions roomy-actions">
           <button class="btn btn-primary" type="button" @click="saveUnitEdit">{{ unitModalMode.value === 'add' ? '添加' : '保存' }}</button>
           <button class="btn btn-outline" type="button" @click="closeUnitEditModal">取消</button>
@@ -567,9 +737,8 @@ async function deleteBatchUnits() {
               <span>队员类型:</span>
               <select v-model="unitMemberForm.role">
                 <option value="">请选择</option>
-                <option value="主教练">主教练</option>
+                <option value="教练">教练</option>
                 <option value="领队">领队</option>
-                <option value="副教练">副教练</option>
                 <option value="工作人员">工作人员</option>
               </select>
             </label>
@@ -582,6 +751,42 @@ async function deleteBatchUnits() {
         <div class="modal-actions roomy-actions">
           <button class="btn btn-primary" type="button" @click="saveUnitMember">{{ unitMemberModalMode === 'add' ? '添加' : '保存' }}</button>
           <button class="btn btn-outline" type="button" @click="closeUnitMemberModal">取消</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-mask" v-if="showUnitAthleteModal" @click.self="closeUnitAthleteModal">
+      <section class="unit-member-modal">
+        <header class="unit-detail-head">
+          <h3>单位管理_运动员操作</h3>
+          <button type="button" class="modal-close" @click="closeUnitAthleteModal">×</button>
+        </header>
+
+        <div class="unit-member-form-grid">
+          <div class="unit-member-left">
+            <p class="meta-label">单位名称:</p>
+            <p class="meta-value">{{ unitEditForm.name }}</p>
+          </div>
+
+          <div class="unit-member-right">
+            <label><span>运动员姓名</span><input v-model="unitAthleteForm.name" type="text" placeholder="请输入运动员姓名" /></label>
+            <label>
+              <span>性别</span>
+              <select v-model="unitAthleteForm.gender">
+                <option value="">请选择</option>
+                <option value="男">男</option>
+                <option value="女">女</option>
+              </select>
+            </label>
+            <label><span>联系方式</span><input v-model="unitAthleteForm.phone" type="text" placeholder="请输入联系电话" /></label>
+            <label><span>身份证号码</span><input v-model="unitAthleteForm.idCard" type="text" placeholder="请输入身份证号码" /></label>
+            <label><span>出生日期</span><input v-model="unitAthleteForm.birthdate" type="date" /></label>
+          </div>
+        </div>
+
+        <div class="modal-actions roomy-actions">
+          <button class="btn btn-primary" type="button" @click="saveUnitAthlete">{{ unitAthleteModalMode === 'add' ? '添加' : '保存' }}</button>
+          <button class="btn btn-outline" type="button" @click="closeUnitAthleteModal">取消</button>
         </div>
       </section>
     </div>

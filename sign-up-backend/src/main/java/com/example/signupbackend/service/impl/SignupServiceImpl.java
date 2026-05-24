@@ -12,6 +12,7 @@ import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
 import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.service.SignupCoachService;
+import com.example.signupbackend.service.AthleteEventNumberService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +54,9 @@ public class SignupServiceImpl implements SignupService {
     
     @Autowired
     private SignupCoachService signupCoachService;
+    
+    @Autowired
+    private AthleteEventNumberService athleteEventNumberService;
 
     @Override
     public void createSignup(Signup signup) {
@@ -123,6 +127,16 @@ public class SignupServiceImpl implements SignupService {
     @Override
     @Transactional
     public void deleteSignup(Long id) {
+        Signup signup = signupMapper.findById(id);
+        if (signup != null) {
+            List<SignupDetail> details = signupDetailMapper.findBySignupId(id);
+            for (SignupDetail detail : details) {
+                AthleteEventNumber number = athleteEventNumberService.findByAthleteAndEvent(detail.getAthleteId(), signup.getEventId());
+                if (number != null) {
+                    athleteEventNumberService.deleteByAthleteAndEvent(detail.getAthleteId(), signup.getEventId());
+                }
+            }
+        }
         signupCoachMapper.deleteBySignupId(id);
         signupDetailMapper.deleteBySignupId(id);
         signupMapper.delete(id);
@@ -202,11 +216,8 @@ public class SignupServiceImpl implements SignupService {
                     coachVO.setRole(coach.getRole());
                     
                     switch (coach.getRole()) {
-                        case "主教练":
+                        case "教练":
                             headCoaches.add(coachVO);
-                            break;
-                        case "副教练":
-                            assistantCoaches.add(coachVO);
                             break;
                         case "领队":
                             leaders.add(coachVO);
@@ -236,6 +247,11 @@ public class SignupServiceImpl implements SignupService {
                     athleteVO.setGender(athlete.getGender());
                     athleteVO.setIdCard(athlete.getIdCard());
                     athleteVO.setPhone(athlete.getPhone());
+                }
+                
+                AthleteEventNumber athleteEventNumber = athleteEventNumberService.findByAthleteAndEvent(detail.getAthleteId(), eventId);
+                if (athleteEventNumber != null) {
+                    athleteVO.setAthleteNumber(athleteEventNumber.getAthleteNumber());
                 }
                 
                 ContestGroup group = contestGroupMapper.findById(detail.getContestGroupId());

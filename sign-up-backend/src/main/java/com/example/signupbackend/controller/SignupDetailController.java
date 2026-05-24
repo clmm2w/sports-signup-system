@@ -33,6 +33,9 @@ public class SignupDetailController {
     @Autowired
     private ContestService contestService;
 
+    @Autowired
+    private AthleteEventNumberService athleteEventNumberService;
+
     @GetMapping("/list")
     public Response<List<SignupDetail>> getSignupDetailList(@RequestParam(required = false) Long signupId) {
         List<SignupDetail> details;
@@ -81,6 +84,13 @@ public class SignupDetailController {
                 vo.setAthleteName(athlete.getName());
                 vo.setAthleteGender(athlete.getGender());
                 gender = athlete.getGender();
+                
+                if (signup != null) {
+                    AthleteEventNumber athleteEventNumber = athleteEventNumberService.findByAthleteAndEvent(detail.getAthleteId(), signup.getEventId());
+                    if (athleteEventNumber != null) {
+                        vo.setAthleteNumber(athleteEventNumber.getAthleteNumber());
+                    }
+                }
             }
 
             ContestGroup contestGroup = contestGroupService.findById(detail.getContestGroupId());

@@ -3,12 +3,14 @@ import { computed, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
+import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, contestGroupApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
 import configTemplate from '../../../assets/files/竞赛项目模板.xlsx?url'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
+const { importOrderBook, exportOrderBook, deleteOrderBook } = useOrderBook()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -145,6 +147,32 @@ async function adminDownloadSignup() {
     (id) => signupApi.getFullInfoByEventId(id),
     showToast
   )
+}
+
+async function handleImportOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await importOrderBook(adminEventSelectedId.value, showToast)
+}
+
+async function handleExportOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await exportOrderBook(adminEventSelectedId.value, showToast)
+}
+
+async function handleDeleteOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  const success = await deleteOrderBook(adminEventSelectedId.value, showToast)
+  if (success) {
+  }
 }
 
 function adminDownloadConfigTemplate() {
@@ -389,7 +417,6 @@ const selectedAthletes = ref([])
 const adminUnits = ref([])
 const adminSelectedUnit = ref(null)
 const adminHeadCoaches = ref([])
-const adminAssistantCoaches = ref([])
 const adminLeaders = ref([])
 const adminStaff = ref([])
 const adminAthletes = ref([])
@@ -457,8 +484,7 @@ async function loadTeamMembersForUnit(unitId) {
   try {
     const res = await coachApi.getList({ unitId })
     const members = res.data || []
-    adminHeadCoaches.value = members.filter(m => m.role === '主教练').map(m => ({ ...m, checked: false }))
-    adminAssistantCoaches.value = members.filter(m => m.role === '副教练').map(m => ({ ...m, checked: false }))
+    adminHeadCoaches.value = members.filter(m => m.role === '教练').map(m => ({ ...m, checked: false }))
     adminLeaders.value = members.filter(m => m.role === '领队').map(m => ({ ...m, checked: false }))
     adminStaff.value = members.filter(m => m.role === '工作人员').map(m => ({ ...m, checked: false }))
   } catch (error) {
@@ -508,10 +534,6 @@ async function selectAdminUnit(unit) {
 }
 
 function toggleAdminHeadCoach(coach) {
-  coach.checked = !coach.checked
-}
-
-function toggleAdminAssistantCoach(coach) {
   coach.checked = !coach.checked
 }
 
@@ -645,7 +667,6 @@ async function submitAdminSignup() {
 
     const selectedCoaches = [
       ...adminHeadCoaches.value.filter(c => c.checked),
-      ...adminAssistantCoaches.value.filter(c => c.checked),
       ...adminLeaders.value.filter(c => c.checked),
       ...adminStaff.value.filter(c => c.checked)
     ]
@@ -691,7 +712,6 @@ function adminNextStep() {
   // 步骤2：录入领队及教练（可选，但建议至少选择一个）
   if (adminCurrentStep.value === 2) {
     const hasSelectedCoach = adminHeadCoaches.value.some(c => c.checked) ||
-      adminAssistantCoaches.value.some(c => c.checked) ||
       adminLeaders.value.some(l => l.checked) ||
       adminStaff.value.some(s => s.checked)
     if (!hasSelectedCoach) {
@@ -761,6 +781,9 @@ onMounted(() => {
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
+        <button type="button" class="btn btn-primary" @click="handleImportOrderBook">导入秩序册</button>
+        <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
+        <button type="button" class="btn btn-outline" @click="handleDeleteOrderBook">删除秩序册</button>
       </div>
     </section>
 
@@ -907,9 +930,7 @@ onMounted(() => {
             <h3>选择带队成员</h3>
             <div class="admin-member-section">
               <div class="admin-section-header">
-                <span class="admin-section-title">主教练</span>
-                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
-                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('主教练')">添加成员</button> -->
+                <span class="admin-section-title">教练</span>
               </div>
               <div class="admin-member-list">
                 <div v-for="coach in adminHeadCoaches" :key="coach.id" class="admin-member-item">
@@ -921,23 +942,7 @@ onMounted(() => {
 
             <div class="admin-member-section">
               <div class="admin-section-header">
-                <span class="admin-section-title">副教练</span>
-                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
-                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('副教练')">添加成员</button> -->
-              </div>
-              <div class="admin-member-list">
-                <div v-for="coach in adminAssistantCoaches" :key="coach.id" class="admin-member-item">
-                  <div class="admin-member-name">{{ coach.name }}</div>
-                  <input type="checkbox" :checked="coach.checked" @change="toggleAdminAssistantCoach(coach)" />
-                </div>
-              </div>
-            </div>
-
-            <div class="admin-member-section">
-              <div class="admin-section-header">
                 <span class="admin-section-title">领队</span>
-                <!-- 暂时用不上，如果后续要用到这个按钮，读到这里，可以复用此处功能 -->
-                <!-- <button type="button" class="admin-add-btn" @click="openAddMemberModal('领队')">添加成员</button> -->
               </div>
               <div class="admin-member-list">
                 <div v-for="leader in adminLeaders" :key="leader.id" class="admin-member-item">
@@ -1042,11 +1047,7 @@ onMounted(() => {
             <div class="admin-selected-members">
               <div v-for="coach in adminHeadCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
                 {{ coach.name }}
-                <span class="admin-member-role">主教练</span>
-              </div>
-              <div v-for="coach in adminAssistantCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
-                {{ coach.name }}
-                <span class="admin-member-role">副教练</span>
+                <span class="admin-member-role">教练</span>
               </div>
               <div v-for="leader in adminLeaders.filter(l => l.checked)" :key="leader.id" class="admin-selected-member">
                 {{ leader.name }}

@@ -1,7 +1,10 @@
 package com.example.signupbackend.service.impl;
 
+import com.example.signupbackend.entity.Signup;
 import com.example.signupbackend.entity.SignupDetail;
 import com.example.signupbackend.mapper.SignupDetailMapper;
+import com.example.signupbackend.mapper.SignupMapper;
+import com.example.signupbackend.service.AthleteEventNumberService;
 import com.example.signupbackend.service.SignupDetailService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -12,6 +15,12 @@ import java.util.List;
 public class SignupDetailServiceImpl implements SignupDetailService {
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+
+    @Autowired
+    private SignupMapper signupMapper;
+
+    @Autowired
+    private AthleteEventNumberService athleteEventNumberService;
 
     @Override
     public List<SignupDetail> findBySignupId(Long signupId) {
@@ -31,6 +40,10 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     @Override
     public void createSignupDetail(SignupDetail signupDetail) {
         signupDetailMapper.insert(signupDetail);
+        Signup signup = signupMapper.findById(signupDetail.getSignupId());
+        if (signup != null) {
+            athleteEventNumberService.getOrCreateNumber(signupDetail.getAthleteId(), signup.getEventId());
+        }
     }
 
     @Override

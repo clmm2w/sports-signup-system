@@ -2,10 +2,7 @@ import axios from 'axios'
 
 const api = axios.create({
   baseURL: 'http://localhost:8080/api',
-  timeout: 10000,
-  headers: {
-    'Content-Type': 'application/json'
-  }
+  timeout: 10000
 })
 
 api.interceptors.request.use(
@@ -24,6 +21,9 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   response => {
     const res = response.data
+    if (res instanceof Blob) {
+      return response
+    }
     if (res.code !== 200) {
       console.error('API错误:', res.message)
       return Promise.reject(res)
@@ -60,6 +60,7 @@ api.interceptors.response.use(
 
 export const userApi = {
   login: (data) => api.post('/user/login', data),
+  register: (data) => api.post('/user/register', data),
   getList: () => api.get('/user/list'),
   getDetail: (id) => api.get(`/user/detail/${id}`),
   create: (data) => api.post('/user/create', data),
@@ -82,7 +83,12 @@ export const eventApi = {
   updateStatus: (id, status) => api.put(`/event/update-status/${id}`, { status }),
   audit: (id, auditStatus) => api.put(`/event/audit/${id}`, { auditStatus }),
   delete: (id) => api.delete(`/event/delete/${id}`),
-  deleteBatch: (ids) => api.delete('/event/delete-batch', { data: ids })
+  deleteBatch: (ids) => api.delete('/event/delete-batch', { data: ids }),
+  uploadOrderBook: (id, formData) => api.post(`/event/${id}/order-book`, formData),
+  downloadOrderBook: (id) => api.get(`/event/${id}/order-book`, {
+    responseType: 'blob'
+  }),
+  deleteOrderBook: (id) => api.delete(`/event/${id}/order-book`)
 }
 
 export const signupApi = {

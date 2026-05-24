@@ -17,10 +17,24 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
 
+import java.net.URLEncoder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import io.jsonwebtoken.Claims;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/event")
@@ -33,6 +47,9 @@ public class EventController {
 
     @Autowired
     private JwtUtils jwtUtils;
+
+    @Value("${app.upload.path}")
+    private String uploadPath;
 
     @GetMapping("/list")
     public Response<List<Event>> getEventList() {
@@ -138,5 +155,105 @@ public class EventController {
     public Response<?> deleteBatch(@RequestBody List<Long> ids) {
         eventService.deleteBatch(ids);
         return Response.success("批量删除成功");
+    }
+
+    @PostMapping("/{id}/order-book")
+    public Response<?> uploadOrderBook(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
+        if (file.isEmpty()) {
+            return Response.error("请选择文件");
+        }
+
+        String originalFilename = file.getOriginalFilename();
+        if (originalFilename == null ||
+            (!originalFilename.toLowerCase().endsWith(".pdf") &&
+             !originalFilename.toLowerCase().endsWith(".doc") &&
+             !originalFilename.toLowerCase().endsWith(".docx"))) {
+            return Response.error("只支持PDF和Word文件");
+        }
+
+        try {
+            Event event = eventService.findById(id);
+            if (event == null) {
+                return Response.error("赛事不存在");
+            }
+
+            Path uploadDir = Paths.get(uploadPath).toAbsolutePath().normalize();
+            if (!Files.exists(uploadDir)) {
+                Files.createDirectories(uploadDir);
+            }
+
+            if (event.getOrderBookPath() != null && !event.getOrderBookPath().isEmpty()) {
+                Path oldFile = Paths.get(event.getOrderBookPath()).toAbsolutePath().normalize();
+                Files.deleteIfExists(oldFile);
+            }
+
+            String extension = "";
+            int dotIndex = originalFilename.lastIndexOf('.');
+            if (dotIndex > 0) {
+                extension = originalFilename.substring(dotIndex);
+            }
+            String newFileName = id + "_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
+            Path targetLocation = uploadDir.resolve(newFileName);
+            Files.copy(file.getInputStream(), targetLocation, StandardCopyOption.REPLACE_EXISTING);
+
+            eventService.updateOrderBookPath(id, targetLocation.toString());
+            return Response.success("上传成功");
+        } catch (IOException e) {
+            return Response.error("上传失败: " + e.getMessage());
+        }
+    }
+
+    @GetMapping("/{id}/order-book")
+    public void downloadOrderBook(@PathVariable Long id, HttpServletResponse response) {
+        Event event = eventService.findById(id);
+        if (event == null || event.getOrderBookPath() == null || event.getOrderBookPath().isEmpty()) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+
+        try {
+            Path filePath = Paths.get(event.getOrderBookPath()).toAbsolutePath().normalize();
+            if (!Files.exists(filePath)) {
+                response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+                return;
+            }
+
+            String fileName = filePath.getFileName().toString();
+            
+            String contentType = Files.probeContentType(filePath);
+            if (contentType == null) {
+                contentType = "application/octet-stream";
+            }
+            response.setContentType(contentType);
+            
+            String encodedFileName = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20");
+            response.setHeader("Content-Disposition", "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName);
+
+            Files.copy(filePath, response.getOutputStream());
+            response.flushBuffer();
+        } catch (IOException e) {
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @DeleteMapping("/{id}/order-book")
+    public Response<?> deleteOrderBook(@PathVariable Long id) {
+        Event event = eventService.findById(id);
+        if (event == null) {
+            return Response.error("赛事不存在");
+        }
+
+        if (event.getOrderBookPath() == null || event.getOrderBookPath().isEmpty()) {
+            return Response.error("该赛事暂无秩序册可删除");
+        }
+
+        try {
+            Path filePath = Paths.get(event.getOrderBookPath()).toAbsolutePath().normalize();
+            Files.deleteIfExists(filePath);
+            eventService.updateOrderBookPath(id, null);
+            return Response.success("删除成功");
+        } catch (IOException e) {
+            return Response.error("删除失败: " + e.getMessage());
+        }
     }
 }

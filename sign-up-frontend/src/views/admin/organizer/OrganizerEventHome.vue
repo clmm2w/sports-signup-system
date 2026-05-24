@@ -3,11 +3,13 @@ import { computed, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
+import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, contestGroupApi, contestApi, signupApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
+const { importOrderBook, exportOrderBook, deleteOrderBook } = useOrderBook()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -142,6 +144,30 @@ async function adminDownloadSignup() {
   )
 }
 
+async function handleImportOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await importOrderBook(adminEventSelectedId.value, showToast)
+}
+
+async function handleExportOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await exportOrderBook(adminEventSelectedId.value, showToast)
+}
+
+async function handleDeleteOrderBook() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await deleteOrderBook(adminEventSelectedId.value, showToast)
+}
+
 onMounted(() => {
   loadEvents()
 })
@@ -172,6 +198,9 @@ onMounted(() => {
       </div>
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
+        <button type="button" class="btn btn-primary" @click="handleImportOrderBook">导入秩序册</button>
+        <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
+        <button type="button" class="btn btn-outline" @click="handleDeleteOrderBook">删除秩序册</button>
       </div>
     </section>
 

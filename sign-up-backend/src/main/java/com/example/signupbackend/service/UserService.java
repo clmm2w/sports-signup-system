@@ -6,6 +6,7 @@ import java.util.Map;
 
 public interface UserService {
     Map<String, Object> login(String username, String password);
+    Map<String, Object> register(String nickname, String phone, String password);
     User findById(Long id);
     User findByUsernameOrPhone(String username);
     List<User> findAll();

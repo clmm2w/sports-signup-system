@@ -156,7 +156,6 @@ const selectedAthletes = ref([])
 const signupUnits = ref([])
 const selectedUnit = ref(null)
 const headCoaches = ref([])
-const assistantCoaches = ref([])
 const leaders = ref([])
 const staff = ref([])
 const athletes = ref([])
@@ -210,8 +209,7 @@ async function loadTeamMembersForUnit(unitId) {
   try {
     const res = await coachApi.getList({ unitId })
     const members = res.data || []
-    headCoaches.value = members.filter(m => m.role === '主教练').map(m => ({ ...m, checked: false }))
-    assistantCoaches.value = members.filter(m => m.role === '副教练').map(m => ({ ...m, checked: false }))
+    headCoaches.value = members.filter(m => m.role === '教练').map(m => ({ ...m, checked: false }))
     leaders.value = members.filter(m => m.role === '领队').map(m => ({ ...m, checked: false }))
     staff.value = members.filter(m => m.role === '工作人员').map(m => ({ ...m, checked: false }))
   } catch (error) {
@@ -274,7 +272,6 @@ function closeSignup() {
   currentStep.value = 1
   selectedUnit.value = null
   headCoaches.value = []
-  assistantCoaches.value = []
   leaders.value = []
   staff.value = []
   athletes.value = []
@@ -287,10 +284,6 @@ function selectUnit(unit) {
 }
 
 function toggleHeadCoach(coach) {
-  coach.checked = !coach.checked
-}
-
-function toggleAssistantCoach(coach) {
   coach.checked = !coach.checked
 }
 
@@ -350,7 +343,6 @@ function nextStep() {
   // 步骤2：录入领队及教练（可选，但建议至少选择一个）
   if (currentStep.value === 2) {
     const hasSelectedCoach = headCoaches.value.some(c => c.checked) ||
-      assistantCoaches.value.some(c => c.checked) ||
       leaders.value.some(l => l.checked) ||
       staff.value.some(s => s.checked)
     if (!hasSelectedCoach) {
@@ -431,7 +423,6 @@ async function submitSignup() {
 
     const selectedCoaches = [
       ...headCoaches.value.filter(c => c.checked),
-      ...assistantCoaches.value.filter(c => c.checked),
       ...leaders.value.filter(l => l.checked),
       ...staff.value.filter(s => s.checked)
     ]
@@ -630,27 +621,14 @@ async function submitSignup() {
             <h3>选择带队成员</h3>
             <div class="member-section">
               <div class="section-header">
-                <span class="section-title">主教练</span>
+                <span class="section-title">教练</span>
               </div>
               <div class="member-list">
                 <div v-for="coach in headCoaches" :key="coach.id" class="member-item">
                   <div class="member-name">{{ coach.name }}</div>
                   <input type="checkbox" :checked="coach.checked" @change="toggleHeadCoach(coach)" />
                 </div>
-                <div v-if="headCoaches.length === 0" class="empty-tip">暂无主教练</div>
-              </div>
-            </div>
-
-            <div class="member-section">
-              <div class="section-header">
-                <span class="section-title">副教练</span>
-              </div>
-              <div class="member-list">
-                <div v-for="coach in assistantCoaches" :key="coach.id" class="member-item">
-                  <div class="member-name">{{ coach.name }}</div>
-                  <input type="checkbox" :checked="coach.checked" @change="toggleAssistantCoach(coach)" />
-                </div>
-                <div v-if="assistantCoaches.length === 0" class="empty-tip">暂无副教练</div>
+                <div v-if="headCoaches.length === 0" class="empty-tip">暂无教练</div>
               </div>
             </div>
 
@@ -761,11 +739,7 @@ async function submitSignup() {
             <div class="selected-members">
               <div v-for="coach in headCoaches.filter(c => c.checked)" :key="coach.id" class="selected-member">
                 {{ coach.name }}
-                <span class="member-role">主教练</span>
-              </div>
-              <div v-for="coach in assistantCoaches.filter(c => c.checked)" :key="coach.id" class="selected-member">
-                {{ coach.name }}
-                <span class="member-role">副教练</span>
+                <span class="member-role">教练</span>
               </div>
               <div v-for="leader in leaders.filter(l => l.checked)" :key="leader.id" class="selected-member">
                 {{ leader.name }}
@@ -775,7 +749,7 @@ async function submitSignup() {
                 {{ staffMember.name }}
                 <span class="member-role">工作人员</span>
               </div>
-              <div v-if="!headCoaches.filter(c => c.checked).length && !assistantCoaches.filter(c => c.checked).length && !leaders.filter(l => l.checked).length && !staff.filter(s => s.checked).length" class="empty-tip">
+              <div v-if="!headCoaches.filter(c => c.checked).length && !leaders.filter(l => l.checked).length && !staff.filter(s => s.checked).length" class="empty-tip">
                 未选择任何带队成员
               </div>
             </div>

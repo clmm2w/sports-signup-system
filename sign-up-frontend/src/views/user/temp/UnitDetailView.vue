@@ -40,7 +40,7 @@ const athleteForm = reactive({
 const teamForm = reactive({
   id: '',
   name: '',
-  role: '主教练',
+  role: '教练',
   phone: '',
 })
 
@@ -88,7 +88,7 @@ async function loadTeamMembers() {
     const coachList = coachResponse.data.map(item => ({
       id: item.id,
       name: item.name,
-      role: '主教练',
+      role: '教练',
       phone: ''
     }))
     
@@ -427,7 +427,7 @@ function openTeamModal(mode, item = null) {
   } else {
     teamForm.id = ''
     teamForm.name = ''
-    teamForm.role = '主教练'
+    teamForm.role = '教练'
     teamForm.phone = ''
   }
 
@@ -453,13 +453,13 @@ async function saveTeamMember() {
     }
 
     if (teamMode.value === 'add') {
-      if (teamForm.role === '主教练' || teamForm.role === '副教练') {
+      if (teamForm.role === '教练') {
         await coachApi.create(memberData)
       } else if (teamForm.role === '领队') {
         await leaderApi.create(memberData)
       }
     } else {
-      if (teamForm.role === '主教练' || teamForm.role === '副教练') {
+      if (teamForm.role === '教练') {
         await coachApi.update({ ...memberData, id: teamForm.id })
       } else if (teamForm.role === '领队') {
         await leaderApi.update({ ...memberData, id: teamForm.id })
@@ -564,8 +564,7 @@ async function removeTeamMember(id) {
         <div class="table-tools">
           <select v-model="teamFilter.role">
             <option value="">选择职务类型</option>
-            <option value="主教练">主教练</option>
-            <option value="副教练">副教练</option>
+            <option value="教练">教练</option>
             <option value="领队">领队</option>
             <option value="工作人员">工作人员</option>
           </select>
@@ -717,8 +716,7 @@ async function removeTeamMember(id) {
           <label>
             <span>* 职务</span>
             <select v-model="teamForm.role">
-              <option>主教练</option>
-              <option>副教练</option>
+              <option>教练</option>
               <option>领队</option>
               <option>工作人员</option>
             </select>

@@ -64,8 +64,8 @@ CREATE TABLE `coach`  (
 -- ----------------------------
 -- Records of coach
 -- ----------------------------
-INSERT INTO `coach` VALUES (12, 6, 't的主教练', '2654', '435', '主教练', '2026-05-01 11:48:14', '2026-05-01 11:48:14');
-INSERT INTO `coach` VALUES (13, 6, 't的副教练', '123', '213', '副教练', '2026-05-01 11:55:05', '2026-05-01 11:55:05');
+INSERT INTO `coach` VALUES (12, 6, 't的主教练', '2654', '435', '教练', '2026-05-01 11:48:14', '2026-05-01 11:48:14');
+INSERT INTO `coach` VALUES (13, 6, 't的副教练', '123', '213', '教练', '2026-05-01 11:55:05', '2026-05-01 11:55:05');
 INSERT INTO `coach` VALUES (14, 6, 't的领队', '123', '132', '领队', '2026-05-01 11:55:16', '2026-05-01 11:55:16');
 INSERT INTO `coach` VALUES (15, 6, 't的工作人员', '123', '123', '工作人员', '2026-05-01 11:55:26', '2026-05-01 11:55:26');
 
@@ -266,5 +266,23 @@ INSERT INTO `user` VALUES (3, 'organizer', '123456', '测试编排方', '1888888
 INSERT INTO `user` VALUES (4, 'admin2', '123456', '12', '12', 'admin', NULL, 1, '2026-04-29 23:56:34', '2026-04-29 23:56:34');
 INSERT INTO `user` VALUES (5, 't', 't', 't', 't', 'user', 6, 1, '2026-04-30 00:05:02', '2026-05-01 11:40:22');
 INSERT INTO `user` VALUES (6, 'organizer2', '1', 'oo', 'oo', 'organizer', NULL, 1, '2026-04-30 21:36:45', '2026-04-30 21:36:45');
+
+-- ----------------------------
+-- Table structure for athlete_event_number
+-- ----------------------------
+DROP TABLE IF EXISTS `athlete_event_number`;
+CREATE TABLE `athlete_event_number`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `athlete_id` bigint NOT NULL,
+  `event_id` bigint NOT NULL,
+  `athlete_number` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_athlete_event`(`athlete_id`, `event_id`) USING BTREE,
+  INDEX `event_id`(`event_id` ASC) USING BTREE,
+  CONSTRAINT `fk_aen_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_aen_event` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 SET FOREIGN_KEY_CHECKS = 1;

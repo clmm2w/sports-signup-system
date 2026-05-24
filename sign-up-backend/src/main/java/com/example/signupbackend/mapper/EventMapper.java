@@ -64,6 +64,9 @@ public interface EventMapper {
     @Update("UPDATE event SET audit_status = #{auditStatus}, updated_at = NOW() WHERE id = #{id}")
     void updateAuditStatus(@Param("id") Long id, @Param("auditStatus") String auditStatus);
 
+    @Update("UPDATE event SET order_book_path = #{orderBookPath}, updated_at = NOW() WHERE id = #{id}")
+    void updateOrderBookPath(@Param("id") Long id, @Param("orderBookPath") String orderBookPath);
+
     @Delete("DELETE FROM event WHERE id = #{id}")
     void delete(Long id);
 

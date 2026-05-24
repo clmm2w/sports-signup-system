@@ -53,6 +53,38 @@ public class UserController {
         return Response.success(data);
     }
 
+    @PostMapping("/register")
+    public Response<?> register(@RequestBody Map<String, String> request) {
+        String nickname = request.get("nickname");
+        String phone = request.get("phone");
+        String password = request.get("password");
+        
+        System.out.println("Register request received: nickname=" + nickname + ", phone=" + phone);
+        
+        Map<String, Object> result = userService.register(nickname, phone, password);
+        String error = (String) result.get("error");
+        
+        if (error != null) {
+            switch (error) {
+                case "PHONE_EMPTY":
+                    return Response.error(400, "手机号不能为空");
+                case "PASSWORD_TOO_SHORT":
+                    return Response.error(400, "密码长度不能少于6位");
+                case "PHONE_EXISTS":
+                    return Response.error(400, "该手机号已被注册");
+                default:
+                    return Response.error(500, "注册失败");
+            }
+        }
+        
+        User user = (User) result.get("user");
+        String token = jwtUtils.generateToken(user.getUsername(), user.getRole());
+        Map<String, Object> data = new HashMap<>();
+        data.put("token", token);
+        data.put("user", user);
+        return Response.success(data);
+    }
+
     @GetMapping("/list")
     public Response<List<User>> getUserList() {
         List<User> users = userService.findAll();

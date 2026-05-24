@@ -134,6 +134,7 @@ async function loadSingleSignupsFromBackend() {
         athleteId: signup.athleteId,
         athlete: athlete.name || signup.athleteName || '未知运动员',
         gender: athlete.gender || signup.athleteGender || '',
+        athleteNumber: signup.athleteNumber || '',
         contestGroupId: signup.contestGroupId,
         contestGroupName: contestGroup.name || signup.contestGroupName || '未知组别',
         matchType: signup.matchTypeName || contest.name || '竞技',
@@ -483,6 +484,7 @@ async function submitSingleSignupForm() {
               <th>级别</th>
               <th>所属单位</th>
               <th>性别</th>
+              <th>运动员号码</th>
               <th>运动员</th>
               <th>操作</th>
             </tr>
@@ -496,10 +498,11 @@ async function submitSingleSignupForm() {
               <td>{{ item.levelName }}</td>
               <td>{{ item.unit }}</td>
               <td>{{ item.gender }}</td>
+              <td>{{ item.athleteNumber }}</td>
               <td>{{ item.athlete }}</td>
               <td class="op-col"><button class="text-op" type="button" @click="editSingleSignup(item)">编辑</button></td>
             </tr>
-            <tr v-if="pagedSingleSignups.length === 0"><td colspan="9" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="pagedSingleSignups.length === 0"><td colspan="10" class="empty-cell">暂无匹配数据</td></tr>
           </tbody>
         </table>
       </div>

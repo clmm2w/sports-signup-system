@@ -17,6 +17,7 @@ public interface EventService {
     void updateEvent(Event event);
     void updateStatus(Long id, String status);
     void updateAuditStatus(Long id, String auditStatus);
+    void updateOrderBookPath(Long id, String orderBookPath);
     void deleteEvent(Long id);
     void deleteBatch(List<Long> ids);
 }

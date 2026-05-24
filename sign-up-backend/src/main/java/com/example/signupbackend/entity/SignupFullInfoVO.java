@@ -42,5 +42,6 @@ public class SignupFullInfoVO {
         private String contestName;
         private String groupName;
         private String level;
+        private String athleteNumber;
     }
 }

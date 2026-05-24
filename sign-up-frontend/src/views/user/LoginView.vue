@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
+import { userApi } from '../../utils/api'
 
 const route = useRoute()
 const router = useRouter()
@@ -74,8 +75,53 @@ async function handleLogin() {
   router.push(redirect)
 }
 
-function handleRegister() {
-  errorText.value = '当前为前端演示阶段，注册逻辑后续接后端。请先使用测试账号登录。'
+async function handleRegister() {
+  errorText.value = ''
+  
+  const { nickname, phone, password, confirmPassword } = registerForm.value
+  
+  if (!phone) {
+    errorText.value = '请输入手机号'
+    return
+  }
+  
+  if (!/^1[3-9]\d{9}$/.test(phone)) {
+    errorText.value = '请输入正确的手机号格式'
+    return
+  }
+  
+  if (!nickname) {
+    errorText.value = '请输入昵称'
+    return
+  }
+  
+  if (!password) {
+    errorText.value = '请输入密码'
+    return
+  }
+  
+  if (password.length < 6) {
+    errorText.value = '密码长度不能少于6位'
+    return
+  }
+  
+  if (password !== confirmPassword) {
+    errorText.value = '两次输入的密码不一致'
+    return
+  }
+
+  try {
+    const res = await userApi.register({ nickname, phone, password })
+    console.log('注册成功:', res)
+    
+    localStorage.setItem('token', res.data.token)
+    localStorage.setItem('user', JSON.stringify(res.data.user))
+    
+    router.push('/')
+  } catch (error) {
+    console.error('注册失败:', error)
+    errorText.value = error.message || '注册失败，请稍后重试'
+  }
 }
 </script>
 

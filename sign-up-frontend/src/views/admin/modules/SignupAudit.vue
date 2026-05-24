@@ -321,13 +321,14 @@ async function viewFullDetail(item) {
   currentSignup.value = item
   loading.value = true
   try {
-    const [coachRes, detailRes] = await Promise.all([
+    const [coachRes, fullInfoRes] = await Promise.all([
       signupCoachApi.getBySignupId(parseInt(item.id)),
-      signupDetailApi.getBySignupId(parseInt(item.id))
+      signupApi.getFullInfoByEventId(item.eventId)
     ])
     
     const coaches = coachRes.data || []
-    const athletes = detailRes.data || []
+    const fullInfo = fullInfoRes.data || []
+    const currentSignupInfo = fullInfo.find(s => s.id === parseInt(item.id))
     
     const coachMap = new Map()
     const coachList = []
@@ -350,29 +351,22 @@ async function viewFullDetail(item) {
       })
     })
     
-    const athleteMap = new Map()
     const athleteList = []
-    try {
-      const allAthletes = await athleteApi.getList()
-      allAthletes.data?.forEach(a => athleteMap.set(a.id, a))
-    } catch (e) {
-      console.error('加载运动员列表失败', e)
-    }
-    
-    athletes.forEach(sd => {
-      const athlete = athleteMap.get(sd.athleteId)
-      const group = adminSignupContestGroups.value.find(g => g.id === sd.contestGroupId)
-      athleteList.push({
-        id: sd.id,
-        athleteId: sd.athleteId,
-        name: athlete?.name || '未知',
-        idCard: athlete?.idCard || '未知',
-        gender: athlete?.gender || '未知',
-        phone: athlete?.phone || '未知',
-        groupName: group?.name || '未知',
-        level: sd.item || '未知'
+    if (currentSignupInfo && currentSignupInfo.athletes) {
+      currentSignupInfo.athletes.forEach(athlete => {
+        athleteList.push({
+          id: athlete.id,
+          athleteId: athlete.id,
+          name: athlete.name || '未知',
+          idCard: athlete.idCard || '未知',
+          gender: athlete.gender || '未知',
+          phone: athlete.phone || '未知',
+          groupName: athlete.groupName || '未知',
+          level: athlete.level || '未知',
+          athleteNumber: athlete.athleteNumber || ''
+        })
       })
-    })
+    }
     
     detailData.value = {
       coaches: coachList,
@@ -587,6 +581,7 @@ function closeDetailModal() {
                   <tr>
                     <th>姓名</th>
                     <th>性别</th>
+                    <th>运动员号码</th>
                     <th>身份证号</th>
                     <th>联系电话</th>
                     <th>项目组别</th>
@@ -597,6 +592,7 @@ function closeDetailModal() {
                   <tr v-for="athlete in detailData.athletes" :key="athlete.id">
                     <td>{{ athlete.name }}</td>
                     <td>{{ athlete.gender }}</td>
+                    <td>{{ athlete.athleteNumber }}</td>
                     <td>{{ athlete.idCard }}</td>
                     <td>{{ athlete.phone }}</td>
                     <td>{{ athlete.groupName }}</td>

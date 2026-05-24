@@ -60,6 +60,40 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
+    public Map<String, Object> register(String nickname, String phone, String password) {
+        Map<String, Object> result = new HashMap<>();
+        
+        if (phone == null || phone.isEmpty()) {
+            result.put("error", "PHONE_EMPTY");
+            return result;
+        }
+        
+        if (password == null || password.length() < 6) {
+            result.put("error", "PASSWORD_TOO_SHORT");
+            return result;
+        }
+        
+        User existingUser = userMapper.findByUsernameOrPhone(phone);
+        if (existingUser != null) {
+            result.put("error", "PHONE_EXISTS");
+            return result;
+        }
+        
+        User user = new User();
+        user.setUsername(phone);
+        user.setPhone(phone);
+        user.setPassword(password);
+        user.setNickname(nickname != null ? nickname : phone);
+        user.setRole("user");
+        user.setEnabled(1);
+        
+        userMapper.insert(user);
+        result.put("user", user);
+        result.put("error", null);
+        return result;
+    }
+
+    @Override
     public User findById(Long id) {
         return userMapper.findById(id);
     }
