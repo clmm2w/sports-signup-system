@@ -353,17 +353,20 @@ async function viewFullDetail(item) {
     
     const athleteList = []
     if (currentSignupInfo && currentSignupInfo.athletes) {
-      currentSignupInfo.athletes.forEach(athlete => {
+      currentSignupInfo.athletes.forEach((athlete, index) => {
         athleteList.push({
-          id: athlete.id,
+          id: athlete.participantId || athlete.id || index,
           athleteId: athlete.id,
-          name: athlete.name || '未知',
+          signupType: athlete.signupType || 'individual',
+          name: athlete.participantName || athlete.name || '未知',
+          members: athlete.members || [],
+          memberNames: (athlete.members || []).map(member => member.name).filter(Boolean).join('、'),
           idCard: athlete.idCard || '未知',
-          gender: athlete.gender || '未知',
+          gender: athlete.signupType === 'team' ? '团队' : (athlete.signupType === 'mixed' ? '混双' : (athlete.gender || '未知')),
           phone: athlete.phone || '未知',
           groupName: athlete.groupName || '未知',
           level: athlete.level || '未知',
-          athleteNumber: athlete.athleteNumber || ''
+          athleteNumber: athlete.participantNumber || athlete.athleteNumber || ''
         })
       })
     }
@@ -580,6 +583,8 @@ function closeDetailModal() {
                 <thead>
                   <tr>
                     <th>姓名</th>
+                    <th>报名类型</th>
+                    <th>成员</th>
                     <th>性别</th>
                     <th>运动员号码</th>
                     <th>身份证号</th>
@@ -591,6 +596,8 @@ function closeDetailModal() {
                 <tbody>
                   <tr v-for="athlete in detailData.athletes" :key="athlete.id">
                     <td>{{ athlete.name }}</td>
+                    <td>{{ athlete.signupType === 'team' ? '团队' : (athlete.signupType === 'mixed' ? '混双' : '个人') }}</td>
+                    <td>{{ athlete.memberNames }}</td>
                     <td>{{ athlete.gender }}</td>
                     <td>{{ athlete.athleteNumber }}</td>
                     <td>{{ athlete.idCard }}</td>

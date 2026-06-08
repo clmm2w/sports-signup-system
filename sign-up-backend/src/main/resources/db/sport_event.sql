@@ -76,10 +76,12 @@ DROP TABLE IF EXISTS `contest`;
 CREATE TABLE `contest`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `event_id` bigint NOT NULL,
+  `project_code` int NULL DEFAULT NULL,
   `name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_contest_event_project_code`(`event_id`, `project_code`) USING BTREE,
   INDEX `event_id`(`event_id` ASC) USING BTREE,
   CONSTRAINT `contest_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 36 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
@@ -111,6 +113,27 @@ CREATE TABLE `contest_group`  (
 
 -- ----------------------------
 -- Records of contest_group
+-- ----------------------------
+
+-- ----------------------------
+-- Table structure for contest_group_item
+-- ----------------------------
+DROP TABLE IF EXISTS `contest_group_item`;
+CREATE TABLE `contest_group_item`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `contest_group_id` bigint NOT NULL,
+  `signup_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
+  `gender_scope` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'all',
+  `item_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_contest_group_item`(`contest_group_id`, `signup_type`, `gender_scope`, `item_name`) USING BTREE,
+  CONSTRAINT `contest_group_item_ibfk_1` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of contest_group_item
 -- ----------------------------
 
 -- ----------------------------
@@ -188,13 +211,67 @@ CREATE TABLE `signup_coach`  (
 -- ----------------------------
 
 -- ----------------------------
+-- Table structure for signup_participant
+-- ----------------------------
+DROP TABLE IF EXISTS `signup_participant`;
+CREATE TABLE `signup_participant`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `event_id` bigint NOT NULL,
+  `unit_id` bigint NOT NULL,
+  `signup_id` bigint NULL DEFAULT NULL,
+  `participant_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
+  `name` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `roster_key` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `roster_hash` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci GENERATED ALWAYS AS (sha2(`roster_key`,256)) STORED,
+  `participant_number` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_number`(`event_id`, `participant_number`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_identity`(`event_id`, `unit_id`, `participant_type`, `name`, `roster_hash`) USING BTREE,
+  INDEX `idx_signup_participant_signup_id`(`signup_id`) USING BTREE,
+  INDEX `idx_signup_participant_unit_id`(`unit_id`) USING BTREE,
+  CONSTRAINT `signup_participant_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_ibfk_2` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_ibfk_3` FOREIGN KEY (`signup_id`) REFERENCES `signup` (`id`) ON DELETE SET NULL ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of signup_participant
+-- ----------------------------
+
+-- ----------------------------
+-- Table structure for signup_participant_member
+-- ----------------------------
+DROP TABLE IF EXISTS `signup_participant_member`;
+CREATE TABLE `signup_participant_member`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `participant_id` bigint NOT NULL,
+  `athlete_id` bigint NOT NULL,
+  `member_order` int NOT NULL DEFAULT 1,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_member`(`participant_id`, `athlete_id`) USING BTREE,
+  INDEX `idx_signup_participant_member_athlete_id`(`athlete_id`) USING BTREE,
+  CONSTRAINT `signup_participant_member_ibfk_1` FOREIGN KEY (`participant_id`) REFERENCES `signup_participant` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_member_ibfk_2` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of signup_participant_member
+-- ----------------------------
+
+-- ----------------------------
 -- Table structure for signup_detail
 -- ----------------------------
 DROP TABLE IF EXISTS `signup_detail`;
 CREATE TABLE `signup_detail`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `signup_id` bigint NOT NULL,
-  `athlete_id` bigint NOT NULL,
+  `athlete_id` bigint NULL DEFAULT NULL,
+  `participant_id` bigint NULL DEFAULT NULL,
+  `signup_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
   `contest_group_id` bigint NOT NULL,
   `item` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
@@ -202,10 +279,13 @@ CREATE TABLE `signup_detail`  (
   PRIMARY KEY (`id`) USING BTREE,
   INDEX `signup_id`(`signup_id` ASC) USING BTREE,
   INDEX `athlete_id`(`athlete_id` ASC) USING BTREE,
+  INDEX `idx_signup_detail_participant_id`(`participant_id` ASC) USING BTREE,
+  INDEX `idx_signup_detail_signup_type`(`signup_type` ASC) USING BTREE,
   INDEX `contest_group_id`(`contest_group_id` ASC) USING BTREE,
   CONSTRAINT `signup_detail_ibfk_1` FOREIGN KEY (`signup_id`) REFERENCES `signup` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `signup_detail_ibfk_2` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `signup_detail_ibfk_3` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+  CONSTRAINT `signup_detail_ibfk_3` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_detail_ibfk_4` FOREIGN KEY (`participant_id`) REFERENCES `signup_participant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 14 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
@@ -266,23 +346,5 @@ INSERT INTO `user` VALUES (3, 'organizer', '123456', '测试编排方', '1888888
 INSERT INTO `user` VALUES (4, 'admin2', '123456', '12', '12', 'admin', NULL, 1, '2026-04-29 23:56:34', '2026-04-29 23:56:34');
 INSERT INTO `user` VALUES (5, 't', 't', 't', 't', 'user', 6, 1, '2026-04-30 00:05:02', '2026-05-01 11:40:22');
 INSERT INTO `user` VALUES (6, 'organizer2', '1', 'oo', 'oo', 'organizer', NULL, 1, '2026-04-30 21:36:45', '2026-04-30 21:36:45');
-
--- ----------------------------
--- Table structure for athlete_event_number
--- ----------------------------
-DROP TABLE IF EXISTS `athlete_event_number`;
-CREATE TABLE `athlete_event_number`  (
-  `id` bigint NOT NULL AUTO_INCREMENT,
-  `athlete_id` bigint NOT NULL,
-  `event_id` bigint NOT NULL,
-  `athlete_number` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_athlete_event`(`athlete_id`, `event_id`) USING BTREE,
-  INDEX `event_id`(`event_id` ASC) USING BTREE,
-  CONSTRAINT `fk_aen_athlete` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE CASCADE ON UPDATE CASCADE,
-  CONSTRAINT `fk_aen_event` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE CASCADE ON UPDATE CASCADE
-) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 SET FOREIGN_KEY_CHECKS = 1;

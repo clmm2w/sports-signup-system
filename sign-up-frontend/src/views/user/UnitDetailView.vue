@@ -5,6 +5,7 @@ import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
 import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi } from '../../utils/api'
+import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 import * as XLSX from 'xlsx'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
 
@@ -432,15 +433,19 @@ async function handleAthleteImportChange(event) {
       const name = String(row[0] || '').trim()
       const gender = normalizeGender(row[1])
       const birthDate = normalizeDateValue(row[2])
-      const idNumber = String(row[3] || '').trim()
+      const idNumber = normalizeIdCard(row[3])
       const phone = String(row[4] || '').trim()
+      const idCardError = getIdCardError(idNumber)
+      const idBirthdate = getIdCardBirthdate(idNumber)
 
       if (!name) errors.push(`第${lineNo}行：姓名不能为空`)
       if (!gender) errors.push(`第${lineNo}行：性别仅支持男/女`)
       if (!birthDate) errors.push(`第${lineNo}行：出生日期格式错误，应为YYYY-MM-DD`)
       if (!idNumber) errors.push(`第${lineNo}行：身份证号不能为空`)
+      if (idNumber && idCardError) errors.push(`第${lineNo}行：${idCardError}`)
+      if (birthDate && idBirthdate && birthDate !== idBirthdate) errors.push(`第${lineNo}行：出生日期与身份证号不一致`)
 
-      if (name && gender && birthDate && idNumber) {
+      if (name && gender && birthDate && idNumber && !idCardError && (!idBirthdate || birthDate === idBirthdate)) {
         records.push({
           name,
           gender,
@@ -481,6 +486,17 @@ async function saveAthlete() {
     showToast('请完整填写必填项后再提交', 'error')
     return
   }
+  const idNumber = normalizeIdCard(athleteForm.idNumber)
+  const idCardError = getIdCardError(idNumber)
+  if (idCardError) {
+    showToast(idCardError, 'error')
+    return
+  }
+  const idBirthdate = getIdCardBirthdate(idNumber)
+  if (idBirthdate && athleteForm.birthDate !== idBirthdate) {
+    showToast('出生日期与身份证号不一致', 'error')
+    return
+  }
 
   if (!unit.value) {
     showToast('请先绑定单位', 'error')
@@ -492,7 +508,7 @@ async function saveAthlete() {
     const athleteData = {
       unitId: unit.value.id,
       name: athleteForm.name.trim(),
-      idCard: athleteForm.idNumber.trim(),
+      idCard: idNumber,
       gender: athleteForm.gender,
       birthdate: athleteForm.birthDate
     }
@@ -725,7 +741,7 @@ async function removeTeamMember(id) {
               <td>{{ item.createdAt }}</td>
               <td>
                 <button class="row-btn edit" type="button" @click="viewFullDetail(item)">查看详情</button>
-                <button v-if="item.status === 'pending'" class="row-btn delete" type="button" @click="withdrawSignup(item)">撤回</button>
+                <button class="row-btn delete" type="button" @click="withdrawSignup(item)">撤回</button>
               </td>
             </tr>
           </tbody>

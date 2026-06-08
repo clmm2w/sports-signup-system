@@ -8,10 +8,12 @@ import com.example.signupbackend.service.UserService;
 import org.springframework.stereotype.Service;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
 import java.time.LocalDateTime;
+import java.util.stream.Collectors;
 
 @Service
 public class EventServiceImpl implements EventService {
@@ -88,6 +90,26 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
+    public List<Event> findActiveApprovedByOrganizerAccount(String account) {
+        if (account == null || account.trim().isEmpty()) {
+            return List.of();
+        }
+
+        User organizer = userService.findByUsernameOrPhone(account.trim());
+        if (organizer == null
+                || organizer.getEnabled() == null
+                || organizer.getEnabled() != 1
+                || !"organizer".equals(organizer.getRole())) {
+            return List.of();
+        }
+
+        return findByOrganizerId(organizer.getId()).stream()
+                .filter(event -> "approved".equals(event.getAuditStatus()))
+                .filter(this::isNotFinished)
+                .collect(Collectors.toList());
+    }
+
+    @Override
     public Map<String, Object> findByConditionsWithPage(String status, String auditStatus, String keyword, int page, int size) {
         int offset = (page - 1) * size;
         List<Event> events = eventMapper.findByConditionsWithPage(status, auditStatus, keyword, offset, size);
@@ -155,6 +177,17 @@ public class EventServiceImpl implements EventService {
         } else {
             event.setStatus("open");
         }
+    }
+
+    private boolean isNotFinished(Event event) {
+        LocalDateTime now = LocalDateTime.now();
+        if (event.getGameEnd() != null) {
+            return !event.getGameEnd().isBefore(now);
+        }
+        if (event.getDate() != null) {
+            return !event.getDate().isBefore(LocalDate.now());
+        }
+        return true;
     }
 
     private void fillCreatorName(Event event) {

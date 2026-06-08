@@ -137,8 +137,13 @@ async function loadSingleSignupsFromBackend() {
         unitId: signup.unitId,
         unit: unitMap.get(signup.unitId) || signup.unitName || '未知单位',
         athleteId: signup.athleteId,
-        athlete: athlete.name || signup.athleteName || '未知运动员',
-        gender: athlete.gender || signup.athleteGender || '',
+        signupType: signup.signupType || 'individual',
+        participantName: signup.participantName || '',
+        members: signup.members || [],
+        athlete: signup.participantName || athlete.name || signup.athleteName || '未知运动员',
+        gender: signup.signupType === 'team' ? '团队' : (signup.signupType === 'mixed' ? '混双' : (athlete.gender || signup.athleteGender || '')),
+        athleteNumber: signup.participantNumber || signup.athleteNumber || '',
+        memberNames: (signup.members || []).map(member => member.name).filter(Boolean).join('、'),
         contestGroupId: signup.contestGroupId,
         contestGroupName: contestGroup.name || signup.contestGroupName || '未知组别',
         matchType: signup.matchTypeName || contest.name || '竞技',
@@ -152,7 +157,7 @@ async function loadSingleSignupsFromBackend() {
     // 只显示属于该 organizer 的赛事的报名
     singleSignups.value = formattedSignups.filter(s => myEventIds.has(s.eventId))
   } catch (error) {
-    console.error('加载个人参赛列表失败:', error)
+    console.error('加载参赛报名列表失败:', error)
     showToast('加载参赛数据失败', 'error')
   } finally {
     loading.value = false
@@ -339,6 +344,10 @@ async function deleteSingleSignups() {
 }
 
 function editSingleSignup(item) {
+  if (item.signupType !== 'individual') {
+    showToast('团队和混双报名请在赛事报名流程中编辑', 'warning')
+    return
+  }
   singleSignupModalMode.value = 'edit'
   singleSignupForm.id = item.id
   singleSignupForm.signupId = item.signupId
@@ -443,7 +452,7 @@ async function submitSingleSignupForm() {
 <template>
   <div class="panel-card">
     <p class="panel-kicker">报名管理</p>
-    <h1>个人参赛</h1>
+    <h1>参赛报名</h1>
 
     <section class="query-block single-signup-query">
       <div class="single-signup-query-grid">
@@ -489,8 +498,11 @@ async function submitSingleSignupForm() {
               <th>组别</th>
               <th>级别</th>
               <th>所属单位</th>
+              <th>报名类型</th>
               <th>性别</th>
-              <th>运动员</th>
+              <th>运动员号码</th>
+              <th>参赛主体</th>
+              <th>成员</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -502,11 +514,14 @@ async function submitSingleSignupForm() {
               <td>{{ item.contestGroupName }}</td>
               <td>{{ item.levelName }}</td>
               <td>{{ item.unit }}</td>
+              <td>{{ item.signupType === 'team' ? '团队' : (item.signupType === 'mixed' ? '混双' : '个人') }}</td>
               <td>{{ item.gender }}</td>
+              <td>{{ item.athleteNumber }}</td>
               <td>{{ item.athlete }}</td>
+              <td>{{ item.memberNames }}</td>
               <td class="op-col"><button class="text-op" type="button" @click="editSingleSignup(item)">编辑</button></td>
             </tr>
-            <tr v-if="pagedSingleSignups.length === 0"><td colspan="9" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="pagedSingleSignups.length === 0"><td colspan="12" class="empty-cell">暂无匹配数据</td></tr>
           </tbody>
         </table>
       </div>
@@ -528,7 +543,7 @@ async function submitSingleSignupForm() {
     <div class="modal-mask" v-if="showSingleSignupModal" @click.self="closeSingleSignupModal">
       <section class="single-op-modal">
         <header class="single-op-head">
-          <h3>个人参赛_操作页</h3>
+          <h3>参赛报名_操作页</h3>
           <button type="button" class="modal-close" @click="closeSingleSignupModal">×</button>
         </header>
 

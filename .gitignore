@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+
+# Local build/deployment artifacts
+deploy/
+frontend-dist*.tar.gz
+*.jar

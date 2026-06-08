@@ -3,6 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { unitApi, coachApi, athleteApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
+import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
 
 const { showToast } = useToast()
 
@@ -218,7 +219,7 @@ async function editUnit(unit) {
       phone: athlete.phone || '',
       gender: athlete.gender || '',
       idCard: athlete.idCard || '',
-      birthdate: athlete.birthdate || ''
+      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
     }))
     
     unitAthleteStore.value = {
@@ -409,7 +410,7 @@ function openEditUnitAthleteModal(athlete) {
   unitAthleteForm.phone = athlete.phone || ''
   unitAthleteForm.gender = athlete.gender || ''
   unitAthleteForm.idCard = athlete.idCard || ''
-  unitAthleteForm.birthdate = athlete.birthdate || ''
+  unitAthleteForm.birthdate = athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
   showUnitAthleteModal.value = true
 }
 
@@ -420,6 +421,22 @@ function closeUnitAthleteModal() {
 async function saveUnitAthlete() {
   if (!unitAthleteForm.name.trim()) {
     showToast('请填写运动员姓名', 'error')
+    return
+  }
+  if (!unitAthleteForm.gender) {
+    showToast('请选择运动员性别', 'error')
+    return
+  }
+  const idCard = normalizeIdCard(unitAthleteForm.idCard)
+  const idCardError = getIdCardError(idCard)
+  if (idCardError) {
+    showToast(idCardError, 'error')
+    return
+  }
+  const idBirthdate = getIdCardBirthdate(idCard)
+  const birthdate = unitAthleteForm.birthdate || idBirthdate
+  if (unitAthleteForm.birthdate && idBirthdate && unitAthleteForm.birthdate !== idBirthdate) {
+    showToast('出生日期与身份证号不一致', 'error')
     return
   }
 
@@ -434,8 +451,8 @@ async function saveUnitAthlete() {
       name: unitAthleteForm.name.trim(),
       phone: unitAthleteForm.phone.trim(),
       gender: unitAthleteForm.gender,
-      idCard: unitAthleteForm.idCard.trim(),
-      birthdate: unitAthleteForm.birthdate,
+      idCard,
+      birthdate,
       unitId: parseInt(unitId, 10)
     }
 
@@ -457,8 +474,8 @@ async function saveUnitAthlete() {
         name: unitAthleteForm.name.trim(),
         phone: unitAthleteForm.phone.trim(),
         gender: unitAthleteForm.gender,
-        idCard: unitAthleteForm.idCard.trim(),
-        birthdate: unitAthleteForm.birthdate,
+        idCard,
+        birthdate,
       })
     } else {
       const idx = currentList.findIndex((item) => item.id === unitAthleteForm.id)
@@ -468,8 +485,8 @@ async function saveUnitAthlete() {
           name: unitAthleteForm.name.trim(),
           phone: unitAthleteForm.phone.trim(),
           gender: unitAthleteForm.gender,
-          idCard: unitAthleteForm.idCard.trim(),
-          birthdate: unitAthleteForm.birthdate,
+          idCard,
+          birthdate,
         }
       }
     }

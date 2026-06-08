@@ -2,7 +2,9 @@ package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.*;
 import com.example.signupbackend.service.*;
+import com.example.signupbackend.utils.JwtUtils;
 import com.example.signupbackend.utils.Response;
+import io.jsonwebtoken.Claims;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,7 +36,10 @@ public class SignupDetailController {
     private ContestService contestService;
 
     @Autowired
-    private AthleteEventNumberService athleteEventNumberService;
+    private UserService userService;
+
+    @Autowired
+    private JwtUtils jwtUtils;
 
     @GetMapping("/list")
     public Response<List<SignupDetail>> getSignupDetailList(@RequestParam(required = false) Long signupId) {
@@ -59,6 +64,12 @@ public class SignupDetailController {
             vo.setItem(detail.getItem());
             vo.setCreatedAt(detail.getCreatedAt());
             vo.setUpdatedAt(detail.getUpdatedAt());
+            vo.setParticipantId(detail.getParticipantId());
+            vo.setSignupType(detail.getSignupType());
+            vo.setParticipantName(detail.getParticipantName());
+            vo.setParticipantNumber(detail.getParticipantNumber());
+            vo.setMembers(detail.getMembers());
+            vo.setAthleteNumber(firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber()));
 
             Signup signup = signupService.getSignupById(detail.getSignupId());
             if (signup != null) {
@@ -77,20 +88,17 @@ public class SignupDetailController {
                 }
             }
 
-            Athlete athlete = athleteService.findById(detail.getAthleteId());
+            Athlete athlete = detail.getAthleteId() == null ? null : athleteService.findById(detail.getAthleteId());
             String gender = null;
             if (athlete != null) {
                 vo.setAthleteId(athlete.getId());
                 vo.setAthleteName(athlete.getName());
                 vo.setAthleteGender(athlete.getGender());
                 gender = athlete.getGender();
-                
-                if (signup != null) {
-                    AthleteEventNumber athleteEventNumber = athleteEventNumberService.findByAthleteAndEvent(detail.getAthleteId(), signup.getEventId());
-                    if (athleteEventNumber != null) {
-                        vo.setAthleteNumber(athleteEventNumber.getAthleteNumber());
-                    }
-                }
+            } else {
+                vo.setAthleteId(detail.getAthleteId());
+                vo.setAthleteName(firstNonBlank(detail.getParticipantName(), getMemberNames(detail.getMembers())));
+                vo.setAthleteGender(getSignupTypeLabel(detail.getSignupType()));
             }
 
             ContestGroup contestGroup = contestGroupService.findById(detail.getContestGroupId());
@@ -120,25 +128,41 @@ public class SignupDetailController {
     }
 
     @PostMapping("/create")
-    public Response<?> createSignupDetail(@RequestBody SignupDetail signupDetail) {
+    public Response<?> createSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                          @RequestBody SignupDetail signupDetail) {
+        if (!isBackoffice(resolveCurrentUser(token))) {
+            return Response.error(403, "无权限");
+        }
         signupDetailService.createSignupDetail(signupDetail);
         return Response.success("创建成功");
     }
 
     @PutMapping("/update")
-    public Response<?> updateSignupDetail(@RequestBody SignupDetail signupDetail) {
+    public Response<?> updateSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                          @RequestBody SignupDetail signupDetail) {
+        if (!isBackoffice(resolveCurrentUser(token))) {
+            return Response.error(403, "无权限");
+        }
         signupDetailService.updateSignupDetail(signupDetail);
         return Response.success("更新成功");
     }
 
     @DeleteMapping("/delete/{id}")
-    public Response<?> deleteSignupDetail(@PathVariable Long id) {
+    public Response<?> deleteSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                          @PathVariable Long id) {
+        if (!isBackoffice(resolveCurrentUser(token))) {
+            return Response.error(403, "无权限");
+        }
         signupDetailService.deleteSignupDetail(id);
         return Response.success("删除成功");
     }
 
     @DeleteMapping("/delete-batch")
-    public Response<?> deleteBatch(@RequestBody List<Long> ids) {
+    public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Long> ids) {
+        if (!isBackoffice(resolveCurrentUser(token))) {
+            return Response.error(403, "无权限");
+        }
         signupDetailService.deleteBatch(ids);
         return Response.success("批量删除成功");
     }
@@ -205,5 +229,58 @@ public class SignupDetailController {
         }
         
         return item;
+    }
+
+    private String firstNonBlank(String first, String second) {
+        if (first != null && !first.isBlank()) {
+            return first;
+        }
+        return second;
+    }
+
+    private String getMemberNames(List<ParticipantMemberInfo> members) {
+        if (members == null || members.isEmpty()) {
+            return "";
+        }
+        List<String> names = new ArrayList<>();
+        for (ParticipantMemberInfo member : members) {
+            if (member.getName() != null && !member.getName().isBlank()) {
+                names.add(member.getName());
+            }
+        }
+        return String.join("、", names);
+    }
+
+    private String getSignupTypeLabel(String signupType) {
+        if ("team".equals(signupType)) {
+            return "团队";
+        }
+        if ("mixed".equals(signupType)) {
+            return "混双";
+        }
+        return "个人";
+    }
+
+    private User resolveCurrentUser(String token) {
+        if (token == null || !token.startsWith("Bearer ")) {
+            return null;
+        }
+        try {
+            Claims claims = jwtUtils.parseToken(token.substring(7));
+            String username = claims.get("username", String.class);
+            if (username == null || username.isBlank()) {
+                return null;
+            }
+            return userService.findByUsernameOrPhone(username);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private boolean isBackoffice(User user) {
+        if (user == null || user.getEnabled() == null || user.getEnabled() != 1) {
+            return false;
+        }
+        return "admin".equals(user.getRole()) || "organizer".equals(user.getRole());
     }
 }

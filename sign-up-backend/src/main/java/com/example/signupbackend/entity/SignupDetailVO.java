@@ -2,6 +2,7 @@ package com.example.signupbackend.entity;
 
 import lombok.Data;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 public class SignupDetailVO {
@@ -14,6 +15,11 @@ public class SignupDetailVO {
     private Long athleteId;
     private String athleteName;
     private String athleteGender;
+    private Long participantId;
+    private String signupType;
+    private String participantName;
+    private String participantNumber;
+    private List<ParticipantMemberInfo> members;
     private Long contestGroupId;
     private String contestGroupName;
     private String levelName;

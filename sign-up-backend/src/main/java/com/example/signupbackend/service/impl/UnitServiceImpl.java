@@ -2,6 +2,7 @@ package com.example.signupbackend.service.impl;
 
 import com.example.signupbackend.entity.Unit;
 import com.example.signupbackend.entity.Signup;
+import com.example.signupbackend.entity.SignupDetail;
 import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.mapper.SignupCoachMapper;
@@ -10,12 +11,16 @@ import com.example.signupbackend.service.UnitService;
 import com.example.signupbackend.service.CoachService;
 import com.example.signupbackend.service.AthleteService;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.service.SignupParticipantService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class UnitServiceImpl implements UnitService {
@@ -39,6 +44,9 @@ public class UnitServiceImpl implements UnitService {
 
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private SignupParticipantService signupParticipantService;
 
     @Override
     public List<Unit> findAll() {
@@ -88,8 +96,10 @@ public class UnitServiceImpl implements UnitService {
         List<Signup> signups = signupMapper.findByUnitId(id);
         for (Signup signup : signups) {
             Long signupId = signup.getId();
+            List<SignupDetail> details = signupDetailMapper.findBySignupId(signupId);
             signupCoachMapper.deleteBySignupId(signupId);
             signupDetailMapper.deleteBySignupId(signupId);
+            cleanupParticipantsIfUnused(details);
         }
         signupMapper.deleteByUnitId(id);
 
@@ -106,8 +116,10 @@ public class UnitServiceImpl implements UnitService {
             List<Signup> signups = signupMapper.findByUnitId(id);
             for (Signup signup : signups) {
                 Long signupId = signup.getId();
+                List<SignupDetail> details = signupDetailMapper.findBySignupId(signupId);
                 signupCoachMapper.deleteBySignupId(signupId);
                 signupDetailMapper.deleteBySignupId(signupId);
+                cleanupParticipantsIfUnused(details);
             }
             signupMapper.deleteByUnitId(id);
 
@@ -115,5 +127,18 @@ public class UnitServiceImpl implements UnitService {
             athleteService.deleteByUnitId(id);
         }
         unitMapper.deleteBatch(ids);
+    }
+
+    private void cleanupParticipantsIfUnused(List<SignupDetail> details) {
+        if (details == null || details.isEmpty()) {
+            return;
+        }
+        Set<Long> participantIds = details.stream()
+                .map(SignupDetail::getParticipantId)
+                .filter(id -> id != null)
+                .collect(Collectors.toCollection(HashSet::new));
+        for (Long participantId : participantIds) {
+            signupParticipantService.deleteIfUnused(participantId);
+        }
     }
 }

@@ -3,14 +3,19 @@ package com.example.signupbackend.service.impl;
 import com.example.signupbackend.entity.Contest;
 import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
+import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.service.ContestService;
+import com.example.signupbackend.utils.ProjectCatalog;
+import com.example.signupbackend.entity.ProjectCatalogItem;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Set;
 
 @Service
 public class ContestServiceImpl implements ContestService {
@@ -18,6 +23,8 @@ public class ContestServiceImpl implements ContestService {
     private ContestMapper contestMapper;
     @Autowired
     private ContestGroupMapper contestGroupMapper;
+    @Autowired
+    private SignupDetailMapper signupDetailMapper;
 
     @Override
     public List<Contest> findByEventId(Long eventId) {
@@ -57,11 +64,14 @@ public class ContestServiceImpl implements ContestService {
 
     @Override
     public void createContest(Contest contest) {
+        normalizeAndValidateContest(contest, false);
         contestMapper.insert(contest);
     }
 
     @Override
+    @Transactional
     public List<Contest> createBatch(List<Contest> contests) {
+        validateContestBatch(contests);
         for (Contest contest : contests) {
             contestMapper.insert(contest);
         }
@@ -70,12 +80,27 @@ public class ContestServiceImpl implements ContestService {
 
     @Override
     public void updateContest(Contest contest) {
+        Contest existing = contestMapper.findById(contest.getId());
+        if (existing == null) {
+            throw new IllegalArgumentException("竞赛项目不存在");
+        }
+        if (contest.getEventId() == null) {
+            contest.setEventId(existing.getEventId());
+        }
+        normalizeAndValidateContest(contest, true);
+        if (signupDetailMapper.countByContestId(contest.getId()) > 0 &&
+                (!contest.getProjectCode().equals(existing.getProjectCode()) || !contest.getName().equals(existing.getName()))) {
+            throw new IllegalArgumentException("该竞赛项目已有报名数据，不能修改项目编号或名称");
+        }
         contestMapper.update(contest);
     }
 
     @Override
     @Transactional
     public void deleteContest(Long id) {
+        if (signupDetailMapper.countByContestId(id) > 0) {
+            throw new IllegalArgumentException("该竞赛项目已有报名数据，不能删除");
+        }
         contestGroupMapper.deleteByContestId(id);
         contestMapper.delete(id);
     }
@@ -84,8 +109,53 @@ public class ContestServiceImpl implements ContestService {
     @Transactional
     public void deleteBatch(List<Long> ids) {
         for (Long id : ids) {
+            if (signupDetailMapper.countByContestId(id) > 0) {
+                throw new IllegalArgumentException("存在已有报名数据的竞赛项目，不能批量删除");
+            }
             contestGroupMapper.deleteByContestId(id);
         }
         contestMapper.deleteBatch(ids);
+    }
+
+    private void validateContestBatch(List<Contest> contests) {
+        if (contests == null || contests.isEmpty()) {
+            return;
+        }
+        Set<String> seen = new HashSet<>();
+        for (Contest contest : contests) {
+            normalizeAndValidateContest(contest, false);
+            String key = contest.getEventId() + "|" + contest.getProjectCode();
+            if (!seen.add(key)) {
+                throw new IllegalArgumentException("同一赛事不能重复配置项目编号：" + contest.getProjectCode());
+            }
+        }
+    }
+
+    private void normalizeAndValidateContest(Contest contest, boolean updating) {
+        if (contest == null) {
+            throw new IllegalArgumentException("竞赛项目信息不能为空");
+        }
+        if (contest.getEventId() == null) {
+            throw new IllegalArgumentException("请选择所属赛事");
+        }
+        if (contest.getProjectCode() == null) {
+            throw new IllegalArgumentException("项目编号不能为空");
+        }
+        ProjectCatalogItem catalogItem = ProjectCatalog.requireByCode(contest.getProjectCode());
+        String inputName = contest.getName() == null ? "" : contest.getName().trim();
+        if (!inputName.isBlank() && !catalogItem.getName().equals(inputName)) {
+            throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 对应的项目名称应为：" + catalogItem.getName());
+        }
+        contest.setName(catalogItem.getName());
+
+        int duplicateCount = updating
+                ? contestMapper.countByEventIdAndProjectCodeExceptId(contest.getEventId(), contest.getProjectCode(), contest.getId())
+                : contestMapper.countByEventIdAndProjectCode(contest.getEventId(), contest.getProjectCode());
+        int duplicateNameCount = updating
+                ? contestMapper.countByEventIdAndNameExceptId(contest.getEventId(), contest.getName(), contest.getId())
+                : contestMapper.countByEventIdAndName(contest.getEventId(), contest.getName());
+        if (duplicateCount > 0 || duplicateNameCount > 0) {
+            throw new IllegalArgumentException("同一赛事不能重复配置项目编号：" + contest.getProjectCode());
+        }
     }
 }

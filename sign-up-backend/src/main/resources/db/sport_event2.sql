@@ -51,28 +51,6 @@ INSERT INTO `athlete` VALUES (16, 8, '1-1', '1', NULL, '男', '2026-05-23', '202
 INSERT INTO `athlete` VALUES (17, 8, '1-2', '1243', '2413', '女', '2026-05-21', '2026-05-08 21:20:36', '2026-05-08 21:20:36');
 
 -- ----------------------------
--- Table structure for athlete_event_number
--- ----------------------------
-DROP TABLE IF EXISTS `athlete_event_number`;
-CREATE TABLE `athlete_event_number`  (
-  `id` bigint NOT NULL AUTO_INCREMENT,
-  `athlete_id` bigint NOT NULL,
-  `event_id` bigint NOT NULL,
-  `athlete_number` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `uk_athlete_event`(`athlete_id` ASC, `event_id` ASC) USING BTREE,
-  INDEX `idx_event_id`(`event_id` ASC) USING BTREE,
-  CONSTRAINT `athlete_event_number_ibfk_1` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `athlete_event_number_ibfk_2` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
-) ENGINE = InnoDB AUTO_INCREMENT = 1 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
-
--- ----------------------------
--- Records of athlete_event_number
--- ----------------------------
-
--- ----------------------------
 -- Table structure for coach
 -- ----------------------------
 DROP TABLE IF EXISTS `coach`;
@@ -115,10 +93,12 @@ DROP TABLE IF EXISTS `contest`;
 CREATE TABLE `contest`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `event_id` bigint NOT NULL,
+  `project_code` int NULL DEFAULT NULL,
   `name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_contest_event_project_code`(`event_id`, `project_code`) USING BTREE,
   INDEX `event_id`(`event_id` ASC) USING BTREE,
   CONSTRAINT `contest_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 45 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
@@ -126,14 +106,14 @@ CREATE TABLE `contest`  (
 -- ----------------------------
 -- Records of contest
 -- ----------------------------
-INSERT INTO `contest` VALUES (36, 14, '跆拳道品势', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (37, 14, '跆拳道竞技', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (38, 14, '中国跤', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (39, 14, '国际跤', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (40, 14, '拳击', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (41, 14, '柔道', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (42, 14, '柔术', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
-INSERT INTO `contest` VALUES (44, 12, '跆拳道竞技', '2026-05-04 01:31:50', '2026-05-04 01:31:50');
+INSERT INTO `contest` VALUES (36, 14, NULL, '跆拳道品势', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (37, 14, NULL, '跆拳道竞技', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (38, 14, NULL, '中国跤', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (39, 14, NULL, '国际跤', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (40, 14, NULL, '拳击', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (41, 14, NULL, '柔道', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (42, 14, NULL, '柔术', '2026-05-03 17:01:40', '2026-05-03 17:01:40');
+INSERT INTO `contest` VALUES (44, 12, NULL, '跆拳道竞技', '2026-05-04 01:31:50', '2026-05-04 01:31:50');
 
 -- ----------------------------
 -- Table structure for contest_group
@@ -194,6 +174,27 @@ INSERT INTO `contest_group` VALUES (236, 44, 12, '少儿组', '2016-01-01 至 20
 INSERT INTO `contest_group` VALUES (237, 44, 12, '少年组', '2011-01-01 至 2015-12-31', '42KG-,42-48KG,48-55KG,55KG+', '42KG-,42-48KG,48-55KG,55KG+', '2026-05-04 01:31:50', '2026-05-04 01:31:50');
 INSERT INTO `contest_group` VALUES (238, 44, 12, '青年组', '2005-01-01 至 2010-12-31', '50KG-,50-58KG,58-68KG,68KG+', '48KG-,48-55KG,55-62KG,62KG+', '2026-05-04 01:31:50', '2026-05-04 01:31:50');
 INSERT INTO `contest_group` VALUES (239, 44, 12, '成人组', '1980-01-01 至 2004-12-31', '54KG-,54-63KG,63-74KG,74-87KG,87KG+', '49KG-,49-57KG,57-67KG,67KG+', '2026-05-04 01:31:50', '2026-05-04 01:31:50');
+
+-- ----------------------------
+-- Table structure for contest_group_item
+-- ----------------------------
+DROP TABLE IF EXISTS `contest_group_item`;
+CREATE TABLE `contest_group_item`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `contest_group_id` bigint NOT NULL,
+  `signup_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
+  `gender_scope` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'all',
+  `item_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_contest_group_item`(`contest_group_id`, `signup_type`, `gender_scope`, `item_name`) USING BTREE,
+  CONSTRAINT `contest_group_item_ibfk_1` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of contest_group_item
+-- ----------------------------
 
 -- ----------------------------
 -- Table structure for event
@@ -299,13 +300,67 @@ INSERT INTO `signup_coach` VALUES (21, 17, 23, '2026-05-08 21:04:30');
 INSERT INTO `signup_coach` VALUES (22, 17, 24, '2026-05-08 21:04:30');
 
 -- ----------------------------
+-- Table structure for signup_participant
+-- ----------------------------
+DROP TABLE IF EXISTS `signup_participant`;
+CREATE TABLE `signup_participant`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `event_id` bigint NOT NULL,
+  `unit_id` bigint NOT NULL,
+  `signup_id` bigint NULL DEFAULT NULL,
+  `participant_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
+  `name` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `roster_key` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `roster_hash` char(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci GENERATED ALWAYS AS (sha2(`roster_key`,256)) STORED,
+  `participant_number` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_number`(`event_id`, `participant_number`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_identity`(`event_id`, `unit_id`, `participant_type`, `name`, `roster_hash`) USING BTREE,
+  INDEX `idx_signup_participant_signup_id`(`signup_id`) USING BTREE,
+  INDEX `idx_signup_participant_unit_id`(`unit_id`) USING BTREE,
+  CONSTRAINT `signup_participant_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_ibfk_2` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_ibfk_3` FOREIGN KEY (`signup_id`) REFERENCES `signup` (`id`) ON DELETE SET NULL ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of signup_participant
+-- ----------------------------
+
+-- ----------------------------
+-- Table structure for signup_participant_member
+-- ----------------------------
+DROP TABLE IF EXISTS `signup_participant_member`;
+CREATE TABLE `signup_participant_member`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `participant_id` bigint NOT NULL,
+  `athlete_id` bigint NOT NULL,
+  `member_order` int NOT NULL DEFAULT 1,
+  `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_signup_participant_member`(`participant_id`, `athlete_id`) USING BTREE,
+  INDEX `idx_signup_participant_member_athlete_id`(`athlete_id`) USING BTREE,
+  CONSTRAINT `signup_participant_member_ibfk_1` FOREIGN KEY (`participant_id`) REFERENCES `signup_participant` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `signup_participant_member_ibfk_2` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
+-- Records of signup_participant_member
+-- ----------------------------
+
+-- ----------------------------
 -- Table structure for signup_detail
 -- ----------------------------
 DROP TABLE IF EXISTS `signup_detail`;
 CREATE TABLE `signup_detail`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `signup_id` bigint NOT NULL,
-  `athlete_id` bigint NOT NULL,
+  `athlete_id` bigint NULL DEFAULT NULL,
+  `participant_id` bigint NULL DEFAULT NULL,
+  `signup_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
   `contest_group_id` bigint NOT NULL,
   `item` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
@@ -313,26 +368,29 @@ CREATE TABLE `signup_detail`  (
   PRIMARY KEY (`id`) USING BTREE,
   INDEX `signup_id`(`signup_id` ASC) USING BTREE,
   INDEX `athlete_id`(`athlete_id` ASC) USING BTREE,
+  INDEX `idx_signup_detail_participant_id`(`participant_id` ASC) USING BTREE,
+  INDEX `idx_signup_detail_signup_type`(`signup_type` ASC) USING BTREE,
   INDEX `contest_group_id`(`contest_group_id` ASC) USING BTREE,
   CONSTRAINT `signup_detail_ibfk_1` FOREIGN KEY (`signup_id`) REFERENCES `signup` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `signup_detail_ibfk_2` FOREIGN KEY (`athlete_id`) REFERENCES `athlete` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
-  CONSTRAINT `signup_detail_ibfk_3` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
+  CONSTRAINT `signup_detail_ibfk_3` FOREIGN KEY (`contest_group_id`) REFERENCES `contest_group` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
+  CONSTRAINT `signup_detail_ibfk_4` FOREIGN KEY (`participant_id`) REFERENCES `signup_participant` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 28 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Records of signup_detail
 -- ----------------------------
-INSERT INTO `signup_detail` VALUES (14, 10, 8, 200, '无体重级别', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
-INSERT INTO `signup_detail` VALUES (15, 10, 9, 201, '无体重级别', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
-INSERT INTO `signup_detail` VALUES (16, 10, 11, 215, '43-50KG', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
-INSERT INTO `signup_detail` VALUES (17, 10, 12, 222, '36KG-', '2026-05-03 17:12:27', '2026-05-04 00:25:44');
-INSERT INTO `signup_detail` VALUES (18, 10, 13, 207, '55KG+', '2026-05-03 17:12:27', '2026-05-04 00:25:30');
-INSERT INTO `signup_detail` VALUES (19, 11, 9, 214, '43KG+', '2026-05-03 18:37:56', '2026-05-04 00:17:07');
-INSERT INTO `signup_detail` VALUES (22, 13, 14, 211, '60KG+', '2026-05-04 00:30:55', '2026-05-04 00:30:55');
-INSERT INTO `signup_detail` VALUES (23, 13, 15, 209, '67KG+', '2026-05-04 00:30:55', '2026-05-04 00:30:55');
-INSERT INTO `signup_detail` VALUES (25, 15, 8, 200, '无体重级别', '2026-05-08 19:45:59', '2026-05-08 19:45:59');
-INSERT INTO `signup_detail` VALUES (26, 16, 12, 224, '70KG+', '2026-05-08 19:47:50', '2026-05-08 19:47:50');
-INSERT INTO `signup_detail` VALUES (27, 17, 16, 223, '55-62KG', '2026-05-08 21:04:30', '2026-05-08 21:04:30');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (14, 10, 8, 200, '无体重级别', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (15, 10, 9, 201, '无体重级别', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (16, 10, 11, 215, '43-50KG', '2026-05-03 17:12:27', '2026-05-03 17:12:27');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (17, 10, 12, 222, '36KG-', '2026-05-03 17:12:27', '2026-05-04 00:25:44');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (18, 10, 13, 207, '55KG+', '2026-05-03 17:12:27', '2026-05-04 00:25:30');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (19, 11, 9, 214, '43KG+', '2026-05-03 18:37:56', '2026-05-04 00:17:07');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (22, 13, 14, 211, '60KG+', '2026-05-04 00:30:55', '2026-05-04 00:30:55');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (23, 13, 15, 209, '67KG+', '2026-05-04 00:30:55', '2026-05-04 00:30:55');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (25, 15, 8, 200, '无体重级别', '2026-05-08 19:45:59', '2026-05-08 19:45:59');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (26, 16, 12, 224, '70KG+', '2026-05-08 19:47:50', '2026-05-08 19:47:50');
+INSERT INTO `signup_detail` (`id`, `signup_id`, `athlete_id`, `contest_group_id`, `item`, `created_at`, `updated_at`) VALUES (27, 17, 16, 223, '55-62KG', '2026-05-08 21:04:30', '2026-05-08 21:04:30');
 
 -- ----------------------------
 -- Table structure for unit

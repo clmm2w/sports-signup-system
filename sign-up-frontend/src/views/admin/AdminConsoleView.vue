@@ -35,7 +35,7 @@ const adminGroups = reactive([
     title: '报名管理',
     icon: '✎',
     expanded: true,
-    items: [{ key: 'single-signup', label: '个人参赛', icon: '◌', path: '/admin/single-signup' }, { key: 'signup-audit', label: '报名审核', icon: '◌', path: '/admin/signup-audit' }],
+    items: [{ key: 'single-signup', label: '参赛报名', icon: '◌', path: '/admin/single-signup' }, { key: 'signup-audit', label: '报名审核', icon: '◌', path: '/admin/signup-audit' }],
   },
   {
     key: 'people',
@@ -61,7 +61,7 @@ const organizerGroups = reactive([
       { key: 'org-event', label: '我的赛事', icon: '☰', path: '/admin/org-event' },
       { key: 'org-event-home', label: '赛事主页', icon: '⌂', path: '/admin/org-event-home' },
       { key: 'org-signup', label: '报名管理', icon: '◌', path: '/admin/org-signup' },
-      { key: 'org-single-signup', label: '个人参赛', icon: '◌', path: '/admin/org-single-signup' },
+      { key: 'org-single-signup', label: '参赛报名', icon: '◌', path: '/admin/org-single-signup' },
       {
         key: 'org-config',
         label: '赛事配置',

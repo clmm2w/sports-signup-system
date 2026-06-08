@@ -5,11 +5,14 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 @Data
-public class AthleteEventNumber {
+public class ContestGroupItem {
     private Long id;
-    private Long athleteId;
+    private Long contestGroupId;
     private Long eventId;
-    private String athleteNumber;
+    private Long contestId;
+    private String signupType;
+    private String genderScope;
+    private String itemName;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

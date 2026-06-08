@@ -350,16 +350,20 @@ async function viewFullDetail(item) {
       console.error('加载运动员列表失败', e)
     }
     
-    athletes.forEach(sd => {
+    athletes.forEach((sd, index) => {
       const athlete = athleteMap.get(sd.athleteId)
       const group = adminSignupContestGroups.value.find(g => g.id === sd.contestGroupId)
       athleteList.push({
-        id: sd.id,
+        id: sd.id || sd.participantId || index,
         athleteId: sd.athleteId,
-        name: athlete?.name || '未知',
+        signupType: sd.signupType || 'individual',
+        name: sd.participantName || athlete?.name || '未知',
+        members: sd.members || [],
+        memberNames: (sd.members || []).map(member => member.name).filter(Boolean).join('、'),
         idCard: athlete?.idCard || '未知',
-        gender: athlete?.gender || '未知',
+        gender: sd.signupType === 'team' ? '团队' : (sd.signupType === 'mixed' ? '混双' : (athlete?.gender || '未知')),
         phone: athlete?.phone || '未知',
+        athleteNumber: sd.participantNumber || sd.athleteNumber || '',
         groupName: group?.name || '未知',
         level: sd.item || '未知'
       })
@@ -577,7 +581,10 @@ function closeDetailModal() {
                 <thead>
                   <tr>
                     <th>姓名</th>
+                    <th>报名类型</th>
+                    <th>成员</th>
                     <th>性别</th>
+                    <th>运动员号码</th>
                     <th>身份证号</th>
                     <th>联系电话</th>
                     <th>项目组别</th>
@@ -587,7 +594,10 @@ function closeDetailModal() {
                 <tbody>
                   <tr v-for="athlete in detailData.athletes" :key="athlete.id">
                     <td>{{ athlete.name }}</td>
+                    <td>{{ athlete.signupType === 'team' ? '团队' : (athlete.signupType === 'mixed' ? '混双' : '个人') }}</td>
+                    <td>{{ athlete.memberNames }}</td>
                     <td>{{ athlete.gender }}</td>
+                    <td>{{ athlete.athleteNumber }}</td>
                     <td>{{ athlete.idCard }}</td>
                     <td>{{ athlete.phone }}</td>
                     <td>{{ athlete.groupName }}</td>

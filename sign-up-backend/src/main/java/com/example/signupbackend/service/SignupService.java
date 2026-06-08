@@ -1,13 +1,17 @@
 package com.example.signupbackend.service;
 
 import com.example.signupbackend.entity.Signup;
+import com.example.signupbackend.entity.SignupBriefInfoVO;
 import com.example.signupbackend.entity.SignupFullInfoVO;
+import com.example.signupbackend.entity.SignupSubmissionRequest;
+import com.example.signupbackend.entity.User;
 
 import java.util.List;
 import java.util.Map;
 
 public interface SignupService {
     void createSignup(Signup signup);
+    Signup saveFullSignup(SignupSubmissionRequest request, User currentUser);
     void updateSignup(Signup signup);
     void updateStatus(Long id, String status);
     Signup getSignupById(Long id);
@@ -27,4 +31,5 @@ public interface SignupService {
     void rejectBatch(List<Long> ids);
     
     List<SignupFullInfoVO> getFullInfosByEventId(Long eventId);
+    List<SignupBriefInfoVO> getBriefInfosByEventId(Long eventId);
 }

@@ -13,11 +13,27 @@ import java.util.List;
 
 @Mapper
 public interface ContestMapper {
-    @Select("SELECT * FROM contest WHERE event_id = #{eventId}")
+    @Select("SELECT * FROM contest WHERE event_id = #{eventId} ORDER BY project_code IS NULL, project_code, created_at")
     List<Contest> findByEventId(Long eventId);
 
     @Select("SELECT * FROM contest WHERE id = #{id}")
     Contest findById(Long id);
+
+    @Select("SELECT COUNT(*) FROM contest WHERE event_id = #{eventId} AND project_code = #{projectCode}")
+    int countByEventIdAndProjectCode(@Param("eventId") Long eventId, @Param("projectCode") Integer projectCode);
+
+    @Select("SELECT COUNT(*) FROM contest WHERE event_id = #{eventId} AND project_code = #{projectCode} AND id <> #{id}")
+    int countByEventIdAndProjectCodeExceptId(@Param("eventId") Long eventId,
+                                             @Param("projectCode") Integer projectCode,
+                                             @Param("id") Long id);
+
+    @Select("SELECT COUNT(*) FROM contest WHERE event_id = #{eventId} AND name = #{name}")
+    int countByEventIdAndName(@Param("eventId") Long eventId, @Param("name") String name);
+
+    @Select("SELECT COUNT(*) FROM contest WHERE event_id = #{eventId} AND name = #{name} AND id <> #{id}")
+    int countByEventIdAndNameExceptId(@Param("eventId") Long eventId,
+                                      @Param("name") String name,
+                                      @Param("id") Long id);
 
     @Select("SELECT * FROM contest")
     List<Contest> findAll();
@@ -26,7 +42,7 @@ public interface ContestMapper {
             "SELECT * FROM contest WHERE 1=1" +
             "<if test='eventId != null'> AND event_id = #{eventId}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND name LIKE CONCAT('%', #{keyword}, '%')</if>" +
-            " ORDER BY created_at DESC" +
+            " ORDER BY project_code IS NULL, project_code, created_at DESC" +
             "</script>")
     List<Contest> findByConditions(@Param("eventId") Long eventId, @Param("keyword") String keyword);
 
@@ -34,7 +50,7 @@ public interface ContestMapper {
             "SELECT * FROM contest WHERE 1=1" +
             "<if test='eventId != null'> AND event_id = #{eventId}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND name LIKE CONCAT('%', #{keyword}, '%')</if>" +
-            " ORDER BY created_at DESC" +
+            " ORDER BY project_code IS NULL, project_code, created_at DESC" +
             " LIMIT #{offset}, #{limit}" +
             "</script>")
     List<Contest> findByConditionsWithPage(@Param("eventId") Long eventId, @Param("keyword") String keyword, @Param("offset") int offset, @Param("limit") int limit);
@@ -45,11 +61,11 @@ public interface ContestMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO contest (event_id, name, created_at, updated_at) VALUES (#{eventId}, #{name}, NOW(), NOW())")
+    @Insert("INSERT INTO contest (event_id, project_code, name, created_at, updated_at) VALUES (#{eventId}, #{projectCode}, #{name}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Contest contest);
 
-    @Update("UPDATE contest SET event_id = #{eventId}, name = #{name}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE contest SET event_id = #{eventId}, project_code = #{projectCode}, name = #{name}, updated_at = NOW() WHERE id = #{id}")
     void update(Contest contest);
 
     @Delete("DELETE FROM contest WHERE id = #{id}")

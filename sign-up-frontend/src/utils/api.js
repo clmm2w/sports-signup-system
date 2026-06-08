@@ -1,7 +1,7 @@
 import axios from 'axios'
 
 const api = axios.create({
-  baseURL: 'http://localhost:8080/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   timeout: 10000
 })
 
@@ -88,6 +88,10 @@ export const eventApi = {
   downloadOrderBook: (id) => api.get(`/event/${id}/order-book`, {
     responseType: 'blob'
   }),
+  exportGeneratedOrderBook: (id, format = 'docx') => api.get(`/event/${id}/order-book/export`, {
+    params: { format },
+    responseType: 'blob'
+  }),
   deleteOrderBook: (id) => api.delete(`/event/${id}/order-book`)
 }
 
@@ -95,6 +99,7 @@ export const signupApi = {
   getList: () => api.get('/signup/list'),
   getMySignups: () => api.get('/signup/my-signups'),
   create: (data) => api.post('/signup/create', data),
+  saveFull: (data) => api.post('/signup/save-full', data),
   update: (data) => api.put('/signup/update', data),
   getDetail: (id) => api.get(`/signup/detail/${id}`),
   getByEventId: (eventId) => api.get(`/signup/event/${eventId}`),
@@ -161,6 +166,7 @@ export const leaderApi = {
 }
 
 export const contestApi = {
+  getProjectCatalog: () => api.get('/contest/project-catalog'),
   getList: (eventId) => api.get('/contest/list', { params: { eventId } }),
   getDetail: (id) => api.get(`/contest/detail/${id}`),
   create: (data) => api.post('/contest/create', data),
@@ -178,6 +184,11 @@ export const contestGroupApi = {
   update: (data) => api.put('/contest-group/update', data),
   delete: (id) => api.delete(`/contest-group/delete/${id}`),
   deleteBatch: (ids) => api.delete('/contest-group/delete-batch', { data: ids })
+}
+
+export const contestGroupItemApi = {
+  getList: (params = {}) => api.get('/contest-group-item/list', { params }),
+  createBatch: (data) => api.post('/contest-group-item/create-batch', data)
 }
 
 export const schedulerApi = {

@@ -1,6 +1,111 @@
 import { eventApi } from '../utils/api'
 
 export function useOrderBook() {
+  function normalizeEventId(eventId) {
+    return typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
+  }
+
+  function parseFileName(response, fallback) {
+    let fileName = fallback
+    const contentDisposition = response.headers?.get?.('content-disposition') ||
+      response.headers?.['content-disposition'] ||
+      response.headers?.['Content-Disposition']
+
+    if (contentDisposition) {
+      let match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/)
+      if (match) {
+        fileName = decodeURIComponent(match[1])
+      } else {
+        match = contentDisposition.match(/filename="([^"]+)"/)
+        if (!match) {
+          match = contentDisposition.match(/filename=([^;]+)/)
+        }
+        if (match) {
+          fileName = decodeURIComponent(match[1])
+        }
+      }
+    }
+    return fileName
+  }
+
+  function downloadBlob(response, fileName) {
+    const url = window.URL.createObjectURL(response.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', fileName)
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  }
+
+  async function getBlobErrorMessage(error) {
+    const blob = error?.response?.data || error?.original?.response?.data
+    if (blob instanceof Blob) return parseBlobMessage(blob)
+    return error?.message || ''
+  }
+
+  async function parseBlobMessage(blob) {
+    try {
+      const text = await blob.text()
+      if (!text) return ''
+      try {
+        const json = JSON.parse(text)
+        return json.message || text
+      } catch {
+        return text
+      }
+    } catch {
+      return ''
+    }
+  }
+
+  async function getDownloadErrorMessage(response) {
+    const blob = response?.data
+    if (!(blob instanceof Blob)) return ''
+    const contentType = String(response.headers?.['content-type'] || blob.type || '').toLowerCase()
+    if (contentType.includes('application/json') || contentType.includes('text/plain')) {
+      return await parseBlobMessage(blob)
+    }
+    return ''
+  }
+
+  function normalizeExportFormat(format) {
+    const text = String(format || 'docx').trim().toLowerCase()
+    if (text === 'pdf') return 'pdf'
+    if (text === 'word' || text === 'docx') return 'docx'
+    return ''
+  }
+
+  async function exportGeneratedOrderBook(eventId, showToast, format = 'docx') {
+    const normalizedFormat = normalizeExportFormat(format)
+    if (!normalizedFormat) {
+      showToast('请选择有效的导出格式', 'error')
+      return
+    }
+
+    try {
+      const id = normalizeEventId(eventId)
+      const response = await eventApi.exportGeneratedOrderBook(id, normalizedFormat)
+      const errorMessage = await getDownloadErrorMessage(response)
+      if (errorMessage) {
+        showToast(errorMessage, 'error')
+        return
+      }
+      const fileName = parseFileName(response, `秩序册.${normalizedFormat === 'pdf' ? 'pdf' : 'docx'}`)
+      downloadBlob(response, fileName)
+      showToast('导出成功', 'success')
+    } catch (error) {
+      console.error('导出秩序册失败:', error)
+      const message = await getBlobErrorMessage(error)
+      const status = error.response?.status || error.original?.response?.status
+      if (status === 404) {
+        showToast(message || '该赛事暂无审核通过的报名信息', 'warning')
+      } else {
+        showToast(message || '导出秩序册失败，请稍后重试', 'error')
+      }
+    }
+  }
 
   async function importOrderBook(eventId, showToast) {
     return new Promise((resolve) => {
@@ -23,7 +128,7 @@ export function useOrderBook() {
         }
 
         try {
-          const id = typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
+          const id = normalizeEventId(eventId)
           const formData = new FormData()
           formData.append('file', file)
 
@@ -43,41 +148,14 @@ export function useOrderBook() {
 
   async function exportOrderBook(eventId, showToast) {
     try {
-      const id = typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
+      const id = normalizeEventId(eventId)
       const response = await eventApi.downloadOrderBook(id)
 
       // 获取文件名，从响应头中解析
-      let fileName = '秩序册'
-      const contentDisposition = response.headers?.get?.('content-disposition') ||
-        response.headers?.['content-disposition'] ||
-        response.headers?.['Content-Disposition']
-
-      if (contentDisposition) {
-        // 先尝试解析 filename*=UTF-8'' 格式
-        let match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/)
-        if (match) {
-          fileName = decodeURIComponent(match[1])
-        } else {
-          // 再尝试解析普通 filename= 格式
-          match = contentDisposition.match(/filename="([^"]+)"/)
-          if (!match) {
-            match = contentDisposition.match(/filename=([^;]+)/)
-          }
-          if (match) {
-            fileName = decodeURIComponent(match[1])
-          }
-        }
-      }
+      const fileName = parseFileName(response, '秩序册')
 
       // 下载文件
-      const url = window.URL.createObjectURL(response.data)
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', fileName)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
+      downloadBlob(response, fileName)
 
       showToast('导出成功', 'success')
     } catch (error) {
@@ -96,7 +174,7 @@ export function useOrderBook() {
     }
 
     try {
-      const id = typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
+      const id = normalizeEventId(eventId)
       await eventApi.deleteOrderBook(id)
       showToast('删除成功', 'success')
       return true
@@ -115,6 +193,7 @@ export function useOrderBook() {
   }
 
   return {
+    exportGeneratedOrderBook,
     importOrderBook,
     exportOrderBook,
     deleteOrderBook

@@ -4,13 +4,15 @@ import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
-import { eventApi, contestGroupApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
-import configTemplate from '../../../assets/files/竞赛项目模板.xlsx?url'
+import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
+import EventConfigEditor from '../../../components/EventConfigEditor.vue'
+import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
+import * as XLSX from 'xlsx'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
-const { importOrderBook, exportOrderBook, deleteOrderBook } = useOrderBook()
+const { exportGeneratedOrderBook } = useOrderBook()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -18,6 +20,9 @@ const adminEventSearch = ref('')
 const adminEventSelectedId = ref(null)
 const adminContestGroups = ref([])
 const adminContestOpenKeys = ref(new Set())
+const showOrderBookFormatModal = ref(false)
+const showConfigEditor = ref(false)
+const projectCatalog = ref([])
 
 const adminEventOptions = computed(() => {
   const word = adminEventSearch.value.trim().toLowerCase()
@@ -32,6 +37,7 @@ const adminSelectedEvent = computed(() => {
 async function loadEvents() {
   loading.value = true
   try {
+    projectCatalog.value = await loadProjectCatalog(contestApi)
     const res = await eventApi.getList()
     adminEventList.value = res.data || []
     if (adminEventList.value.length > 0) {
@@ -48,61 +54,12 @@ async function loadEvents() {
 
 async function loadContestGroups(eventId) {
   try {
-    console.log('开始加载组别数据, eventId:', eventId)
     const [groupRes, contestRes] = await Promise.all([
       contestGroupApi.getList({ eventId }),
       contestApi.getList(eventId)
     ])
-    console.log('groupRes:', groupRes)
-    console.log('contestRes:', contestRes)
 
-    const groups = groupRes.data || []
-    const contestMap = new Map()
-    const contestInfoMap = new Map()
-    ;(contestRes.data || []).forEach(c => {
-      contestMap.set(String(c.id), c.name)
-      contestInfoMap.set(String(c.id), c)
-    })
-
-    const contestGroups = new Map()
-
-    groups.forEach(group => {
-      const contestId = String(group.contestId)
-      const contestName = contestMap.get(contestId) || '竞技'
-      const contestInfo = contestInfoMap.get(contestId)
-
-      if (!contestGroups.has(contestName)) {
-        contestGroups.set(contestName, {
-          key: `contest-${contestId}`,
-          title: contestName,
-          contestId: contestInfo?.id,
-          rows: []
-        })
-      }
-
-      const contestGroup = contestGroups.get(contestName)
-      const existingRow = contestGroup.rows.find(r => r.name === group.name && r.years === (group.years || '-'))
-
-      if (existingRow) {
-        if (group.maleItems && !existingRow.male.includes(group.maleItems)) {
-          existingRow.male = existingRow.male ? existingRow.male + '，' + group.maleItems : group.maleItems
-        }
-        if (group.femaleItems && !existingRow.female.includes(group.femaleItems)) {
-          existingRow.female = existingRow.female ? existingRow.female + '，' + group.femaleItems : group.femaleItems
-        }
-      } else {
-        contestGroup.rows.push({
-          id: group.id,
-          name: group.name,
-          years: group.years || '-',
-          male: group.maleItems || '',
-          female: group.femaleItems || ''
-        })
-      }
-    })
-
-    adminContestGroups.value = Array.from(contestGroups.values())
-    console.log('最终处理后的组别数据:', adminContestGroups.value)
+    adminContestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [])
     if (adminContestGroups.value.length > 0) {
       adminContestOpenKeys.value = new Set(adminContestGroups.value.map((g) => g.key))
     }
@@ -149,44 +106,38 @@ async function adminDownloadSignup() {
   )
 }
 
-async function handleImportOrderBook() {
-  if (!adminEventSelectedId.value) {
-    showToast('请先选择赛事', 'error')
-    return
-  }
-  await importOrderBook(adminEventSelectedId.value, showToast)
-}
-
 async function handleExportOrderBook() {
   if (!adminEventSelectedId.value) {
     showToast('请先选择赛事', 'error')
     return
   }
-  await exportOrderBook(adminEventSelectedId.value, showToast)
+  showOrderBookFormatModal.value = true
 }
 
-async function handleDeleteOrderBook() {
+function closeOrderBookFormatModal() {
+  showOrderBookFormatModal.value = false
+}
+
+async function confirmExportOrderBook(format) {
+  showOrderBookFormatModal.value = false
+  await exportGeneratedOrderBook(adminEventSelectedId.value, showToast, format)
+}
+
+function adminDownloadConfigTemplate() {
+  downloadEventConfigTemplate(XLSX, projectCatalog.value.length ? projectCatalog.value : undefined)
+  showToast('配置模板下载成功', 'success')
+}
+
+function openConfigEditor() {
   if (!adminEventSelectedId.value) {
     showToast('请先选择赛事', 'error')
     return
   }
-  const success = await deleteOrderBook(adminEventSelectedId.value, showToast)
-  if (success) {
-  }
+  showConfigEditor.value = true
 }
 
-function adminDownloadConfigTemplate() {
-  const link = document.createElement('a')
-  link.href = configTemplate
-  link.download = '竞赛项目模板.xlsx'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  showToast('配置模板下载成功', 'success')
-}
-
-function adminGenerateData() {
-  showToast('生成数据功能已触发', 'success')
+async function handleConfigSaved() {
+  await loadContestGroups(adminEventSelectedId.value)
 }
 
 async function deleteContestGroup(groupId, groupName) {
@@ -252,128 +203,33 @@ async function onAdminConfigImportChange(event) {
   try {
     const arrayBuffer = await file.arrayBuffer()
     const workbook = XLSX.read(arrayBuffer, { type: 'array' })
-    const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
-    const jsonData = XLSX.utils.sheet_to_json(firstSheet)
-
-    console.log('=== Excel解析完整信息:')
-    console.log('1. 解析后的总行数:', jsonData.length)
-    console.log('2. 所有行数据:', jsonData)
-    
-    if (jsonData.length > 0) {
-      console.log('3. 第一行列名:', Object.keys(jsonData[0]))
-    }
-
-    const contestMap = new Map()
-    const mergedGroups = new Map()
-
-    const formatDate = (excelDate) => {
-      if (!excelDate) return null
-      if (typeof excelDate === 'string') {
-        return excelDate.trim()
-      }
-      const date = XLSX.SSF.parse_date_code(excelDate)
-      if (date) {
-        const d = new Date(date.y, date.m - 1, date.d)
-        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
-      }
-      return null
-    }
-
-    for (let i = 0; i < jsonData.length; i++) {
-      const row = jsonData[i]
-      console.log('处理第 ' + (i + 1) + ' 行数据:', row)
-      
-      const contestName = row['竞赛项目'] || row['项目'] || row['竞赛'] || row['项目名称'] || ''
-      
-      if (!contestName.trim()) continue
-      
-      console.log('找到竞赛项目: ' + contestName)
-      
-      if (!contestMap.has(contestName)) {
-        contestMap.set(contestName, {
-          name: contestName,
-          eventId: adminEventSelectedId.value
-        })
-      }
-
-      const groupName = row['组别'] || row['组'] || row['组名'] || row['项目组别'] || ''
-      if (!groupName.trim()) continue
-
-      const startAgeDate = row['开始年龄段']
-      const endAgeDate = row['结束年龄段']
-      const startDate = formatDate(startAgeDate)
-      const endDate = formatDate(endAgeDate)
-      const yearsText = startDate && endDate ? (startDate + ' 至 ' + endDate) : '-'
-      
-      const levelName = row['级别名称'] || row['项目级别'] || ''
-      const projectLevel = row['项目级别'] || row['级别名称'] || ''
-      
-      const mergeKey = contestName + '|' + groupName + '|' + yearsText
-      
-      if (!mergedGroups.has(mergeKey)) {
-        mergedGroups.set(mergeKey, {
-          contestName: contestName,
-          groupName: groupName,
-          years: yearsText,
-          maleItems: '',
-          femaleItems: ''
-        })
-      }
-      
-      const existingGroup = mergedGroups.get(mergeKey)
-      
-      if (projectLevel.includes('男')) {
-        if (levelName && !existingGroup.maleItems.includes(levelName)) {
-          if (existingGroup.maleItems) {
-            existingGroup.maleItems += ',' + levelName
-          } else {
-            existingGroup.maleItems = levelName
-          }
-        }
-      } else if (projectLevel.includes('女')) {
-        if (levelName && !existingGroup.femaleItems.includes(levelName)) {
-          if (existingGroup.femaleItems) {
-            existingGroup.femaleItems += ',' + levelName
-          } else {
-            existingGroup.femaleItems = levelName
-          }
-        }
-      } else if (projectLevel === '不分性别' || projectLevel === '混合') {
-        if (levelName && !existingGroup.maleItems.includes(levelName)) {
-          existingGroup.maleItems = existingGroup.maleItems ? (existingGroup.maleItems + ',' + levelName) : levelName
-        }
-        if (levelName && !existingGroup.femaleItems.includes(levelName)) {
-          existingGroup.femaleItems = existingGroup.femaleItems ? (existingGroup.femaleItems + ',' + levelName) : levelName
-        }
-      }
-    }
-
-    const groupRows = Array.from(mergedGroups.values())
-    
-    console.log('收集到的竞赛项目:', Array.from(contestMap.keys()))
-    console.log('合并后的组:', groupRows)
-
-    if (contestMap.size === 0) {
-      showToast('未找到竞赛项目数据，请检查Excel格式', 'error')
-      loading.value = false
-      event.target.value = ''
+    const [catalog, existingContestRes] = await Promise.all([
+      loadProjectCatalog(contestApi),
+      contestApi.getList(adminEventSelectedId.value)
+    ])
+    projectCatalog.value = catalog
+    const parsed = parseEventConfigWorkbook(XLSX, workbook, {
+      eventId: adminEventSelectedId.value,
+      catalog,
+      existingContests: existingContestRes.data || []
+    })
+    if (parsed.errors.length > 0) {
+      showToast(parsed.errors.slice(0, 6).join('\n'), 'error')
       return
     }
 
-    const contestsToCreate = Array.from(contestMap.values())
-    console.log('准备创建竞赛项目:', contestsToCreate)
+    const contestsToCreate = parsed.contestsToCreate
     const contestRes = await contestApi.createBatch(contestsToCreate)
     const savedContests = contestRes.data || []
-    console.log('保存的竞赛项目:', savedContests)
 
     const savedContestMap = new Map()
     for (const contest of savedContests) {
-      savedContestMap.set(contest.name, contest.id)
+      savedContestMap.set(Number(contest.projectCode), contest.id)
     }
 
     const groupsToCreate = []
-    for (const row of groupRows) {
-      const contestId = savedContestMap.get(row.contestName)
+    for (const row of parsed.groupRows) {
+      const contestId = savedContestMap.get(Number(row.projectCode))
       if (!contestId) continue
       groupsToCreate.push({
         name: row.groupName,
@@ -385,12 +241,36 @@ async function onAdminConfigImportChange(event) {
       })
     }
 
+    let savedGroups = []
     if (groupsToCreate.length > 0) {
-      console.log('准备创建组别:', groupsToCreate)
-      await contestGroupApi.createBatch(groupsToCreate)
+      const groupRes = await contestGroupApi.createBatch(groupsToCreate)
+      savedGroups = groupRes.data || []
     }
 
-    showToast('成功导入 ' + savedContests.length + ' 个竞赛项目，' + groupsToCreate.length + ' 个组别', 'success')
+    const savedGroupMap = new Map()
+    for (const group of savedGroups) {
+      savedGroupMap.set(`${group.contestId}|${group.name}|${group.years}`, group.id)
+    }
+
+    const itemsToCreate = []
+    for (const row of parsed.groupRows) {
+      const contestId = savedContestMap.get(Number(row.projectCode))
+      const groupId = savedGroupMap.get(`${contestId}|${row.groupName}|${row.years}`)
+      if (!groupId) continue
+      for (const item of row.items || []) {
+        itemsToCreate.push({
+          contestGroupId: groupId,
+          signupType: item.signupType,
+          genderScope: item.genderScope,
+          itemName: item.itemName
+        })
+      }
+    }
+    if (itemsToCreate.length > 0) {
+      await contestGroupItemApi.createBatch(itemsToCreate)
+    }
+
+    showToast('成功导入 ' + savedContests.length + ' 个竞赛项目，' + groupsToCreate.length + ' 个组别，' + itemsToCreate.length + ' 个可报项', 'success')
 
     await loadContestGroups(adminEventSelectedId.value)
   } catch (error) {
@@ -781,9 +661,7 @@ onMounted(() => {
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
-        <button type="button" class="btn btn-primary" @click="handleImportOrderBook">导入秩序册</button>
         <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
-        <button type="button" class="btn btn-outline" @click="handleDeleteOrderBook">删除秩序册</button>
       </div>
     </section>
 
@@ -820,7 +698,7 @@ onMounted(() => {
           <button type="button" class="btn btn-orange" @click="adminDownloadConfigTemplate">配置模板下载</button>
           <input id="admin-config-upload" class="hidden-upload" type="file" accept=".xlsx,.xls,.csv,.json" @change="onAdminConfigImportChange" />
           <button type="button" class="btn btn-primary" @click="openAdminConfigImport">导入配置</button>
-          <button type="button" class="btn btn-green" @click="adminGenerateData">生成数据</button>
+          <button type="button" class="btn btn-outline" @click="openConfigEditor">手动设置项目</button>
         </div>
       </div>
 
@@ -861,6 +739,32 @@ onMounted(() => {
         </div>
       </article>
     </section>
+
+    <div v-if="showOrderBookFormatModal" class="admin-modal-overlay" @click.self="closeOrderBookFormatModal">
+      <div class="order-book-format-modal" role="dialog" aria-modal="true" aria-labelledby="order-book-format-title">
+        <div class="order-book-format-header">
+          <h2 id="order-book-format-title">导出秩序册</h2>
+          <button type="button" class="admin-close-btn" @click="closeOrderBookFormatModal">×</button>
+        </div>
+        <div class="order-book-format-body">
+          <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('docx')">
+            <span class="order-book-format-name">Word</span>
+            <span class="order-book-format-ext">.docx</span>
+          </button>
+          <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('pdf')">
+            <span class="order-book-format-name">PDF</span>
+            <span class="order-book-format-ext">.pdf</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <EventConfigEditor
+      :visible="showConfigEditor"
+      :event-id="adminEventSelectedId"
+      @close="showConfigEditor = false"
+      @saved="handleConfigSaved"
+    />
 
     <div v-if="showAdminSignupModal" class="admin-modal-overlay" @click.self="closeAdminSignup">
       <div class="admin-signup-modal">
@@ -1234,6 +1138,14 @@ onMounted(() => {
 .btn-green { background: #16a34a; }
 .btn-orange { background: #f97316; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
+.order-book-format-modal { width: min(420px, 100%); border-radius: 16px; background: #fff; border: 1px solid rgba(148, 163, 184, 0.24); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18); overflow: hidden; }
+.order-book-format-header { padding: 1rem 1.15rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
+.order-book-format-header h2 { margin: 0; color: #0f172a; font-size: 1.15rem; }
+.order-book-format-body { padding: 1.15rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+.order-book-format-btn { min-height: 84px; border: 1px solid rgba(37, 99, 235, 0.28); border-radius: 10px; background: #fff; color: #1e40af; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.25rem; font-weight: 700; }
+.order-book-format-btn:hover { border-color: #2563eb; background: #eff6ff; }
+.order-book-format-name { font-size: 1.05rem; }
+.order-book-format-ext { color: #64748b; font-size: 0.86rem; font-weight: 600; }
 
 @media (max-width: 980px) { .admin-event-info-grid { grid-template-columns: 1fr; } .admin-event-picker { grid-template-columns: 1fr; } .admin-event-picker-main { grid-template-columns: 1fr; } .admin-contest-row { grid-template-columns: 1fr; } .admin-cell + .admin-cell { border-left: none; border-top: 1px solid rgba(148, 163, 184, 0.2); } }
 

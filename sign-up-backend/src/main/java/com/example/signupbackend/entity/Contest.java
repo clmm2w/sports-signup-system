@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 public class Contest {
     private Long id;
     private Long eventId;
+    private Integer projectCode;
     private String name;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;

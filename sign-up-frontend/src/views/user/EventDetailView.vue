@@ -1,8 +1,9 @@
 <script setup>
-import { computed, ref, onMounted, watch } from 'vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { eventApi, signupApi, contestGroupApi, contestApi, coachApi, athleteApi, signupDetailApi, signupCoachApi } from '../../utils/api'
+import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, athleteApi, signupDetailApi, signupCoachApi } from '../../utils/api'
 import { useAuth } from '../../composables/useAuth'
+import { getBirthdateForAgeGroup, getIdCardError } from '../../utils/idCard'
 
 const route = useRoute()
 const router = useRouter()
@@ -149,9 +150,10 @@ function toggleGroup(key) {
 }
 
 const showSignupModal = ref(false)
+const isSignupFullscreen = ref(false)
+const lockedBodyScrollY = ref(0)
+let previousBodyStyles = null
 const currentStep = ref(1)
-const showSelectAthleteModal = ref(false)
-const selectedAthletes = ref([])
 
 const signupUnits = ref([])
 const selectedUnit = ref(null)
@@ -159,50 +161,661 @@ const headCoaches = ref([])
 const leaders = ref([])
 const staff = ref([])
 const athletes = ref([])
-const registeredAthletes = ref([])
-const athleteTypes = ['个人', '团体', '混双']
-const selectedAthleteType = ref('个人')
 const signupContestGroups = ref([])
 const signupContests = ref([])
-const athleteSelections = ref({})
+const signupContestGroupItems = ref([])
+const signupItems = ref([])
+const athleteTypes = [
+  { label: '个人', value: 'individual' },
+  { label: '团队', value: 'team' },
+  { label: '混双', value: 'mixed' }
+]
+const selectedSignupType = ref('individual')
+const selectedEventAthleteIds = ref([])
+const eventAthleteSearch = ref('')
+const eventAthleteGenderFilter = ref('')
+const athleteSearch = ref('')
+const athleteGenderFilter = ref('')
+const draftMemberIds = ref([])
+const draftContestId = ref('')
+const draftGroupId = ref('')
+const draftItemName = ref('')
+const draftContestIds = ref([])
+const draftProjectChoices = ref({})
+const draftParticipantName = ref('')
 
-function getAthleteSelection(athleteId) {
-  return athleteSelections.value[athleteId] || { contestId: '', groupId: '', levelName: '' }
-}
+const filteredAthletes = computed(() => {
+  const keyword = athleteSearch.value.trim().toLowerCase()
+  return selectedEventAthletes.value.filter(athlete => {
+    const genderMatched = !athleteGenderFilter.value || athlete.gender === athleteGenderFilter.value
+    const keywordMatched = !keyword ||
+      String(athlete.name || '').toLowerCase().includes(keyword) ||
+      String(athlete.idCard || '').toLowerCase().includes(keyword) ||
+      String(athlete.phone || '').toLowerCase().includes(keyword)
+    return genderMatched && keywordMatched
+  })
+})
 
-function setAthleteSelection(athleteId, key, value) {
-  if (!athleteSelections.value[athleteId]) {
-    athleteSelections.value[athleteId] = { contestId: '', groupId: '', levelName: '' }
+const filteredEventAthletes = computed(() => {
+  const keyword = eventAthleteSearch.value.trim().toLowerCase()
+  return athletes.value.filter(athlete => {
+    const genderMatched = !eventAthleteGenderFilter.value || athlete.gender === eventAthleteGenderFilter.value
+    const keywordMatched = !keyword ||
+      String(athlete.name || '').toLowerCase().includes(keyword) ||
+      String(athlete.idCard || '').toLowerCase().includes(keyword) ||
+      String(athlete.phone || '').toLowerCase().includes(keyword)
+    return genderMatched && keywordMatched
+  })
+})
+
+const selectedEventAthletes = computed(() => {
+  const selectedIds = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
+  return athletes.value.filter(athlete => selectedIds.has(Number(athlete.id)))
+})
+
+const selectedDraftAthletes = computed(() => {
+  return draftMemberIds.value
+    .map(id => getAthleteById(id))
+    .filter(Boolean)
+})
+
+const draftContests = computed(() => {
+  return signupContests.value.filter(contest =>
+    getDraftGroupsByContest(contest.id).some(group => getDraftLevelsForGroup(group).length > 0)
+  )
+})
+
+const draftProjectForms = computed(() => {
+  return draftContestIds.value
+    .map(contestId => {
+      const contest = draftContests.value.find(item => Number(item.id) === Number(contestId))
+      if (!contest) return null
+      const groups = getDraftGroupsByContest(contest.id)
+      const choice = getDraftProjectChoice(contest.id)
+      const selectedGroup = groups.find(group => Number(group.id) === Number(choice.groupId)) || null
+      const levels = selectedGroup ? getDraftLevelsForGroup(selectedGroup) : []
+      return {
+        contest,
+        groups,
+        choice,
+        selectedGroup,
+        levels
+      }
+    })
+    .filter(Boolean)
+})
+
+const draftGroups = computed(() => {
+  return getDraftGroupsByContest(draftContestId.value)
+})
+
+const draftGroupHint = computed(() => {
+  if (selectedDraftAthletes.value.length === 0) return '请先从左侧选择参赛成员'
+  const invalidMembers = selectedDraftAthletes.value.filter(member => getIdCardError(member.idCard))
+  if (invalidMembers.length > 0) {
+    return `以下运动员身份证号无效，无法自动匹配项目级别：${invalidMembers.map(member => member.name || '未命名').join('、')}`
   }
-  athleteSelections.value[athleteId][key] = value
-
-  if (key === 'contestId') {
-    athleteSelections.value[athleteId].groupId = ''
-    athleteSelections.value[athleteId].levelName = ''
-  } else if (key === 'groupId') {
-    athleteSelections.value[athleteId].levelName = ''
+  if (draftContestId.value && draftGroups.value.length === 0) {
+    return '当前项目没有匹配该运动员年龄的项目级别'
   }
-}
+  return ''
+})
 
-function getContestsForAthlete() {
-  return signupContests.value
-}
-
-function getGroupsForAthlete(athlete) {
-  const selection = getAthleteSelection(athlete.id)
-  if (!selection.contestId) return signupContestGroups.value
-  return signupContestGroups.value.filter(g => g.contestId === parseInt(selection.contestId))
-}
-
-function getLevelsForAthlete(athlete) {
-  const selection = getAthleteSelection(athlete.id)
-  if (!selection.groupId) return []
-
-  const group = signupContestGroups.value.find(g => g.id === parseInt(selection.groupId))
+const draftLevels = computed(() => {
+  if (!draftGroupId.value) return []
+  const group = signupContestGroups.value.find(item => item.id === Number(draftGroupId.value))
   if (!group) return []
 
-  const items = athlete.gender === '男' ? group.maleItems : group.femaleItems
-  return items ? items.split(',').map(item => item.trim()).filter(item => item) : []
+  return getDraftLevelsForGroup(group)
+})
+
+function getDraftGroupsByContest(contestId = '') {
+  const baseGroups = contestId
+    ? signupContestGroups.value.filter(group => group.contestId === Number(contestId))
+    : signupContestGroups.value
+  const members = selectedDraftAthletes.value
+  if (members.length === 0) return baseGroups
+
+  const birthdates = members.map(member => getBirthdateForAgeGroup(member)).filter(Boolean)
+  if (birthdates.length !== members.length) return []
+
+  return baseGroups.filter(group => {
+    const range = parseGroupYearRange(group.years)
+    if (!range) return true
+    return birthdates.every(birthdate => birthdate >= range.start && birthdate <= range.end)
+  })
+}
+
+function getDraftLevelsForGroup(group) {
+  const scopeSet = getDraftGenderScopes()
+  const groupItems = signupContestGroupItems.value.filter(item =>
+    Number(item.contestGroupId) === Number(group.id)
+  )
+  const typedItems = groupItems.filter(item =>
+    item.signupType === selectedSignupType.value &&
+    scopeSet.has(item.genderScope)
+  )
+  if (typedItems.length > 0) {
+    return Array.from(new Set(typedItems.flatMap(item => splitItems(item.itemName))))
+  }
+  if (groupItems.length > 0) {
+    return []
+  }
+  if (selectedSignupType.value !== 'individual') {
+    return []
+  }
+
+  const fallbackItems = []
+  if (scopeSet.has('male') || scopeSet.has('all') || scopeSet.has('mixed')) {
+    fallbackItems.push(...splitItems(group.maleItems))
+  }
+  if (scopeSet.has('female') || scopeSet.has('all') || scopeSet.has('mixed')) {
+    fallbackItems.push(...splitItems(group.femaleItems))
+  }
+  return Array.from(new Set(fallbackItems))
+}
+
+function getDraftProjectChoice(contestId) {
+  return draftProjectChoices.value[String(contestId)] || { groupId: '', itemName: '' }
+}
+
+function getDefaultDraftGroupId(contestId) {
+  const groups = getDraftGroupsByContest(contestId)
+  const compatibleGroup = groups.find(group => getDraftLevelsForGroup(group).length > 0)
+  return compatibleGroup?.id || groups[0]?.id || ''
+}
+
+function normalizeDraftProjectChoices() {
+  const availableContestIds = new Set(draftContests.value.map(contest => Number(contest.id)))
+  draftContestIds.value = draftContestIds.value.filter(contestId => availableContestIds.has(Number(contestId)))
+
+  const nextChoices = {}
+  draftContestIds.value.forEach(contestId => {
+    const key = String(contestId)
+    const groups = getDraftGroupsByContest(contestId)
+    const current = draftProjectChoices.value[key] || { groupId: '', itemName: '' }
+    let groupId = current.groupId
+    if (!groupId || !groups.some(group => Number(group.id) === Number(groupId))) {
+      groupId = getDefaultDraftGroupId(contestId)
+    }
+    const group = groups.find(item => Number(item.id) === Number(groupId))
+    const levels = group ? getDraftLevelsForGroup(group) : []
+    const itemName = levels.includes(current.itemName) ? current.itemName : ''
+    nextChoices[key] = { groupId, itemName }
+  })
+  draftProjectChoices.value = nextChoices
+}
+
+function isDraftContestSelected(contestId) {
+  return draftContestIds.value.some(id => Number(id) === Number(contestId))
+}
+
+function isDraftProjectDisabled(contestId) {
+  if (selectedDraftAthletes.value.length === 0) return false
+  const athleteIds = selectedDraftAthletes.value.map(member => member.id)
+  return Boolean(findDuplicateProject(selectedSignupType.value, athleteIds, contestId))
+}
+
+function toggleDraftContest(contestId) {
+  if (isDraftProjectDisabled(contestId)) {
+    const contestName = getContestName(contestId)
+    alert(`这个参赛主体已经报名过「${contestName}」，不能重复报名同一个项目。如需调整，请先删除清单里的原报名项。`)
+    return
+  }
+  const existingIndex = draftContestIds.value.findIndex(id => Number(id) === Number(contestId))
+  if (existingIndex >= 0) {
+    draftContestIds.value.splice(existingIndex, 1)
+    const nextChoices = { ...draftProjectChoices.value }
+    delete nextChoices[String(contestId)]
+    draftProjectChoices.value = nextChoices
+    return
+  }
+  draftContestIds.value.push(contestId)
+  normalizeDraftProjectChoices()
+}
+
+function setDraftProjectGroup(contestId, groupId) {
+  const key = String(contestId)
+  draftProjectChoices.value = {
+    ...draftProjectChoices.value,
+    [key]: { groupId, itemName: '' }
+  }
+}
+
+function setDraftProjectItem(contestId, itemName) {
+  const key = String(contestId)
+  const current = getDraftProjectChoice(contestId)
+  draftProjectChoices.value = {
+    ...draftProjectChoices.value,
+    [key]: { ...current, itemName }
+  }
+}
+
+const groupedSignupItems = computed(() => {
+  const map = new Map()
+  signupItems.value.forEach(item => {
+    const key = `${item.signupType}|${item.participantName}|${item.athleteIds.join(',')}`
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        signupType: item.signupType,
+        participantName: item.participantName,
+        participantNumber: item.participantNumber,
+        members: item.members,
+        items: []
+      })
+    }
+    map.get(key).items.push(item)
+  })
+  return Array.from(map.values())
+})
+
+function splitItems(value) {
+  return String(value || '').split(/[,，、;；\n\r]+/).map(item => item.trim()).filter(Boolean)
+}
+
+function parseGroupYearRange(value) {
+  const dates = String(value || '').match(/\d{4}-\d{1,2}-\d{1,2}/g)
+  if (!dates || dates.length < 2) return null
+  const normalize = (date) => {
+    const [year, month, day] = date.split('-')
+    return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  }
+  return {
+    start: normalize(dates[0]),
+    end: normalize(dates[1])
+  }
+}
+
+function getAthleteById(id) {
+  return athletes.value.find(athlete => Number(athlete.id) === Number(id))
+}
+
+function getContestName(contestId) {
+  return signupContests.value.find(contest => Number(contest.id) === Number(contestId))?.name || '-'
+}
+
+function getGroupName(groupId) {
+  return signupContestGroups.value.find(group => Number(group.id) === Number(groupId))?.name || '-'
+}
+
+function getSignupTypeLabel(type) {
+  if (type === 'team') return '团队'
+  if (type === 'mixed') return '混双'
+  return '个人'
+}
+
+function getNumberLabel(type) {
+  return type === 'individual' ? '运动员号' : '队伍号'
+}
+
+function isAthleteInfoMissing(athlete) {
+  return !athlete?.name || !athlete?.idCard || !athlete?.gender || Boolean(getIdCardError(athlete?.idCard))
+}
+
+function isAthleteInDraft(athleteId) {
+  return draftMemberIds.value.some(id => Number(id) === Number(athleteId))
+}
+
+function isAthleteInSignupItems(athleteId) {
+  return signupItems.value.some(item => item.athleteIds.some(id => Number(id) === Number(athleteId)))
+}
+
+function getAthleteStatus(athlete) {
+  if (!athlete?.name || !athlete?.idCard || !athlete?.gender) return '信息缺失'
+  if (getIdCardError(athlete.idCard)) return '身份证无效'
+  if (isAthleteInDraft(athlete.id)) return '已选择'
+  if (isAthleteInSignupItems(athlete.id)) return '已在清单'
+  return '未报名'
+}
+
+function isAthleteSelectedForEvent(athleteId) {
+  return selectedEventAthleteIds.value.some(id => Number(id) === Number(athleteId))
+}
+
+function toggleEventAthlete(athleteId) {
+  const existing = selectedEventAthleteIds.value.findIndex(id => Number(id) === Number(athleteId))
+  if (existing >= 0) {
+    if (isAthleteInSignupItems(athleteId)) {
+      const confirmed = confirm('该运动员已经存在于报名项目清单中，取消选择会同步删除相关报名项目，确定继续吗？')
+      if (!confirmed) return
+      signupItems.value = signupItems.value.filter(item => !item.athleteIds.some(id => Number(id) === Number(athleteId)))
+    }
+    selectedEventAthleteIds.value.splice(existing, 1)
+    removeDraftMember(athleteId)
+    return
+  }
+  selectedEventAthleteIds.value.push(athleteId)
+}
+
+function selectAllFilteredEventAthletes() {
+  const next = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
+  filteredEventAthletes.value.forEach(athlete => next.add(Number(athlete.id)))
+  selectedEventAthleteIds.value = Array.from(next)
+}
+
+function areAllFilteredEventAthletesSelected() {
+  return filteredEventAthletes.value.length > 0 &&
+    filteredEventAthletes.value.every(athlete => isAthleteSelectedForEvent(athlete.id))
+}
+
+function toggleAllFilteredEventAthletes(event) {
+  const checked = event.target.checked
+  if (checked) {
+    selectAllFilteredEventAthletes()
+    return
+  }
+  const filteredIds = new Set(filteredEventAthletes.value.map(athlete => Number(athlete.id)))
+  const usedIds = new Set(signupItems.value.flatMap(item => item.athleteIds.map(id => Number(id))))
+  const removingUsed = Array.from(filteredIds).some(id => usedIds.has(id))
+  if (removingUsed) {
+    const confirmed = confirm('当前结果中有运动员已经存在于报名项目清单中，取消全选会同步删除相关报名项目，确定继续吗？')
+    if (!confirmed) {
+      event.target.checked = true
+      return
+    }
+    signupItems.value = signupItems.value.filter(item => !item.athleteIds.some(id => filteredIds.has(Number(id))))
+  }
+  selectedEventAthleteIds.value = selectedEventAthleteIds.value.filter(id => !filteredIds.has(Number(id)))
+  draftMemberIds.value = draftMemberIds.value.filter(id => isAthleteSelectedForEvent(id))
+}
+
+function switchSignupType(type) {
+  selectedSignupType.value = type
+  resetDraft(false)
+}
+
+function toggleDraftMember(athleteId) {
+  const athlete = getAthleteById(athleteId)
+  if (!athlete) return
+  const existingIndex = draftMemberIds.value.findIndex(id => Number(id) === Number(athleteId))
+  if (existingIndex >= 0) {
+    draftMemberIds.value.splice(existingIndex, 1)
+    draftItemName.value = ''
+    normalizeDraftProjectChoices()
+    return
+  }
+  if (selectedSignupType.value === 'individual') {
+    draftMemberIds.value = [athleteId]
+  } else if (selectedSignupType.value === 'mixed') {
+    if (draftMemberIds.value.length >= 2) {
+      alert('混双只能选择 2 名运动员')
+      return
+    }
+    draftMemberIds.value.push(athleteId)
+  } else {
+    draftMemberIds.value.push(athleteId)
+  }
+  draftItemName.value = ''
+  normalizeDraftProjectChoices()
+}
+
+function removeDraftMember(athleteId) {
+  draftMemberIds.value = draftMemberIds.value.filter(id => Number(id) !== Number(athleteId))
+  draftItemName.value = ''
+  normalizeDraftProjectChoices()
+}
+
+function getDraftGenderScopes() {
+  const scopes = new Set(['all'])
+  if (selectedSignupType.value === 'mixed') {
+    scopes.add('mixed')
+    return scopes
+  }
+  const members = selectedDraftAthletes.value
+  if (members.length === 0) {
+    scopes.add('male')
+    scopes.add('female')
+    return scopes
+  }
+  const allMale = members.every(member => member.gender === '男')
+  const allFemale = members.every(member => member.gender === '女')
+  if (allMale) scopes.add('male')
+  if (allFemale) scopes.add('female')
+  return scopes
+}
+
+function getDefaultParticipantName(type, members) {
+  const names = members.map(member => member.name).filter(Boolean).join('、')
+  if (type === 'team') return `团队-${names}`
+  if (type === 'mixed') return `混双-${names}`
+  return names
+}
+
+function validateDraft() {
+  const members = selectedDraftAthletes.value
+  if (members.length === 0) {
+    alert('请先从左侧选择运动员')
+    return false
+  }
+  if (members.some(isAthleteInfoMissing)) {
+    alert('有运动员信息缺失或身份证号无效，请先补全姓名、性别和有效身份证号')
+    return false
+  }
+  if (selectedSignupType.value === 'individual' && members.length !== 1) {
+    alert('个人报名必须选择 1 名运动员')
+    return false
+  }
+  if (selectedSignupType.value === 'team' && members.length < 2) {
+    alert('团队报名至少需要 2 名运动员')
+    return false
+  }
+  if (selectedSignupType.value === 'mixed') {
+    const maleCount = members.filter(member => member.gender === '男').length
+    const femaleCount = members.filter(member => member.gender === '女').length
+    if (members.length !== 2 || maleCount !== 1 || femaleCount !== 1) {
+      alert('混双必须选择 1 名男运动员和 1 名女运动员')
+      return false
+    }
+  }
+  if (draftContestIds.value.length === 0) {
+    alert('请先选择要报名的项目')
+    return false
+  }
+  return true
+}
+
+function getRosterKey(athleteIds) {
+  return athleteIds.map(id => Number(id)).sort((a, b) => a - b).join(',')
+}
+
+function findDuplicateProject(signupType, athleteIds, contestId) {
+  const rosterKey = getRosterKey(athleteIds)
+  return signupItems.value.find(item =>
+    item.signupType === signupType &&
+    Number(item.contestId) === Number(contestId) &&
+    getRosterKey(item.athleteIds) === rosterKey
+  )
+}
+
+function addSignupItem() {
+  if (!validateDraft()) return
+  const members = selectedDraftAthletes.value
+  const athleteIds = members.map(member => member.id)
+  const participantName = (draftParticipantName.value || '').trim() || getDefaultParticipantName(selectedSignupType.value, members)
+  normalizeDraftProjectChoices()
+
+  const nextItems = []
+  for (const form of draftProjectForms.value) {
+    if (!form.choice.groupId || !form.choice.itemName) {
+      alert(`请为「${form.contest.name}」选择组别和级别`)
+      return
+    }
+    if (!form.groups.some(group => Number(group.id) === Number(form.choice.groupId))) {
+      alert(`「${form.contest.name}」与所选运动员年龄不匹配，请重新选择`)
+      return
+    }
+    const duplicate = findDuplicateProject(selectedSignupType.value, athleteIds, form.contest.id)
+    if (duplicate) {
+      alert(`这个参赛主体已经报名过「${duplicate.contestName}」，不能重复报名同一个项目。如需调整组别或级别，请先删除原报名项后再添加。`)
+      return
+    }
+    nextItems.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}-${form.contest.id}`,
+      signupType: selectedSignupType.value,
+      participantName,
+      participantNumber: '提交后生成',
+      athleteIds,
+      members: members.map(member => ({
+        athleteId: member.id,
+        name: member.name,
+        gender: member.gender,
+        idCard: member.idCard,
+        phone: member.phone
+      })),
+      contestId: Number(form.contest.id),
+      contestName: form.contest.name,
+      contestGroupId: Number(form.choice.groupId),
+      groupName: getGroupName(form.choice.groupId),
+      item: form.choice.itemName
+    })
+  }
+
+  signupItems.value.push(...nextItems)
+  resetDraft(true)
+}
+
+function removeSignupItem(id) {
+  signupItems.value = signupItems.value.filter(item => item.id !== id)
+}
+
+function resetDraft(keepType = true) {
+  if (!keepType) {
+    draftContestId.value = ''
+    draftGroupId.value = ''
+    draftContestIds.value = []
+    draftProjectChoices.value = {}
+  }
+  draftMemberIds.value = []
+  draftItemName.value = ''
+  draftContestIds.value = []
+  draftProjectChoices.value = {}
+  draftParticipantName.value = ''
+}
+
+function validateSignupItems() {
+  if (signupItems.value.length === 0) {
+    alert('请至少添加一个报名项目')
+    return false
+  }
+  return true
+}
+
+function validateEventAthletes() {
+  if (selectedEventAthleteIds.value.length === 0) {
+    alert('请先选择本次赛事要报名的运动员')
+    return false
+  }
+  const missingAthletes = selectedEventAthletes.value.filter(isAthleteInfoMissing)
+  if (missingAthletes.length > 0) {
+    alert('已选择的运动员中存在信息缺失或身份证号无效，请先补全姓名、性别和有效身份证号')
+    return false
+  }
+  return true
+}
+
+function autoSelectDraftGroup() {
+  if (draftContestId.value && !draftContests.value.some(contest => Number(contest.id) === Number(draftContestId.value))) {
+    draftContestId.value = ''
+    draftGroupId.value = ''
+    draftItemName.value = ''
+  }
+
+  if (!draftContestId.value && selectedDraftAthletes.value.length > 0 && draftContests.value.length > 0) {
+    draftContestId.value = draftContests.value[0].id
+  }
+
+  if (draftGroupId.value && !draftGroups.value.some(group => Number(group.id) === Number(draftGroupId.value))) {
+    draftGroupId.value = ''
+    draftItemName.value = ''
+  }
+
+  if (!draftGroupId.value && draftContestId.value && selectedDraftAthletes.value.length > 0 && draftGroups.value.length > 0) {
+    const compatibleGroup = draftGroups.value.find(group => getDraftLevelsForGroup(group).length > 0)
+    draftGroupId.value = (compatibleGroup || draftGroups.value[0]).id
+  }
+}
+
+function handleDraftContestChange() {
+  draftGroupId.value = ''
+  draftItemName.value = ''
+  autoSelectDraftGroup()
+}
+
+watch([draftContestId, selectedSignupType, selectedDraftAthletes, signupContestGroups], () => {
+  autoSelectDraftGroup()
+}, { deep: true })
+
+watch([selectedSignupType, selectedDraftAthletes, signupContestGroups, signupContestGroupItems], () => {
+  normalizeDraftProjectChoices()
+}, { deep: true })
+
+async function loadExistingSignupItems() {
+  try {
+    const signupsRes = await signupApi.getByEventId(selectedId.value)
+    const existingSignup = (signupsRes.data || [])
+      .filter(item => Number(item.unitId) === Number(selectedUnit.value?.id))
+      .sort((a, b) => Number(b.id) - Number(a.id))[0]
+    if (!existingSignup) return
+
+    const [detailRes, coachRes] = await Promise.all([
+      signupDetailApi.getBySignupId(existingSignup.id),
+      signupCoachApi.getBySignupId(existingSignup.id)
+    ])
+
+    const checkedCoachIds = new Set((coachRes.data || []).map(item => Number(item.coachId)))
+    ;[headCoaches.value, leaders.value, staff.value].forEach(list => {
+      list.forEach(member => {
+        member.checked = checkedCoachIds.has(Number(member.id))
+      })
+    })
+
+    signupItems.value = (detailRes.data || []).map(detail => {
+      const members = (detail.members && detail.members.length > 0)
+        ? detail.members
+        : [getAthleteById(detail.athleteId)].filter(Boolean).map(athlete => ({
+            athleteId: athlete.id,
+            name: athlete.name,
+            gender: athlete.gender,
+            idCard: athlete.idCard,
+            phone: athlete.phone
+          }))
+      const group = signupContestGroups.value.find(item => Number(item.id) === Number(detail.contestGroupId))
+      return {
+        id: `existing-${detail.id}`,
+        detailId: detail.id,
+        participantId: detail.participantId,
+        signupType: detail.signupType || 'individual',
+        participantName: detail.participantName || getDefaultParticipantName(detail.signupType || 'individual', members.map(member => ({
+          name: member.name,
+          gender: member.gender
+        }))),
+        participantNumber: detail.participantNumber || detail.athleteNumber || '已生成',
+        athleteIds: members.map(member => member.athleteId).filter(Boolean),
+        members,
+        contestId: group?.contestId,
+        contestName: getContestName(group?.contestId),
+        contestGroupId: detail.contestGroupId,
+        groupName: getGroupName(detail.contestGroupId),
+        item: detail.item
+      }
+    })
+    const existingAthleteIds = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
+    signupItems.value.forEach(item => {
+      item.athleteIds.forEach(id => existingAthleteIds.add(Number(id)))
+    })
+    selectedEventAthleteIds.value = Array.from(existingAthleteIds)
+  } catch (error) {
+    console.error('加载已有报名失败:', error)
+  }
+}
+
+async function findCurrentUnitSignup() {
+  if (!selectedId.value || !selectedUnit.value?.id) return null
+  const signupsRes = await signupApi.getByEventId(selectedId.value)
+  return (signupsRes.data || [])
+    .filter(item => Number(item.unitId) === Number(selectedUnit.value.id))
+    .sort((a, b) => Number(b.id) - Number(a.id))[0] || null
 }
 
 async function loadTeamMembersForUnit(unitId) {
@@ -245,39 +858,114 @@ async function openSignup() {
   signupUnits.value = [currentUser.value.unit]
   selectedUnit.value = currentUser.value.unit
 
+  try {
+    const existingSignup = await findCurrentUnitSignup()
+    if (existingSignup) {
+      alert('该单位已报名此赛事，不能重复进入报名流程。请先到单位详情中撤回原报名后再重新报名。')
+      return
+    }
+  } catch (error) {
+    console.error('检查已有报名失败:', error)
+    alert(error?.message || '检查已有报名失败，请稍后再试')
+    return
+  }
+
   if (selectedId.value) {
     try {
-      const [groupRes, contestRes] = await Promise.all([
+      const [groupRes, contestRes, itemRes] = await Promise.all([
         contestGroupApi.getList({ eventId: selectedId.value }),
-        contestApi.getList(selectedId.value)
+        contestApi.getList(selectedId.value),
+        contestGroupItemApi.getList({ eventId: selectedId.value })
       ])
       signupContestGroups.value = groupRes.data || []
       signupContests.value = contestRes.data || []
+      signupContestGroupItems.value = itemRes.data || []
     } catch (error) {
       console.error('加载数据失败:', error)
       signupContestGroups.value = []
       signupContests.value = []
+      signupContestGroupItems.value = []
     }
   }
 
+  signupItems.value = []
+  resetDraft(false)
   await loadTeamMembersForUnit(currentUser.value.unit.id)
   await loadAthletesForUnit(currentUser.value.unit.id)
 
   showSignupModal.value = true
+  isSignupFullscreen.value = true
   currentStep.value = 1
 }
 
 function closeSignup() {
   showSignupModal.value = false
+  isSignupFullscreen.value = false
   currentStep.value = 1
   selectedUnit.value = null
   headCoaches.value = []
   leaders.value = []
   staff.value = []
   athletes.value = []
-  registeredAthletes.value = []
-  athleteSelections.value = {}
+  selectedEventAthleteIds.value = []
+  eventAthleteSearch.value = ''
+  eventAthleteGenderFilter.value = ''
+  signupItems.value = []
+  signupContestGroupItems.value = []
+  resetDraft(false)
 }
+
+function toggleSignupFullscreen() {
+  isSignupFullscreen.value = !isSignupFullscreen.value
+}
+
+function expandSignupDetails() {
+  isSignupFullscreen.value = true
+}
+
+function lockBodyScroll() {
+  if (previousBodyStyles) return
+  lockedBodyScrollY.value = window.scrollY || document.documentElement.scrollTop || 0
+  previousBodyStyles = {
+    position: document.body.style.position,
+    top: document.body.style.top,
+    left: document.body.style.left,
+    right: document.body.style.right,
+    width: document.body.style.width,
+    overflow: document.body.style.overflow
+  }
+  document.body.style.position = 'fixed'
+  document.body.style.top = `-${lockedBodyScrollY.value}px`
+  document.body.style.left = '0'
+  document.body.style.right = '0'
+  document.body.style.width = '100%'
+  document.body.style.overflow = 'hidden'
+}
+
+function unlockBodyScroll() {
+  if (!previousBodyStyles) return
+  const restoreY = lockedBodyScrollY.value
+  document.body.style.position = previousBodyStyles.position
+  document.body.style.top = previousBodyStyles.top
+  document.body.style.left = previousBodyStyles.left
+  document.body.style.right = previousBodyStyles.right
+  document.body.style.width = previousBodyStyles.width
+  document.body.style.overflow = previousBodyStyles.overflow
+  previousBodyStyles = null
+  window.scrollTo(0, restoreY)
+}
+
+watch(showSignupModal, (visible) => {
+  if (visible) {
+    lockBodyScroll()
+  } else {
+    unlockBodyScroll()
+  }
+})
+
+onUnmounted(() => {
+  unlockBodyScroll()
+})
 
 function selectUnit(unit) {
   selectedUnit.value = unit
@@ -293,42 +981,6 @@ function toggleLeader(leader) {
 
 function toggleStaff(staffMember) {
   staffMember.checked = !staffMember.checked
-}
-
-function openSelectAthleteModal() {
-  selectedAthletes.value = registeredAthletes.value.map(a => a.id)
-  showSelectAthleteModal.value = true
-}
-
-function closeSelectAthleteModal() {
-  showSelectAthleteModal.value = false
-}
-
-function toggleSelectAthlete(athleteId) {
-  const index = selectedAthletes.value.indexOf(athleteId)
-  if (index > -1) {
-    selectedAthletes.value.splice(index, 1)
-  } else {
-    selectedAthletes.value.push(athleteId)
-  }
-}
-
-function toggleSelectAllAthletes() {
-  if (selectedAthletes.value.length === athletes.value.length) {
-    selectedAthletes.value = []
-  } else {
-    selectedAthletes.value = athletes.value.map(a => a.id)
-  }
-}
-
-function confirmSelectAthletes() {
-  registeredAthletes.value = athletes.value.filter(a => selectedAthletes.value.includes(a.id))
-  closeSelectAthleteModal()
-}
-
-function deleteRegisteredAthlete(id) {
-  registeredAthletes.value = registeredAthletes.value.filter(a => a.id !== id)
-  delete athleteSelections.value[id]
 }
 
 function nextStep() {
@@ -351,26 +1003,19 @@ function nextStep() {
     }
   }
 
-  // 步骤3：选手报名 - 必须选择至少一个运动员且选择项目
   if (currentStep.value === 3) {
-    if (registeredAthletes.value.length === 0) {
-      alert('请至少选择一个运动员')
-      return
-    }
-
-    // 检查每个运动员是否都选择了项目
-    const allAthletesHaveSelection = registeredAthletes.value.every(athlete => {
-      const selection = getAthleteSelection(athlete.id)
-      return selection.contestId && selection.groupId && selection.levelName
-    })
-
-    if (!allAthletesHaveSelection) {
-      alert('请为每个选择的运动员选择项目、组别和级别')
+    if (!validateEventAthletes()) {
       return
     }
   }
 
-  if (currentStep.value < 5) {
+  if (currentStep.value === 4) {
+    if (!validateSignupItems()) {
+      return
+    }
+  }
+
+  if (currentStep.value < 6) {
     currentStep.value++
   }
 }
@@ -394,32 +1039,10 @@ async function submitSignup() {
 
   loading.value = true
   try {
-    const existingSignups = await signupApi.getByEventId(selectedId.value)
-    const hasValidSignup = existingSignups.data?.some(s =>
-      s.unitId === selectedUnit.value.id && s.status !== 'rejected'
-    )
-
-    if (hasValidSignup) {
-      alert('该单位已报名此赛事，无法重复报名')
+    if (!validateSignupItems()) {
       loading.value = false
       return
     }
-
-    if (registeredAthletes.value.length === 0) {
-      alert('请至少选择一个运动员')
-      loading.value = false
-      return
-    }
-
-    const signupData = {
-      eventId: selectedId.value,
-      unitId: selectedUnit.value.id,
-      userId: currentUser.value.id,
-      status: 'pending'
-    }
-
-    const signupRes = await signupApi.create(signupData)
-    const signupId = signupRes.data.id
 
     const selectedCoaches = [
       ...headCoaches.value.filter(c => c.checked),
@@ -427,30 +1050,27 @@ async function submitSignup() {
       ...staff.value.filter(s => s.checked)
     ]
 
-    for (const coach of selectedCoaches) {
-      await signupCoachApi.create({
-        signupId: signupId,
-        coachId: coach.id
-      })
+    const signupData = {
+      eventId: selectedId.value,
+      unitId: selectedUnit.value.id,
+      userId: currentUser.value.id,
+      coachIds: selectedCoaches.map(coach => coach.id),
+      items: signupItems.value.map(item => ({
+        signupType: item.signupType,
+        participantName: item.participantName,
+        athleteIds: item.athleteIds,
+        contestGroupId: item.contestGroupId,
+        item: item.item
+      }))
     }
 
-    for (const athlete of registeredAthletes.value) {
-      const selection = getAthleteSelection(athlete.id)
-      if (selection.groupId) {
-        await signupDetailApi.create({
-          signupId: signupId,
-          athleteId: athlete.id,
-          contestGroupId: parseInt(selection.groupId),
-          item: selection.levelName || ''
-        })
-      }
-    }
+    await signupApi.saveFull(signupData)
 
     alert('报名成功')
-    currentStep.value = 5
+    currentStep.value = 6
   } catch (error) {
     console.error('提交报名失败:', error)
-    alert('报名失败，请重试')
+    alert(error?.message || '报名失败，请重试')
   } finally {
     loading.value = false
   }
@@ -551,10 +1171,12 @@ async function submitSignup() {
     </section>
 
     <div v-if="showSignupModal" class="modal-overlay" @click.self="closeSignup">
-      <div class="signup-modal glass">
+      <div class="signup-modal glass" :class="{ fullscreen: isSignupFullscreen }">
         <div class="modal-header">
           <h2>报名流程</h2>
-          <button type="button" class="close-btn" @click="closeSignup">×</button>
+          <div class="modal-header-actions">
+            <button type="button" class="close-btn" @click="closeSignup" aria-label="关闭报名流程">×</button>
+          </div>
         </div>
 
         <div class="progress-steps">
@@ -570,21 +1192,26 @@ async function submitSignup() {
           <div class="step-line" :class="{ active: currentStep > 2 }"></div>
           <div class="step" :class="{ active: currentStep >= 3, completed: currentStep > 3 }">
             <div class="step-circle">3</div>
-            <div class="step-label">选手报名</div>
+            <div class="step-label">选择参赛运动员</div>
           </div>
           <div class="step-line" :class="{ active: currentStep > 3 }"></div>
           <div class="step" :class="{ active: currentStep >= 4, completed: currentStep > 4 }">
             <div class="step-circle">4</div>
-            <div class="step-label">参赛选手</div>
+            <div class="step-label">选手报名</div>
           </div>
           <div class="step-line" :class="{ active: currentStep > 4 }"></div>
-          <div class="step" :class="{ active: currentStep >= 5 }">
+          <div class="step" :class="{ active: currentStep >= 5, completed: currentStep > 5 }">
             <div class="step-circle">5</div>
+            <div class="step-label">参赛选手</div>
+          </div>
+          <div class="step-line" :class="{ active: currentStep > 5 }"></div>
+          <div class="step" :class="{ active: currentStep >= 6 }">
+            <div class="step-circle">6</div>
             <div class="step-label">报名完成</div>
           </div>
         </div>
 
-        <div class="modal-content">
+        <div class="modal-content" :class="{ 'signup-modal-content': currentStep === 4 }">
           <div v-if="currentStep === 1" class="step-content">
             <h3>选择单位</h3>
             <div v-if="signupUnits.length === 0" class="empty-state">
@@ -659,82 +1286,249 @@ async function submitSignup() {
             </div>
           </div>
 
-          <div v-if="currentStep === 3" class="step-content">
-            <div class="athlete-type-tabs">
-              <button
-                class="type-tab active"
-                @click="selectedAthleteType = '个人'"
-              >
-                个人
-              </button>
-              <button
-                class="type-tab disabled"
-                disabled
-              >
-                团体（未开放）
-              </button>
-              <button
-                class="type-tab disabled"
-                disabled
-              >
-                混双（未开放）
-              </button>
+          <div v-if="currentStep === 3" class="step-content event-athlete-step">
+            <div class="event-athlete-head">
+              <div>
+                <h3>选择参赛运动员</h3>
+                <p>先选择本次赛事要报名的运动员，下一步只会展示这些人。</p>
+              </div>
+              <div class="event-athlete-count">已选择 {{ selectedEventAthleteIds.length }} 人</div>
             </div>
 
-            <div class="select-athlete-section">
-              <button type="button" class="action-btn blue" @click="openSelectAthleteModal">选择运动员</button>
+            <div class="event-athlete-toolbar">
+              <input v-model="eventAthleteSearch" type="search" placeholder="搜索姓名 / 身份证 / 手机号" />
+              <select v-model="eventAthleteGenderFilter">
+                <option value="">全部性别</option>
+                <option value="男">男</option>
+                <option value="女">女</option>
+              </select>
             </div>
 
-            <h3>已选择的参赛人员</h3>
-            <div v-if="registeredAthletes.length === 0" class="empty-state">
-              <p>暂无已选择的运动员，请点击上方按钮选择</p>
-            </div>
-            <div v-else class="registered-athlete-list">
-              <div v-for="athlete in registeredAthletes" :key="athlete.id" class="registered-athlete-item">
-                <div class="athlete-info">
-                  <div class="athlete-name">{{ athlete.name }}</div>
-                  <div class="athlete-idcard">{{ athlete.idCard }}</div>
-                  <div class="athlete-gender">性别：{{ athlete.gender === '男' ? '男' : (athlete.gender === '女' ? '女' : '未知') }}</div>
+            <div class="event-athlete-list">
+              <div class="event-athlete-table">
+                <div class="event-athlete-table-head">
+                  <label class="event-athlete-check">
+                    <input
+                      type="checkbox"
+                      :checked="areAllFilteredEventAthletesSelected()"
+                      :disabled="filteredEventAthletes.length === 0"
+                      @change="toggleAllFilteredEventAthletes"
+                    />
+                  </label>
+                  <span>姓名</span>
+                  <span>性别</span>
+                  <span>身份证/手机号</span>
+                  <span>状态</span>
                 </div>
-                <div class="athlete-actions">
-                  <select
-                    class="athlete-select"
-                    :value="getAthleteSelection(athlete.id).contestId"
-                    @change="setAthleteSelection(athlete.id, 'contestId', $event.target.value)"
-                  >
-                    <option value="">选择项目名称</option>
-                    <option v-for="contest in getContestsForAthlete()" :key="contest.id" :value="contest.id">
-                      {{ contest.name }}
-                    </option>
-                  </select>
-                  <select
-                    class="athlete-select"
-                    :value="getAthleteSelection(athlete.id).groupId"
-                    @change="setAthleteSelection(athlete.id, 'groupId', $event.target.value)"
-                  >
-                    <option value="">选择项目级别</option>
-                    <option v-for="group in getGroupsForAthlete(athlete)" :key="group.id" :value="group.id">
-                      {{ group.name }}
-                    </option>
-                  </select>
-                  <select
-                    class="athlete-select"
-                    :value="getAthleteSelection(athlete.id).levelName"
-                    @change="setAthleteSelection(athlete.id, 'levelName', $event.target.value)"
-                    :disabled="!getAthleteSelection(athlete.id).groupId"
-                  >
-                    <option value="">选择级别名称</option>
-                    <option v-for="level in getLevelsForAthlete(athlete)" :key="level" :value="level">
-                      {{ level }}
-                    </option>
-                  </select>
-                  <button type="button" class="action-btn red" @click="deleteRegisteredAthlete(athlete.id)">删除</button>
-                </div>
+
+                <label
+                  v-for="athlete in filteredEventAthletes"
+                  :key="athlete.id"
+                  class="event-athlete-row"
+                  :class="{ selected: isAthleteSelectedForEvent(athlete.id), used: isAthleteInSignupItems(athlete.id), missing: isAthleteInfoMissing(athlete) }"
+                >
+                  <span class="event-athlete-check">
+                    <input
+                      type="checkbox"
+                      :checked="isAthleteSelectedForEvent(athlete.id)"
+                      @change="toggleEventAthlete(athlete.id)"
+                    />
+                  </span>
+                  <strong>{{ athlete.name || '未填写姓名' }}</strong>
+                  <span>{{ athlete.gender || '未知' }}</span>
+                  <span>{{ athlete.idCard || '未填写身份证' }}<small v-if="athlete.phone"> · {{ athlete.phone }}</small></span>
+                  <span class="status-pill">
+                    {{ isAthleteSelectedForEvent(athlete.id) ? '已选参赛' : getAthleteStatus(athlete) }}
+                  </span>
+                </label>
+              </div>
+              <div v-if="filteredEventAthletes.length === 0" class="empty-state">
+                <p>没有符合条件的运动员</p>
               </div>
             </div>
           </div>
 
-          <div v-if="currentStep === 4" class="step-content">
+          <div v-if="currentStep === 4" class="step-content signup-step-content">
+            <div class="athlete-type-tabs">
+              <button
+                v-for="type in athleteTypes"
+                :key="type.value"
+                class="type-tab"
+                :class="{ active: selectedSignupType === type.value }"
+                @click="switchSignupType(type.value)"
+              >
+                {{ type.label }}
+              </button>
+            </div>
+
+            <div class="signup-workspace">
+              <section class="athlete-pool">
+                <div class="pool-tools">
+                  <input v-model="athleteSearch" type="search" placeholder="搜索姓名 / 身份证 / 手机号" />
+                  <select v-model="athleteGenderFilter">
+                    <option value="">全部性别</option>
+                    <option value="男">男</option>
+                    <option value="女">女</option>
+                  </select>
+                </div>
+
+                <div class="athlete-pool-list">
+                  <button
+                    v-for="athlete in filteredAthletes"
+                    :key="athlete.id"
+                    type="button"
+                    class="athlete-pool-row"
+                    :class="{ selected: isAthleteInDraft(athlete.id), used: isAthleteInSignupItems(athlete.id), missing: isAthleteInfoMissing(athlete) }"
+                    @click="toggleDraftMember(athlete.id)"
+                  >
+                    <span class="athlete-pool-main">
+                      <strong>{{ athlete.name || '未填写姓名' }}</strong>
+                      <small>{{ athlete.gender || '未知性别' }} · {{ athlete.idCard || '未填写身份证' }}</small>
+                    </span>
+                    <span class="status-pill">{{ getAthleteStatus(athlete) }}</span>
+                  </button>
+                  <div v-if="filteredAthletes.length === 0" class="empty-state">
+                    <p>没有符合条件的运动员</p>
+                  </div>
+                </div>
+              </section>
+
+              <section class="signup-builder">
+                <div class="draft-panel">
+                  <div class="draft-members">
+                    <span v-if="selectedDraftAthletes.length === 0" class="empty-tip">从左侧选择参赛成员</span>
+                    <button
+                      v-for="athlete in selectedDraftAthletes"
+                      :key="athlete.id"
+                      type="button"
+                      class="member-chip"
+                      @click="removeDraftMember(athlete.id)"
+                    >
+                      {{ athlete.name }} · {{ athlete.gender }} ×
+                    </button>
+                  </div>
+
+                  <input
+                    v-if="selectedSignupType !== 'individual'"
+                    v-model="draftParticipantName"
+                    class="draft-name-input"
+                    type="text"
+                    placeholder="主体名称，不填则按成员自动生成"
+                  />
+
+                  <div class="project-choice-panel">
+                    <div class="level-radio-title">选择项目</div>
+                    <div v-if="draftContests.length === 0" class="level-empty">当前类型暂无可报名项目</div>
+                    <div v-else class="project-choice-list">
+                      <label
+                        v-for="contest in draftContests"
+                        :key="contest.id"
+                        class="project-choice-option"
+                        :class="{ selected: isDraftContestSelected(contest.id), disabled: isDraftProjectDisabled(contest.id) }"
+                      >
+                        <input
+                          type="checkbox"
+                          :checked="isDraftContestSelected(contest.id)"
+                          :disabled="isDraftProjectDisabled(contest.id)"
+                          @change="toggleDraftContest(contest.id)"
+                        />
+                        <span>{{ contest.name }}</span>
+                        <small v-if="isDraftProjectDisabled(contest.id)">已在清单</small>
+                      </label>
+                    </div>
+                  </div>
+                  <div v-if="draftGroupHint" class="group-auto-hint">{{ draftGroupHint }}</div>
+
+                  <div v-if="draftProjectForms.length === 0" class="project-config-empty">
+                    勾选项目后，在这里选择每个项目的级别
+                  </div>
+                  <div v-else class="project-config-list">
+                    <div v-for="form in draftProjectForms" :key="form.contest.id" class="project-config-card">
+                      <div class="project-config-head">
+                        <strong>{{ form.contest.name }}</strong>
+                        <button type="button" @click="toggleDraftContest(form.contest.id)">移除</button>
+                      </div>
+                      <div class="project-group-row">
+                        <span>组别</span>
+                        <select
+                          v-if="form.groups.length > 1"
+                          class="athlete-select"
+                          :value="form.choice.groupId"
+                          @change="setDraftProjectGroup(form.contest.id, $event.target.value)"
+                        >
+                          <option value="">选择组别</option>
+                          <option v-for="group in form.groups" :key="group.id" :value="group.id">
+                            {{ group.name }}
+                          </option>
+                        </select>
+                        <strong v-else-if="form.selectedGroup" class="project-group-badge">{{ form.selectedGroup.name }}</strong>
+                        <strong v-else class="project-group-badge muted">无匹配组别</strong>
+                      </div>
+                      <div class="level-radio-panel project-level-panel">
+                        <div class="level-radio-title">选择级别</div>
+                        <div v-if="!form.choice.groupId" class="level-empty">请先选择组别</div>
+                        <div v-else-if="form.levels.length === 0" class="level-empty">当前项目暂无可报名级别</div>
+                        <div v-else class="level-radio-list">
+                          <label v-for="level in form.levels" :key="level" class="level-radio-option">
+                            <input
+                              type="radio"
+                              :name="`draft-level-${form.contest.id}`"
+                              :checked="form.choice.itemName === level"
+                              :value="level"
+                              @change="setDraftProjectItem(form.contest.id, level)"
+                            />
+                            <span>{{ level }}</span>
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <button type="button" class="action-btn green" @click="addSignupItem">
+                    添加到清单
+                  </button>
+                </div>
+
+                <div class="signup-item-list">
+                  <div class="signup-list-head">
+                    <h3>报名项目清单</h3>
+                    <div class="signup-list-tools">
+                      <button
+                        v-if="!isSignupFullscreen"
+                        type="button"
+                        class="detail-expand-btn"
+                        @click="expandSignupDetails"
+                      >
+                        查看详情
+                      </button>
+                      <span>{{ signupItems.length }} 项</span>
+                    </div>
+                  </div>
+                  <div v-if="!isSignupFullscreen" class="signup-list-compact">
+                    <p>已添加 {{ signupItems.length }} 个报名项目</p>
+                  </div>
+                  <div v-else-if="signupItems.length === 0" class="empty-state">
+                    <p>尚未添加报名项目</p>
+                  </div>
+                  <div v-for="item in signupItems" v-show="isSignupFullscreen" :key="item.id" class="signup-item-row">
+                    <div>
+                      <div class="item-title">
+                        <span>{{ getSignupTypeLabel(item.signupType) }}</span>
+                        <strong>{{ item.participantName }}</strong>
+                      </div>
+                      <div class="item-subtitle">{{ item.members.map(member => member.name).join('、') }}</div>
+                      <div class="item-meta">{{ item.contestName }} · {{ item.groupName }} · {{ item.item }}</div>
+                    </div>
+                    <div class="item-state">
+                      <span>{{ item.participantNumber }}</span>
+                      <button type="button" class="action-btn red" @click="removeSignupItem(item.id)">删除</button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+
+          <div v-if="currentStep === 5" class="step-content">
             <h3>带队成员</h3>
             <div class="selected-members">
               <div v-for="coach in headCoaches.filter(c => c.checked)" :key="coach.id" class="selected-member">
@@ -754,22 +1548,32 @@ async function submitSignup() {
               </div>
             </div>
 
-            <h3 style="margin-top: 2rem;">运动员参赛信息</h3>
-            <div class="registered-list">
-              <div v-for="athlete in registeredAthletes" :key="athlete.id" class="registered-item">
-                <div class="athlete-avatar">👤</div>
-                <div class="athlete-info">
-                  <div class="athlete-name">{{ athlete.name }}</div>
+            <h3 style="margin-top: 2rem;">参赛主体与项目</h3>
+            <div class="participant-confirm-list">
+              <div v-for="group in groupedSignupItems" :key="group.key" class="participant-confirm-block">
+                <div class="participant-confirm-head">
+                  <div>
+                    <span class="type-badge">{{ getSignupTypeLabel(group.signupType) }}</span>
+                    <strong>{{ group.participantName }}</strong>
+                  </div>
+                  <span class="number-preview">{{ getNumberLabel(group.signupType) }}：{{ group.participantNumber }}</span>
                 </div>
-                <button type="button" class="delete-btn" @click="deleteRegisteredAthlete(athlete.id)">🗑 删除</button>
+                <div class="member-line">{{ group.members.map(member => `${member.name}(${member.gender || '-'})`).join('、') }}</div>
+                <div class="confirm-item-grid">
+                  <div v-for="item in group.items" :key="item.id" class="confirm-item-row">
+                    <span>{{ item.contestName }}</span>
+                    <span>{{ item.groupName }}</span>
+                    <span>{{ item.item }}</span>
+                  </div>
+                </div>
               </div>
-              <div v-if="registeredAthletes.length === 0" class="empty-state">
-                <p>暂无运动员信息</p>
+              <div v-if="groupedSignupItems.length === 0" class="empty-state">
+                <p>暂无报名项目</p>
               </div>
             </div>
           </div>
 
-          <div v-if="currentStep === 5" class="step-content complete-step">
+          <div v-if="currentStep === 6" class="step-content complete-step">
             <div class="complete-icon">✓</div>
             <h3>报名完成</h3>
             <p>您的报名信息已成功提交</p>
@@ -777,11 +1581,11 @@ async function submitSignup() {
           </div>
         </div>
 
-        <div v-if="currentStep < 5" class="modal-footer">
+        <div v-if="currentStep < 6" class="modal-footer">
           <button v-if="currentStep > 1" type="button" class="nav-btn prev-btn" @click="prevStep">上一步</button>
           <div class="spacer"></div>
           <button
-            v-if="currentStep < 4"
+            v-if="currentStep < 5"
             type="button"
             class="nav-btn next-btn"
             @click="nextStep"
@@ -789,63 +1593,13 @@ async function submitSignup() {
             下一步
           </button>
           <button
-            v-if="currentStep === 4"
+            v-if="currentStep === 5"
             type="button"
             class="nav-btn next-btn"
             @click="submitSignup"
           >
             提交报名
           </button>
-        </div>
-      </div>
-    </div>
-
-    <div v-if="showSelectAthleteModal" class="modal-overlay" @click.self="closeSelectAthleteModal">
-      <div class="signup-modal">
-        <div class="modal-header">
-          <h2>选择运动员</h2>
-          <button type="button" class="close-btn" @click="closeSelectAthleteModal">×</button>
-        </div>
-
-        <div class="modal-content">
-          <div class="athlete-select-header-row">
-            <label class="select-all-label">
-              <input
-                type="checkbox"
-                :checked="athletes.length > 0 && selectedAthletes.length === athletes.length"
-                @change="toggleSelectAllAthletes"
-                :disabled="athletes.length === 0"
-              />
-              <span>全选</span>
-            </label>
-            <span class="select-count">已选择 {{ selectedAthletes.length }} 人</span>
-          </div>
-
-          <div class="athlete-select-list">
-            <div class="athlete-select-header">
-              <div class="select-col-name">姓名</div>
-              <div class="select-col-idcard">身份证号</div>
-              <div class="select-col-gender">性别</div>
-              <div class="select-col-action">选择</div>
-            </div>
-            <div v-for="athlete in athletes" :key="athlete.id" class="athlete-select-row">
-              <div class="select-col-name">{{ athlete.name }}</div>
-              <div class="select-col-idcard">{{ athlete.idCard }}</div>
-              <div class="select-col-gender">{{ athlete.gender === '男' ? '男' : (athlete.gender === '女' ? '女' : '未知') }}</div>
-              <div class="select-col-action">
-                <input type="checkbox" :checked="selectedAthletes.includes(athlete.id)" @change="toggleSelectAthlete(athlete.id)" />
-              </div>
-            </div>
-            <div v-if="athletes.length === 0" class="empty-state">
-              <p>该单位暂无运动员</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="modal-footer">
-          <button type="button" class="nav-btn prev-btn" @click="closeSelectAthleteModal">取消</button>
-          <div class="spacer"></div>
-          <button type="button" class="nav-btn next-btn" @click="confirmSelectAthletes">确认选择</button>
         </div>
       </div>
     </div>
@@ -1140,10 +1894,11 @@ async function submitSignup() {
   justify-content: center;
   z-index: 1000;
   padding: 1rem;
+  overscroll-behavior: contain;
 }
 
 .signup-modal {
-  width: min(900px, 100%);
+  width: min(1120px, 100%);
   max-height: 90vh;
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.95);
@@ -1153,6 +1908,28 @@ async function submitSignup() {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.signup-modal.fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: 0;
+}
+
+.signup-modal.fullscreen .modal-header {
+  padding: 0.9rem 1.5rem;
+}
+
+.signup-modal.fullscreen .progress-steps {
+  padding: 0.8rem 1.5rem;
+}
+
+.signup-modal.fullscreen .modal-content {
+  padding: 1rem 1.5rem;
 }
 
 .modal-header {
@@ -1169,6 +1946,13 @@ async function submitSignup() {
   color: #111827;
 }
 
+.modal-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.modal-icon-btn,
 .close-btn {
   width: 36px;
   height: 36px;
@@ -1183,6 +1967,12 @@ async function submitSignup() {
   line-height: 1;
 }
 
+.modal-icon-btn {
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.modal-icon-btn:hover,
 .close-btn:hover {
   background: rgba(255, 106, 0, 0.1);
 }
@@ -1251,6 +2041,14 @@ async function submitSignup() {
   flex: 1;
   overflow-y: auto;
   padding: 1.5rem;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.modal-content.signup-modal-content {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .step-content h3 {
@@ -1376,10 +2174,147 @@ async function submitSignup() {
   font-size: 1rem;
 }
 
+.event-athlete-step {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.event-athlete-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  align-items: flex-start;
+  margin-bottom: 1rem;
+}
+
+.event-athlete-head h3 {
+  margin-bottom: 0.35rem;
+}
+
+.event-athlete-head p {
+  margin: 0;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.event-athlete-count {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 0.4rem 0.75rem;
+  font-weight: 800;
+}
+
+.event-athlete-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) 140px auto;
+  gap: 0.7rem;
+  margin-bottom: 1rem;
+}
+
+.event-athlete-toolbar input,
+.event-athlete-toolbar select {
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: #fff;
+  padding: 0 0.65rem;
+  color: #111827;
+}
+
+.event-athlete-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.event-athlete-table {
+  min-width: 760px;
+}
+
+.event-athlete-table-head,
+.event-athlete-row {
+  display: grid;
+  grid-template-columns: 56px 1.1fr 0.55fr 1.7fr 120px;
+  gap: 0.8rem;
+  align-items: center;
+  padding: 0.75rem 0.9rem;
+}
+
+.event-athlete-table-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8fafc;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+  color: #475569;
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.event-athlete-table-head span:last-child {
+  justify-self: end;
+}
+
+.event-athlete-row {
+  min-height: 58px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  cursor: pointer;
+  color: #334155;
+}
+
+.event-athlete-row:last-child {
+  border-bottom: none;
+}
+
+.event-athlete-row strong,
+.event-athlete-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.event-athlete-row .status-pill {
+  justify-self: end;
+  width: auto;
+  min-width: max-content;
+}
+
+.event-athlete-row.selected {
+  background: #eff6ff;
+}
+
+.event-athlete-row.used {
+  box-shadow: inset 4px 0 0 #16a34a;
+}
+
+.event-athlete-row.missing {
+  box-shadow: inset 4px 0 0 #dc2626;
+}
+
+.event-athlete-check {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+.event-athlete-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+}
+
 .athlete-type-tabs {
   display: flex;
   gap: 0.5rem;
   margin-bottom: 1.5rem;
+  flex: 0 0 auto;
 }
 
 .type-tab {
@@ -1397,6 +2332,561 @@ async function submitSignup() {
   background: linear-gradient(145deg, #ff3b30, #ff6a00);
   color: #fff;
   border-color: transparent;
+}
+
+.signup-workspace {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+  min-height: 0;
+}
+
+.signup-step-content {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.signup-step-content .signup-workspace {
+  flex: 1;
+  height: 100%;
+  overflow: hidden;
+  align-items: stretch;
+}
+
+.athlete-pool,
+.signup-builder,
+.draft-panel,
+.signup-item-list,
+.participant-confirm-block {
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+}
+
+.athlete-pool {
+  padding: 0.9rem;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pool-tools {
+  display: grid;
+  grid-template-columns: 1fr 110px;
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+
+.pool-tools input,
+.pool-tools select,
+.draft-name-input {
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.5);
+  background: #fff;
+  padding: 0 0.65rem;
+  color: #111827;
+}
+
+.athlete-pool-list {
+  display: grid;
+  gap: 0.5rem;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+  overscroll-behavior: contain;
+}
+
+.athlete-pool-row {
+  width: 100%;
+  min-height: 62px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  background: #fff;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.7rem;
+  align-items: center;
+  text-align: left;
+  padding: 0.7rem;
+  cursor: pointer;
+}
+
+.athlete-pool-row.selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.athlete-pool-row.used {
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+
+.athlete-pool-row.missing {
+  box-shadow: inset 3px 0 0 #dc2626;
+}
+
+.athlete-pool-main {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.athlete-pool-main strong,
+.item-title strong,
+.participant-confirm-head strong {
+  overflow-wrap: anywhere;
+}
+
+.athlete-pool-main small,
+.item-subtitle,
+.item-meta,
+.member-line {
+  color: #64748b;
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.status-pill,
+.type-badge,
+.number-preview {
+  border-radius: 999px;
+  background: #eef2ff;
+  color: #3730a3;
+  padding: 0.28rem 0.55rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.signup-builder {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.9rem;
+  padding: 0.9rem;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.signup-builder > .signup-item-list {
+  order: -1;
+}
+
+.signup-builder > .draft-panel {
+  order: 1;
+}
+
+@media (min-width: 961px) {
+  .signup-modal.fullscreen .signup-workspace {
+    grid-template-columns: minmax(260px, 330px) minmax(0, 1fr);
+  }
+
+  .signup-modal.fullscreen .signup-builder {
+    grid-template-columns: minmax(360px, 1fr) minmax(320px, 420px);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .signup-modal.fullscreen .signup-builder > .draft-panel {
+    order: 0;
+  }
+
+  .signup-modal.fullscreen .signup-builder > .signup-item-list {
+    order: 0;
+  }
+
+  .signup-modal.fullscreen .draft-panel,
+  .signup-modal.fullscreen .signup-item-list {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .signup-modal.fullscreen .draft-panel {
+    align-self: stretch;
+    align-content: start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .signup-modal.fullscreen .signup-list-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: rgba(255, 255, 255, 0.96);
+    padding-bottom: 0.4rem;
+  }
+
+  .signup-modal.fullscreen .signup-item-row {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+
+  .signup-modal.fullscreen .item-state {
+    justify-content: space-between;
+  }
+}
+
+.draft-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+  padding: 0.9rem;
+  align-self: start;
+}
+
+.draft-members {
+  grid-column: 1 / -1;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.member-chip {
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  padding: 0.36rem 0.62rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.draft-name-input {
+  grid-column: 1 / -1;
+}
+
+.group-auto-hint {
+  grid-column: 1 / -1;
+  color: #c2410c;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.82rem;
+}
+
+.project-choice-panel,
+.project-config-empty,
+.project-config-list {
+  grid-column: 1 / -1;
+}
+
+.project-choice-panel {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  background: #fff;
+  padding: 0.75rem;
+}
+
+.project-choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.project-choice-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 40px;
+  padding: 0.48rem 0.78rem;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #334155;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.project-choice-option input {
+  accent-color: #2563eb;
+}
+
+.project-choice-option.selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.project-choice-option.disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.project-choice-option small {
+  color: #64748b;
+  font-size: 0.72rem;
+}
+
+.project-config-empty {
+  border: 1px dashed rgba(148, 163, 184, 0.42);
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+  padding: 0.8rem;
+  font-weight: 700;
+}
+
+.project-config-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.project-config-card {
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 0.85rem;
+}
+
+.project-config-head,
+.project-group-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}
+
+.project-config-head {
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.project-config-head strong {
+  color: #111827;
+  font-size: 1rem;
+}
+
+.project-config-head button {
+  border: 1px solid rgba(239, 68, 68, 0.24);
+  border-radius: 8px;
+  background: #fff5f5;
+  color: #dc2626;
+  font-weight: 800;
+  padding: 0.32rem 0.62rem;
+  cursor: pointer;
+}
+
+.project-group-row {
+  margin-bottom: 0.7rem;
+}
+
+.project-group-row > span {
+  color: #475569;
+  font-size: 0.86rem;
+  font-weight: 800;
+}
+
+.project-group-row .athlete-select {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-group-badge {
+  border-radius: 999px;
+  background: #ecfeff;
+  color: #0e7490;
+  padding: 0.32rem 0.7rem;
+  font-size: 0.84rem;
+}
+
+.project-group-badge.muted {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.level-radio-panel {
+  grid-column: 1 / -1;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 10px;
+  background: #fff;
+  padding: 0.75rem;
+  min-width: 0;
+}
+
+.project-level-panel {
+  padding: 0;
+  border: 0;
+}
+
+.level-radio-title {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #475569;
+  margin-bottom: 0.55rem;
+}
+
+.level-radio-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.level-radio-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 34px;
+  padding: 0.35rem 0.62rem;
+  border: 1px solid rgba(148, 163, 184, 0.36);
+  border-radius: 999px;
+  background: #f8fafc;
+  color: #334155;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.level-radio-option:has(input:checked) {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.level-radio-option input {
+  accent-color: #2563eb;
+}
+
+.level-empty {
+  color: #94a3b8;
+  font-size: 0.9rem;
+}
+
+.signup-list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.9rem 0.9rem 0;
+}
+
+.signup-list-head h3 {
+  margin: 0;
+}
+
+.signup-list-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #475569;
+  font-weight: 700;
+}
+
+.detail-expand-btn {
+  height: 32px;
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 700;
+  padding: 0 0.75rem;
+  cursor: pointer;
+}
+
+.detail-expand-btn:hover {
+  background: #dbeafe;
+}
+
+.signup-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding-bottom: 0.9rem;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.signup-list-compact {
+  margin: 0 0.9rem 0.9rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.signup-list-compact p {
+  margin: 0;
+}
+
+.signup-item-row {
+  margin: 0 0.9rem;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 10px;
+  padding: 0.8rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+}
+
+.item-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.item-title span {
+  color: #0f766e;
+  background: #ccfbf1;
+  border-radius: 999px;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.item-state {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.participant-confirm-list {
+  display: grid;
+  gap: 0.8rem;
+}
+
+.participant-confirm-block {
+  padding: 1rem;
+}
+
+.participant-confirm-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  align-items: center;
+  margin-bottom: 0.55rem;
+}
+
+.participant-confirm-head > div {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.confirm-item-grid {
+  margin-top: 0.75rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.confirm-item-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #334155;
 }
 
 .athlete-form {
@@ -1651,6 +3141,30 @@ async function submitSignup() {
     width: 100%;
   }
 
+  .event-athlete-head,
+  .event-athlete-toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .event-athlete-head {
+    display: grid;
+  }
+
+  .signup-workspace,
+  .draft-panel {
+    grid-template-columns: 1fr;
+  }
+
+  .signup-item-row,
+  .participant-confirm-head,
+  .confirm-item-row {
+    grid-template-columns: 1fr;
+  }
+
+  .item-state {
+    justify-content: space-between;
+  }
+
   .registered-athlete-item {
     flex-direction: column;
     align-items: flex-start;
@@ -1828,6 +3342,3 @@ async function submitSignup() {
   text-align: center;
 }
 </style>
-
-
-

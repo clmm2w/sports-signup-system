@@ -39,6 +39,12 @@ public class SignupFullInfoVO {
         private String gender;
         private String idCard;
         private String phone;
+        private Long participantId;
+        private String signupType;
+        private String participantName;
+        private String participantNumber;
+        private List<ParticipantMemberInfo> members;
+        private Integer projectCode;
         private String contestName;
         private String groupName;
         private String level;

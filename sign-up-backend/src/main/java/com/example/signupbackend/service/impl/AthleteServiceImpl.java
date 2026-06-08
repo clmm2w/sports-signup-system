@@ -3,9 +3,11 @@ package com.example.signupbackend.service.impl;
 import com.example.signupbackend.entity.Athlete;
 import com.example.signupbackend.mapper.AthleteMapper;
 import com.example.signupbackend.service.AthleteService;
+import com.example.signupbackend.utils.IdCardUtils;
 import org.springframework.stereotype.Service;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
@@ -53,11 +55,13 @@ public class AthleteServiceImpl implements AthleteService {
 
     @Override
     public void createAthlete(Athlete athlete) {
+        normalizeAndValidateAthlete(athlete);
         athleteMapper.insert(athlete);
     }
 
     @Override
     public void updateAthlete(Athlete athlete) {
+        normalizeAndValidateAthlete(athlete);
         athleteMapper.update(athlete);
     }
 
@@ -80,7 +84,26 @@ public class AthleteServiceImpl implements AthleteService {
     public void batchCreate(List<Athlete> athletes) {
         if (athletes == null || athletes.isEmpty()) return;
         for (Athlete athlete : athletes) {
+            normalizeAndValidateAthlete(athlete);
             athleteMapper.insert(athlete);
         }
+    }
+
+    private void normalizeAndValidateAthlete(Athlete athlete) {
+        if (athlete == null) {
+            throw new IllegalArgumentException("运动员信息不能为空");
+        }
+        String idCard = IdCardUtils.normalize(athlete.getIdCard());
+        String idCardError = IdCardUtils.validate(idCard);
+        if (!idCardError.isEmpty()) {
+            throw new IllegalArgumentException(idCardError);
+        }
+        LocalDate idBirthdate = IdCardUtils.birthdate(idCard);
+        if (athlete.getBirthdate() == null) {
+            athlete.setBirthdate(idBirthdate);
+        } else if (idBirthdate != null && !athlete.getBirthdate().equals(idBirthdate)) {
+            throw new IllegalArgumentException("出生日期与身份证号不一致");
+        }
+        athlete.setIdCard(idCard);
     }
 }

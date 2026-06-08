@@ -3,6 +3,7 @@ package com.example.signupbackend.controller;
 import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.EventService;
+import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.JwtUtils;
@@ -18,8 +19,12 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
 
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.multipart.MultipartFile;
@@ -47,6 +52,9 @@ public class EventController {
 
     @Autowired
     private JwtUtils jwtUtils;
+
+    @Autowired
+    private OrderBookService orderBookService;
 
     @Value("${app.upload.path}")
     private String uploadPath;
@@ -80,6 +88,12 @@ public class EventController {
             }
         }
         return Response.success(List.of());
+    }
+
+    @GetMapping("/organizer/active-approved")
+    public Response<List<Event>> getActiveApprovedEventsByOrganizerAccount(@RequestParam String account) {
+        List<Event> events = eventService.findActiveApprovedByOrganizerAccount(account);
+        return Response.success(events);
     }
     
     @GetMapping("/organizers")
@@ -233,6 +247,27 @@ public class EventController {
             response.flushBuffer();
         } catch (IOException e) {
             response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @GetMapping("/{id}/order-book/export")
+    public ResponseEntity<byte[]> exportGeneratedOrderBook(@PathVariable Long id,
+                                                           @RequestParam(defaultValue = "docx") String format) {
+        try {
+            OrderBookService.ExportFile file = orderBookService.generateOrderBook(id, format);
+            String encodedFileName = URLEncoder.encode(file.filename(), StandardCharsets.UTF_8).replace("+", "%20");
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_TYPE, file.contentType())
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .body(file.content());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(("生成秩序册失败: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));
         }
     }
 

@@ -2,6 +2,7 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { athleteApi, unitApi } from '../../../utils/api'
+import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
 import * as XLSX from 'xlsx'
 
 const { showToast } = useToast()
@@ -67,7 +68,7 @@ async function loadAthletesFromBackend() {
       unitId: athlete.unitId,
       unit: unitMap.get(athlete.unitId) || '未知单位',
       phone: athlete.phone || '',
-      birthdate: athlete.birthdate || ''
+      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
     }))
   } catch (error) {
     console.error('加载运动员列表失败:', error)
@@ -191,6 +192,43 @@ function downloadAthleteTemplate() {
   showToast('模板下载已触发', 'success')
 }
 
+function formatDateParts(year, month, day) {
+  const date = new Date(year, month - 1, day)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return ''
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+}
+
+function normalizeDateValue(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return ''
+
+  const raw = String(value).trim()
+  const excelSerial = Number(raw)
+  if (Number.isFinite(excelSerial) && excelSerial > 0 && excelSerial < 60000) {
+    const parsed = XLSX.SSF.parse_date_code(excelSerial)
+    if (parsed) return formatDateParts(parsed.y, parsed.m, parsed.d)
+  }
+
+  const dateMatch = raw.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/)
+  if (dateMatch) {
+    return formatDateParts(
+      Number(dateMatch[1]),
+      Number(dateMatch[2]),
+      Number(dateMatch[3])
+    )
+  }
+
+  const compactMatch = raw.match(/^(\d{4})(\d{2})(\d{2})$/)
+  if (compactMatch) {
+    return formatDateParts(
+      Number(compactMatch[1]),
+      Number(compactMatch[2]),
+      Number(compactMatch[3])
+    )
+  }
+
+  return ''
+}
+
 function importAthletes() {
   const input = document.createElement('input')
   input.type = 'file'
@@ -206,20 +244,68 @@ function importAthletes() {
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
       const jsonData = XLSX.utils.sheet_to_json(firstSheet)
 
+      const getCell = (row, keys) => {
+        for (const key of keys) {
+          const value = row[key]
+          if (value !== undefined && value !== null && String(value).trim() !== '') {
+            return String(value).trim()
+          }
+        }
+        return ''
+      }
+
       const athletesToImport = []
-      for (const row of jsonData) {
-        const unitName = row['单位名称'] || row['单位'] || ''
+      const importErrors = []
+      for (const [index, row] of jsonData.entries()) {
+        const rowNumber = index + 2
+        const unitName = getCell(row, ['所属单位', '单位名称', '单位'])
         const unit = unitList.value.find(u => u.name === unitName)
-        if (!unit) continue
+        if (!unit) {
+          importErrors.push(`第 ${rowNumber} 行所属单位不存在：${unitName || '空'}`)
+          continue
+        }
+
+        const name = getCell(row, ['运动员名称', '姓名', '名称'])
+        const gender = getCell(row, ['性别'])
+        const idCard = normalizeIdCard(getCell(row, ['身份证号', '身份证']))
+        const phone = getCell(row, ['联系方式', '手机号', '联系电话', '电话'])
+        const explicitBirthdate = normalizeDateValue(getCell(row, ['出生日期', '生日']))
+        const idBirthdate = getIdCardBirthdate(idCard)
+        const birthdate = explicitBirthdate || idBirthdate
+        const idCardError = getIdCardError(idCard)
+        const missingFields = []
+        if (!name) missingFields.push('运动员名称')
+        if (!gender) missingFields.push('性别')
+        if (!idCard) missingFields.push('身份证号')
+        if (!birthdate) missingFields.push('出生日期或可解析出生日期的身份证号')
+
+        if (missingFields.length > 0) {
+          importErrors.push(`第 ${rowNumber} 行缺少：${missingFields.join('、')}`)
+          continue
+        }
+        if (idCardError) {
+          importErrors.push(`第 ${rowNumber} 行：${idCardError}`)
+          continue
+        }
+        if (explicitBirthdate && idBirthdate && explicitBirthdate !== idBirthdate) {
+          importErrors.push(`第 ${rowNumber} 行：出生日期与身份证号不一致`)
+          continue
+        }
 
         athletesToImport.push({
-          name: row['姓名'] || row['名称'] || '',
-          gender: row['性别'] || '',
-          idCard: row['身份证号'] || row['身份证'] || '',
+          name,
+          gender,
+          idCard,
           unitId: unit.id,
-          phone: row['手机号'] || row['电话'] || '',
-          birthdate: row['出生日期'] || row['生日'] || ''
+          phone,
+          birthdate
         })
+      }
+
+      if (importErrors.length > 0) {
+        showToast(`导入失败：${importErrors.slice(0, 3).join('；')}`, 'error')
+        loading.value = false
+        return
       }
 
       if (athletesToImport.length === 0) {
@@ -262,6 +348,18 @@ async function saveAthleteDetail() {
     showToast('请完整填写必填项', 'error')
     return
   }
+  const idCard = normalizeIdCard(athleteForm.idNumber)
+  const idCardError = getIdCardError(idCard)
+  if (idCardError) {
+    showToast(idCardError, 'error')
+    return
+  }
+  const idBirthdate = getIdCardBirthdate(idCard)
+  const birthdate = athleteForm.birthdate || idBirthdate
+  if (athleteForm.birthdate && idBirthdate && athleteForm.birthdate !== idBirthdate) {
+    showToast('出生日期与身份证号不一致', 'error')
+    return
+  }
 
   loading.value = true
   try {
@@ -269,10 +367,10 @@ async function saveAthleteDetail() {
       const data = {
         name: athleteForm.name.trim(),
         gender: athleteForm.gender,
-        idCard: athleteForm.idNumber.trim(),
+        idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
-        birthdate: athleteForm.birthdate
+        birthdate
       }
       await athleteApi.create(data)
       showToast('添加成功', 'success')
@@ -281,10 +379,10 @@ async function saveAthleteDetail() {
         id: parseInt(athleteForm.id),
         name: athleteForm.name.trim(),
         gender: athleteForm.gender,
-        idCard: athleteForm.idNumber.trim(),
+        idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
-        birthdate: athleteForm.birthdate
+        birthdate
       }
       await athleteApi.update(data)
       showToast('保存成功', 'success')

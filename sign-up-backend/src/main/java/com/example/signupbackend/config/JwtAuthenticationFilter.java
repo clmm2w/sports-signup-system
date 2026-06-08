@@ -25,9 +25,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final List<String> WHITE_LIST = List.of(
             "/api/user/login",
-            "/api/user/create",
-            "/api/event/list",
-            "/api/event/detail"
+            "/api/user/register"
     );
 
     @Override
@@ -43,10 +41,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
+        if ("GET".equalsIgnoreCase(request.getMethod()) || "OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         String authHeader = request.getHeader("Authorization");
 
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            filterChain.doFilter(request, response);
+            writeUnauthorized(response);
             return;
         }
 
@@ -54,7 +57,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         try {
             if (!jwtUtils.validateToken(token)) {
-                filterChain.doFilter(request, response);
+                writeUnauthorized(response);
                 return;
             }
 
@@ -71,7 +74,13 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             filterChain.doFilter(request, response);
 
         } catch (Exception e) {
-            filterChain.doFilter(request, response);
+            writeUnauthorized(response);
         }
+    }
+
+    private void writeUnauthorized(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"code\":401,\"message\":\"请先登录\",\"data\":null}");
     }
 }
