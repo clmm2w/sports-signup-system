@@ -1,6 +1,7 @@
 package com.example.signupbackend.service.impl;
 
 import com.example.signupbackend.entity.Event;
+import com.example.signupbackend.entity.EventBriefInfoVO;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.service.EventService;
@@ -90,7 +91,7 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
-    public List<Event> findActiveApprovedByOrganizerAccount(String account) {
+    public List<EventBriefInfoVO> findActiveApprovedByOrganizerAccount(String account) {
         if (account == null || account.trim().isEmpty()) {
             return List.of();
         }
@@ -106,6 +107,7 @@ public class EventServiceImpl implements EventService {
         return findByOrganizerId(organizer.getId()).stream()
                 .filter(event -> "approved".equals(event.getAuditStatus()))
                 .filter(this::isNotFinished)
+                .map(this::toBriefInfo)
                 .collect(Collectors.toList());
     }
 
@@ -188,6 +190,15 @@ public class EventServiceImpl implements EventService {
             return !event.getDate().isBefore(LocalDate.now());
         }
         return true;
+    }
+
+    private EventBriefInfoVO toBriefInfo(Event event) {
+        EventBriefInfoVO vo = new EventBriefInfoVO();
+        vo.setId(event.getId());
+        vo.setName(event.getName());
+        vo.setGameStart(event.getGameStart());
+        vo.setGameEnd(event.getGameEnd());
+        return vo;
     }
 
     private void fillCreatorName(Event event) {

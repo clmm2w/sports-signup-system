@@ -4,36 +4,26 @@ import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
-import { userApi, unitApi } from '../../utils/api'
+import { userApi, unitApi, unitBindingApi, unitCreateRequestApi } from '../../utils/api'
+import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 
 const router = useRouter()
 const { currentUser, isAuthenticated, updateProfile, updateUnit, unbindUnit, changePassword } = useAuth()
 const { showToast } = useToast()
-
-// 页面加载时从后端获取最新用户信息
-onMounted(() => {
-  if (currentUser.value) {
-    userApi.login({ 
-      username: currentUser.value.username, 
-      password: currentUser.value.password 
-    }).then(response => {
-      const { user, unit } = response.data
-      currentUser.value = { ...user, unit }
-    }).catch(err => {
-      console.error('获取用户信息失败:', err)
-    })
-  }
-})
 
 const editProfile = ref(false)
 const showPasswordModal = ref(false)
 const showUnitModal = ref(false)
 const isEditingUnit = ref(false)
 const passwordError = ref('')
+const unitStateLoading = ref(false)
+const unitCreateRequests = ref([])
 
 const profileForm = reactive({
+  realName: '',
   nickname: '',
   phone: '',
+  idCard: '',
 })
 
 const unitForm = reactive({
@@ -52,10 +42,66 @@ const passwordForm = reactive({
 })
 
 const user = computed(() => currentUser.value)
+const latestUnitCreateRequest = computed(() => unitCreateRequests.value[0] || null)
 
 if (user.value) {
+  profileForm.realName = user.value.realName || ''
   profileForm.nickname = user.value.nickname || ''
   profileForm.phone = user.value.phone || ''
+  profileForm.idCard = user.value.idCard || ''
+}
+
+onMounted(() => {
+  loadUnitState()
+})
+
+function saveCurrentUser(nextUser) {
+  currentUser.value = nextUser
+  localStorage.setItem('boyue_auth_user', JSON.stringify(nextUser))
+}
+
+async function loadUnitState() {
+  if (!currentUser.value) return
+  unitStateLoading.value = true
+  try {
+    const [requestResponse, bindingResponse] = await Promise.all([
+      unitCreateRequestApi.getMy(),
+      unitBindingApi.getMy(),
+    ])
+    unitCreateRequests.value = requestResponse.data || []
+
+    const activeBinding = (bindingResponse.data || []).find(item => item.status === 'active')
+    if (activeBinding?.unitId && (!currentUser.value.unit || currentUser.value.unitId !== activeBinding.unitId)) {
+      const unitResponse = await unitApi.getDetail(activeBinding.unitId)
+      saveCurrentUser({
+        ...currentUser.value,
+        unitId: activeBinding.unitId,
+        userType: currentUser.value.userType === 'athlete' ? 'unit_admin' : currentUser.value.userType,
+        unit: unitResponse.data,
+      })
+    }
+  } catch (error) {
+    console.error('获取单位状态失败:', error)
+  } finally {
+    unitStateLoading.value = false
+  }
+}
+
+function getCreateRequestStatusText(status) {
+  if (status === 'approved') return '已通过'
+  if (status === 'rejected') return '未通过'
+  return '审核中'
+}
+
+function getCreateRequestStatusHint(request) {
+  if (!request) return ''
+  if (request.status === 'approved') return '管理员已通过，请点“刷新状态”读取单位信息。'
+  if (request.status === 'rejected') return request.rejectReason ? `原因：${request.rejectReason}` : '管理员未通过，可以修改资料后重新提交。'
+  return '申请已经提交，等待管理员审核。审核通过后会自动绑定单位。'
+}
+
+function formatDateTime(value) {
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '-'
 }
 
 function goBack() {
@@ -66,16 +112,36 @@ function goBack() {
   router.push('/')
 }
 
-function saveProfile() {
-  if (!profileForm.nickname.trim() || !profileForm.phone.trim()) {
-    showToast('请填写姓名和手机号', 'error')
+function startEditProfile() {
+  profileForm.realName = user.value?.realName || ''
+  profileForm.nickname = user.value?.nickname || ''
+  profileForm.phone = user.value?.phone || ''
+  profileForm.idCard = user.value?.idCard || ''
+  editProfile.value = true
+}
+
+async function saveProfile() {
+  if (!profileForm.realName.trim() || !profileForm.nickname.trim()) {
+    showToast('请填写真实姓名和昵称', 'error')
+    return
+  }
+  const idCard = normalizeIdCard(profileForm.idCard)
+  const idCardError = getIdCardError(idCard)
+  if (idCardError) {
+    showToast(idCardError, 'error')
     return
   }
 
-  updateProfile({
+  const result = await updateProfile({
+    realName: profileForm.realName.trim(),
     nickname: profileForm.nickname.trim(),
+    idCard,
     phone: profileForm.phone.trim(),
   })
+  if (!result.ok) {
+    showToast(result.message || '个人信息更新失败', 'error')
+    return
+  }
   editProfile.value = false
   showToast('个人信息已更新', 'success')
 }
@@ -118,37 +184,25 @@ async function saveUnit() {
   }
 
   try {
-    let response
     if (isEditingUnit.value && user.value?.unit?.id) {
-      // 更新单位
-      response = await unitApi.update({ ...unitData, id: user.value.unit.id })
+      await unitApi.update({ ...unitData, id: user.value.unit.id })
     } else {
-      // 创建单位
-      response = await unitApi.create(unitData)
-      
-      // 将新创建的单位关联到用户
-      if (response.data) {
-        await userApi.update({
-          id: user.value.id,
-          username: user.value.username,
-          password: user.value.password,
-          nickname: user.value.nickname,
-          phone: user.value.phone,
-          role: user.value.role,
-          unitId: response.data.id
-        })
-      }
+      await unitCreateRequestApi.create(unitData)
     }
 
-    // 重新获取用户信息
-    const loginResponse = await userApi.login({ username: user.value.username, password: user.value.password })
-    currentUser.value = loginResponse.data.user
+    if (isEditingUnit.value) {
+      const loginResponse = await userApi.login({ username: user.value.username, password: user.value.password })
+      const { user: refreshedUser, unit } = loginResponse.data
+      saveCurrentUser({ ...refreshedUser, unit })
+    } else {
+      await loadUnitState()
+    }
 
     showUnitModal.value = false
-    showToast(isEditingUnit.value ? '单位信息已更新' : '单位已创建', 'success')
+    showToast(isEditingUnit.value ? '单位信息已更新' : '新建单位申请已提交，等待管理员审核', 'success')
   } catch (error) {
     console.error('保存单位信息失败:', error)
-    showToast('保存单位信息失败', 'error')
+    showToast(error.message || '保存单位信息失败', 'error')
   }
 }
 
@@ -230,16 +284,30 @@ async function savePassword() {
         <div class="avatar">头像</div>
 
         <div class="user-meta" v-if="!editProfile">
-          <p>👤 {{ user.nickname || '-' }}</p>
+          <p>👤 {{ user.realName || user.nickname || '-' }}</p>
+          <p>昵称：{{ user.nickname || '-' }}</p>
+          <p>身份证号：{{ user.idCard || '-' }}</p>
+          <p>性别/生日：{{ user.gender || '-' }} · {{ user.birthdate || '-' }}</p>
           <p>📞 {{ user.phone || '-' }}</p>
           <p>🪪 {{ user.username || '-' }}</p>
         </div>
 
         <div class="edit-form" v-else>
           <label>
-            <span>姓名</span>
+            <span>真实姓名</span>
+            <input v-model="profileForm.realName" type="text" />
+          </label>
+          <label>
+            <span>昵称</span>
             <input v-model="profileForm.nickname" type="text" />
           </label>
+          <label>
+            <span>身份证号</span>
+            <input v-model="profileForm.idCard" type="text" />
+          </label>
+          <p class="form-hint" v-if="getIdCardBirthdate(profileForm.idCard)">
+            性别和出生日期将由身份证号自动同步。
+          </p>
           <label>
             <span>手机号</span>
             <input v-model="profileForm.phone" type="text" />
@@ -251,7 +319,7 @@ async function savePassword() {
         </div>
 
         <div class="actions">
-          <button class="btn btn-primary" type="button" v-if="!editProfile" @click="editProfile = true">修改资料</button>
+          <button class="btn btn-primary" type="button" v-if="!editProfile" @click="startEditProfile">修改资料</button>
           <button class="btn btn-primary" type="button" v-else @click="saveProfile">保存资料</button>
           <button class="btn btn-warn" type="button" @click="openPasswordModal">修改密码</button>
         </div>
@@ -271,8 +339,33 @@ async function savePassword() {
         </article>
 
         <article class="unit-empty" v-else>
-          <p>当前尚未绑定单位</p>
-          <button class="btn btn-primary" type="button" @click="openUnitModal(false)">创建单位</button>
+          <div class="unit-empty-main">
+            <p class="empty-title">当前尚未绑定单位</p>
+            <div v-if="latestUnitCreateRequest" class="request-status">
+              <div class="request-status-head">
+                <span :class="['status-pill', latestUnitCreateRequest.status]">
+                  {{ getCreateRequestStatusText(latestUnitCreateRequest.status) }}
+                </span>
+                <strong>{{ latestUnitCreateRequest.name }}</strong>
+              </div>
+              <p>{{ getCreateRequestStatusHint(latestUnitCreateRequest) }}</p>
+              <p class="request-time">提交时间：{{ formatDateTime(latestUnitCreateRequest.createdAt) }}</p>
+            </div>
+            <p v-else class="empty-note">还没有提交过单位申请。</p>
+          </div>
+          <div class="unit-empty-actions">
+            <button class="btn btn-muted" type="button" :disabled="unitStateLoading" @click="loadUnitState">
+              {{ unitStateLoading ? '刷新中' : '刷新状态' }}
+            </button>
+            <button
+              class="btn btn-primary"
+              type="button"
+              :disabled="latestUnitCreateRequest?.status === 'pending'"
+              @click="openUnitModal(false)"
+            >
+              {{ latestUnitCreateRequest?.status === 'rejected' ? '重新申请' : '申请新建单位' }}
+            </button>
+          </div>
         </article>
       </section>
     </section>
@@ -319,7 +412,7 @@ async function savePassword() {
 
     <div class="modal-mask" v-if="showUnitModal" @click.self="showUnitModal = false">
       <section class="unit-modal glass">
-        <h3>{{ isEditingUnit ? '修改资料' : '创建单位' }}</h3>
+        <h3>{{ isEditingUnit ? '修改资料' : '申请新建单位' }}</h3>
 
         <label>
           <span>单位名称</span>
@@ -394,6 +487,7 @@ async function savePassword() {
 .edit-form label { display: grid; gap: 0.34rem; }
 .edit-form span { color: #4b5563; font-size: 0.9rem; }
 .edit-form input { height: 40px; border-radius: 10px; border: 1px solid rgba(255, 106, 0, 0.24); padding: 0 0.75rem; }
+.form-hint { color: #64748b; font-size: 0.84rem; margin: -0.2rem 0 0; }
 .unit-area { padding: 1rem 1.1rem; }
 .unit-title-row { margin-bottom: 0.7rem; }
 .unit-title-row h2 { font-size: 1rem; color: #6b7280; font-weight: 600; }
@@ -403,7 +497,19 @@ async function savePassword() {
 .link-btn { border: none; background: transparent; color: #2563eb; cursor: pointer; font-size: 0.95rem; }
 .link-btn.danger { color: #ea580c; }
 .unit-empty { border: 1px dashed rgba(255, 106, 0, 0.35); border-radius: 12px; background: rgba(255, 255, 255, 0.94); padding: 0.95rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
-.unit-empty p { color: #475569; }
+.unit-empty-main { display: grid; gap: 0.55rem; min-width: 0; }
+.empty-title { color: #111827; font-weight: 700; }
+.empty-note, .request-status p { color: #475569; }
+.request-status { display: grid; gap: 0.36rem; }
+.request-status-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.request-status-head strong { color: #111827; }
+.status-pill { display: inline-flex; align-items: center; border-radius: 999px; padding: 0.2rem 0.55rem; font-size: 0.82rem; font-weight: 700; }
+.status-pill.pending { background: #fff7ed; color: #c2410c; }
+.status-pill.approved { background: #ecfdf5; color: #047857; }
+.status-pill.rejected { background: #fef2f2; color: #b91c1c; }
+.request-time { font-size: 0.86rem; }
+.unit-empty-actions { display: inline-flex; align-items: center; gap: 0.6rem; flex-shrink: 0; }
+.btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .empty { text-align: center; padding: 2rem 1rem; justify-items: center; }
 .modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
 .password-modal, .unit-modal { width: min(760px, 100%); padding: 1.15rem; display: grid; gap: 0.72rem; }
@@ -416,6 +522,5 @@ async function savePassword() {
 .modal-note { color: #6b7280; font-size: 0.9rem; margin-top: -0.12rem; }
 .modal-error { color: #b91c1c; font-size: 0.9rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 0.2rem; }
-@media (max-width: 900px) { .user-card { grid-template-columns: 1fr; justify-items: start; } .actions, .unit-actions { flex-wrap: wrap; } .unit-empty { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 900px) { .user-card { grid-template-columns: 1fr; justify-items: start; } .actions, .unit-actions, .unit-empty-actions { flex-wrap: wrap; } .unit-empty { flex-direction: column; align-items: flex-start; } }
 </style>
-

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
-import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi } from '../../utils/api'
+import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 import * as XLSX from 'xlsx'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
@@ -17,6 +17,7 @@ const activeTab = ref('athlete')
 const showUnitModal = ref(false)
 const showAthleteModal = ref(false)
 const showTeamModal = ref(false)
+const showJoinAuditModal = ref(false)
 const athleteMode = ref('add')
 const teamMode = ref('add')
 const athleteImportInput = ref(null)
@@ -47,6 +48,15 @@ const teamForm = reactive({
   idNumber: '',
 })
 
+const joinAuditForm = reactive({
+  requestId: null,
+  name: '',
+  gender: '男',
+  birthdate: '',
+  idCard: '',
+  phone: '',
+})
+
 const athleteFilter = reactive({ gender: '', keyword: '' })
 const teamFilter = reactive({ role: '', keyword: '' })
 
@@ -54,12 +64,19 @@ const loading = ref(false)
 const athletes = ref([])
 const teamMembers = ref([])
 const signupList = ref([])
+const joinRequests = ref([])
+const signupIntentions = ref([])
+const participationEvents = ref([])
 
 const showDetailModal = ref(false)
 const currentSignup = ref(null)
 const detailData = ref({ coaches: [], athletes: [] })
 
 const unit = computed(() => currentUser.value?.unit || null)
+const isUnitAdmin = computed(() => {
+  const user = currentUser.value
+  return user?.role === 'user' && user?.unitId && (user.userType === 'unit_admin' || !user.userType)
+})
 
 // 加载运动员数据
 async function loadAthletes() {
@@ -137,12 +154,83 @@ async function loadSignupInfo() {
   }
 }
 
+async function loadJoinRequests() {
+  if (!unit.value || !isUnitAdmin.value) return
+
+  loading.value = true
+  try {
+    const response = await unitJoinRequestApi.getByUnit(unit.value.id, { status: 'pending' })
+    joinRequests.value = response.data || []
+  } catch (error) {
+    console.error('加载加入申请失败:', error)
+    showToast(error.message || '加载加入申请失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadSignupIntentions() {
+  if (!unit.value || !isUnitAdmin.value) return
+
+  loading.value = true
+  try {
+    const response = await signupIntentionApi.getByUnit(unit.value.id)
+    signupIntentions.value = response.data || []
+  } catch (error) {
+    console.error('加载报名意向失败:', error)
+    showToast(error.message || '加载报名意向失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadParticipationEvents() {
+  if (!unit.value || !isUnitAdmin.value) return
+
+  loading.value = true
+  try {
+    const [eventRes, participationRes] = await Promise.all([
+      eventApi.getList(),
+      eventUnitParticipationApi.getMyUnit()
+    ])
+    const participationMap = new Map((participationRes.data || []).map(item => [Number(item.eventId), item]))
+    participationEvents.value = (eventRes.data || []).map(event => {
+      const participation = participationMap.get(Number(event.id))
+      return {
+        ...event,
+        participation,
+        participationStatus: participation?.status || 'none'
+      }
+    })
+  } catch (error) {
+    console.error('加载赛事确认失败:', error)
+    showToast(error.message || '加载赛事确认失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
 function getSignupStatusLabel(status) {
   switch (status) {
     case 'approved': return '已通过'
     case 'rejected': return '已驳回'
     default: return '待审核'
   }
+}
+
+function getIntentionStatusLabel(status) {
+  switch (status) {
+    case 'approved': return '已通过'
+    case 'rejected': return '已驳回'
+    case 'cancelled': return '已取消'
+    default: return '待审核'
+  }
+}
+
+function getParticipationStatusLabel(status) {
+  if (status === 'confirmed') return '已确认参加'
+  if (status === 'cancelled') return '已取消'
+  return '未确认'
 }
 
 async function withdrawSignup(item) {
@@ -244,6 +332,9 @@ onMounted(() => {
     loadAthletes()
     loadTeamMembers()
     loadSignupInfo()
+    loadJoinRequests()
+    loadSignupIntentions()
+    loadParticipationEvents()
   }
 })
 
@@ -615,6 +706,128 @@ async function removeTeamMember(id) {
     loading.value = false
   }
 }
+
+function openJoinAuditModal(item) {
+  joinAuditForm.requestId = item.id
+  joinAuditForm.name = item.applicantName || ''
+  joinAuditForm.gender = item.gender || '男'
+  joinAuditForm.birthdate = item.birthdate ? item.birthdate.split('T')[0] : ''
+  joinAuditForm.idCard = item.idCard || ''
+  joinAuditForm.phone = item.phone || ''
+  showJoinAuditModal.value = true
+}
+
+async function approveJoinRequest() {
+  if (!joinAuditForm.requestId) return
+
+  if (!joinAuditForm.name.trim() || !joinAuditForm.idCard.trim() || !joinAuditForm.gender || !joinAuditForm.birthdate) {
+    showToast('请完整确认运动员档案', 'error')
+    return
+  }
+  const idCard = normalizeIdCard(joinAuditForm.idCard)
+  const idCardError = getIdCardError(idCard)
+  if (idCardError) {
+    showToast(idCardError, 'error')
+    return
+  }
+  const payload = {
+    status: 'approved',
+    createAthlete: true,
+    name: joinAuditForm.name.trim(),
+    gender: joinAuditForm.gender,
+    birthdate: joinAuditForm.birthdate,
+    idCard,
+    phone: joinAuditForm.phone.trim(),
+  }
+
+  loading.value = true
+  try {
+    await unitJoinRequestApi.audit(joinAuditForm.requestId, payload)
+    showJoinAuditModal.value = false
+    await Promise.all([loadJoinRequests(), loadAthletes()])
+    showToast('加入申请已通过', 'success')
+  } catch (error) {
+    console.error('审核加入申请失败:', error)
+    showToast(error.message || '审核失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function rejectJoinRequest(item) {
+  const rejectReason = window.prompt(`请输入驳回「${item.applicantName}」加入申请的原因`, '资料不完整')
+  if (rejectReason === null) return
+
+  loading.value = true
+  try {
+    await unitJoinRequestApi.audit(item.id, { status: 'rejected', rejectReason })
+    await loadJoinRequests()
+    showToast('加入申请已驳回', 'success')
+  } catch (error) {
+    console.error('驳回加入申请失败:', error)
+    showToast(error.message || '驳回失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function confirmParticipation(item) {
+  if (!unit.value) return
+  loading.value = true
+  try {
+    await eventUnitParticipationApi.confirm({
+      eventId: Number(item.id),
+      unitId: Number(unit.value.id)
+    })
+    await loadParticipationEvents()
+    showToast('已确认参加赛事', 'success')
+  } catch (error) {
+    console.error('确认参赛失败:', error)
+    showToast(error.message || '确认参赛失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function cancelParticipation(item) {
+  const participationId = item.participation?.id
+  if (!participationId) return
+  if (!confirm(`确定取消参加「${item.name}」吗？已有有效意向或正式报名时不能取消。`)) return
+
+  loading.value = true
+  try {
+    await eventUnitParticipationApi.cancel(participationId)
+    await loadParticipationEvents()
+    showToast('已取消参赛确认', 'success')
+  } catch (error) {
+    console.error('取消参赛失败:', error)
+    showToast(error.message || '取消参赛失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function auditIntention(item, status) {
+  const payload = { status }
+  if (status === 'rejected') {
+    const rejectReason = window.prompt(`请输入驳回「${item.athleteName}」报名意向的原因`, '不符合本单位报名安排')
+    if (rejectReason === null) return
+    payload.rejectReason = rejectReason
+  }
+
+  loading.value = true
+  try {
+    await signupIntentionApi.audit(item.id, payload)
+    await loadSignupIntentions()
+    showToast(status === 'approved' ? '报名意向已通过' : '报名意向已驳回', 'success')
+  } catch (error) {
+    console.error('审核报名意向失败:', error)
+    showToast(error.message || '审核失败', 'error')
+  } finally {
+    loading.value = false
+  }
+}
+
 </script>
 
 <template>
@@ -635,6 +848,9 @@ async function removeTeamMember(id) {
         <button type="button" :class="['tab-btn', { active: activeTab === 'athlete' }]" @click="activeTab = 'athlete'">普通运动员</button>
         <button type="button" :class="['tab-btn', { active: activeTab === 'team' }]" @click="activeTab = 'team'">团队管理</button>
         <button type="button" :class="['tab-btn', { active: activeTab === 'signup' }]" @click="activeTab = 'signup'">报名信息</button>
+        <button v-if="isUnitAdmin" type="button" :class="['tab-btn', { active: activeTab === 'participation' }]" @click="activeTab = 'participation'">赛事确认</button>
+        <button v-if="isUnitAdmin" type="button" :class="['tab-btn', { active: activeTab === 'joinAudit' }]" @click="activeTab = 'joinAudit'">加入单位审核</button>
+        <button v-if="isUnitAdmin" type="button" :class="['tab-btn', { active: activeTab === 'intentionAudit' }]" @click="activeTab = 'intentionAudit'">资格/意向审核</button>
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'athlete'">
@@ -747,6 +963,115 @@ async function removeTeamMember(id) {
           </tbody>
         </table>
         <div v-else class="empty-tip">暂无报名信息</div>
+      </section>
+
+      <section class="table-card glass" v-if="activeTab === 'participation' && isUnitAdmin">
+        <div class="table-tools">
+          <p>可确认参赛 {{ participationEvents.length }} 场</p>
+          <button class="tool-btn" type="button" @click="loadParticipationEvents">刷新</button>
+        </div>
+
+        <table class="data-table" v-if="participationEvents.length > 0">
+          <thead>
+            <tr>
+              <th>赛事名称</th>
+              <th>报名时间</th>
+              <th>比赛地点</th>
+              <th>确认状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in participationEvents" :key="item.id">
+              <td>{{ item.name }}</td>
+              <td>{{ item.signupStart ? new Date(item.signupStart).toLocaleString('zh-CN') : '-' }} 至 {{ item.signupEnd ? new Date(item.signupEnd).toLocaleString('zh-CN') : '-' }}</td>
+              <td>{{ item.location || '-' }}</td>
+              <td>
+                <span :class="['tag', item.participationStatus === 'confirmed' ? 'green' : item.participationStatus === 'cancelled' ? 'red' : 'blue']">
+                  {{ getParticipationStatusLabel(item.participationStatus) }}
+                </span>
+              </td>
+              <td>
+                <button v-if="item.participationStatus !== 'confirmed'" class="row-btn edit" type="button" @click="confirmParticipation(item)">确认参加</button>
+                <button v-else class="row-btn delete" type="button" @click="cancelParticipation(item)">取消确认</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty-tip">暂无可确认参赛的赛事</div>
+      </section>
+
+      <section class="table-card glass" v-if="activeTab === 'joinAudit' && isUnitAdmin">
+        <div class="table-tools">
+          <p>待审核加入申请 {{ joinRequests.length }} 条</p>
+          <button class="tool-btn" type="button" @click="loadJoinRequests">刷新</button>
+        </div>
+        <p class="audit-scope-tip">单位管理员作为单位侧审核人处理运动员加入申请；通过后系统会创建运动员档案并绑定账号。</p>
+
+        <table class="data-table" v-if="joinRequests.length > 0">
+          <thead>
+            <tr>
+              <th>申请人</th>
+              <th>证件号</th>
+              <th>手机号</th>
+              <th>提交时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in joinRequests" :key="item.id">
+              <td>{{ item.applicantName }}</td>
+              <td>{{ item.idCard }}</td>
+              <td>{{ item.phone }}</td>
+              <td>{{ item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : '-' }}</td>
+              <td>
+                <button class="row-btn edit" type="button" @click="openJoinAuditModal(item)">通过</button>
+                <button class="row-btn delete" type="button" @click="rejectJoinRequest(item)">驳回</button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty-tip">暂无待审核加入申请</div>
+      </section>
+
+      <section class="table-card glass" v-if="activeTab === 'intentionAudit' && isUnitAdmin">
+        <div class="table-tools">
+          <p>运动员资格/报名意向 {{ signupIntentions.length }} 条</p>
+          <button class="tool-btn" type="button" @click="loadSignupIntentions">刷新</button>
+        </div>
+        <p class="audit-scope-tip">这里对应单位侧的运动员参赛资格审核；通过后，该运动员才可进入网页端正式报名选择范围。</p>
+
+        <table class="data-table" v-if="signupIntentions.length > 0">
+          <thead>
+            <tr>
+              <th>运动员</th>
+              <th>赛事</th>
+              <th>代表单位</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in signupIntentions" :key="item.id">
+              <td>{{ item.athleteName }}</td>
+              <td>{{ item.eventName }}</td>
+              <td>{{ item.unitName || unit.name }}</td>
+              <td>
+                <span :class="['tag', item.status === 'approved' ? 'green' : item.status === 'rejected' ? 'red' : 'blue']">
+                  {{ getIntentionStatusLabel(item.status) }}
+                </span>
+              </td>
+              <td>
+                <template v-if="item.status === 'pending'">
+                  <button class="row-btn edit" type="button" @click="auditIntention(item, 'approved')">通过</button>
+                  <button class="row-btn delete" type="button" @click="auditIntention(item, 'rejected')">驳回</button>
+                </template>
+                <span v-else>-</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="empty-tip">暂无报名意向</div>
       </section>
     </section>
 
@@ -973,6 +1298,44 @@ async function removeTeamMember(id) {
         </div>
       </section>
     </div>
+
+    <div class="modal-mask" v-if="showJoinAuditModal" @click.self="showJoinAuditModal = false">
+      <section class="member-modal glass">
+        <h3>加入单位审核</h3>
+        <p class="modal-note">单位侧审核通过后将按申请资料创建新的运动员档案，并自动绑定该账号。</p>
+
+        <div class="form-grid">
+          <label>
+            <span>* 姓名</span>
+            <input v-model="joinAuditForm.name" type="text" />
+          </label>
+          <label>
+            <span>* 性别</span>
+            <select v-model="joinAuditForm.gender">
+              <option>男</option>
+              <option>女</option>
+            </select>
+          </label>
+          <label>
+            <span>* 出生日期</span>
+            <input v-model="joinAuditForm.birthdate" type="date" />
+          </label>
+          <label>
+            <span>* 证件号</span>
+            <input v-model="joinAuditForm.idCard" type="text" />
+          </label>
+          <label>
+            <span>手机号</span>
+            <input v-model="joinAuditForm.phone" type="text" />
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button class="row-btn muted" type="button" @click="showJoinAuditModal = false">取消</button>
+          <button class="tool-btn" type="button" @click="approveJoinRequest">审核通过</button>
+        </div>
+      </section>
+    </div>
   </main>
 </template>
 
@@ -1143,6 +1506,13 @@ async function removeTeamMember(id) {
   text-align: center;
   padding: 2rem;
   color: #64748b;
+}
+
+.audit-scope-tip {
+  margin: -0.25rem 0 0.9rem;
+  color: #64748b;
+  font-size: 0.92rem;
+  line-height: 1.55;
 }
 
 .tag.blue {
@@ -1421,6 +1791,25 @@ async function removeTeamMember(id) {
 .form-grid {
   display: grid;
   gap: 0.72rem;
+}
+
+.audit-mode {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  color: #334155;
+}
+
+.audit-mode label {
+  display: inline-flex;
+  grid-template-columns: none;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.audit-mode input {
+  width: auto;
+  height: auto;
 }
 
 .modal-actions {

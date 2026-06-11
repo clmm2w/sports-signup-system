@@ -1,10 +1,12 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Event;
+import com.example.signupbackend.entity.EventBriefInfoVO;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.JwtUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -39,6 +41,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @RestController
@@ -54,10 +57,16 @@ public class EventController {
     private JwtUtils jwtUtils;
 
     @Autowired
+    private AuthUserResolver authUserResolver;
+
+    @Autowired
     private OrderBookService orderBookService;
 
     @Value("${app.upload.path}")
     private String uploadPath;
+
+    @Value("${app.external-api-token:m3zxjey6i2ya45kf-token}")
+    private String externalApiToken;
 
     @GetMapping("/list")
     public Response<List<Event>> getEventList() {
@@ -91,8 +100,12 @@ public class EventController {
     }
 
     @GetMapping("/organizer/active-approved")
-    public Response<List<Event>> getActiveApprovedEventsByOrganizerAccount(@RequestParam String account) {
-        List<Event> events = eventService.findActiveApprovedByOrganizerAccount(account);
+    public Response<List<EventBriefInfoVO>> getActiveApprovedEventsByOrganizerAccount(@RequestHeader(value = "X-Api-Token", required = false) String apiToken,
+                                                                                      @RequestParam String account) {
+        if (!isValidExternalApiToken(apiToken)) {
+            return Response.error(401, "无效接口Token");
+        }
+        List<EventBriefInfoVO> events = eventService.findActiveApprovedByOrganizerAccount(account);
         return Response.success(events);
     }
     
@@ -121,58 +134,74 @@ public class EventController {
 
     @PostMapping("/create")
     public Response<?> createEvent(@RequestBody Event event, @RequestHeader(value = "Authorization", required = false) String token) {
-        if (token != null && token.startsWith("Bearer ")) {
-            String jwtToken = token.substring(7);
-            try {
-                Claims claims = jwtUtils.parseToken(jwtToken);
-                String username = claims.get("username", String.class);
-                User user = userService.findByUsernameOrPhone(username);
-                if (user != null) {
-                    event.setCreatorId(user.getId());
-                    event.setCreatorName(user.getNickname() != null ? user.getNickname() : user.getUsername());
-                }
-            } catch (Exception e) {
-                System.out.println("Failed to parse token: " + e.getMessage());
-            }
+        User currentUser = requireEventManager(token);
+        event.setCreatorId(currentUser.getId());
+        event.setCreatorName(currentUser.getNickname() != null ? currentUser.getNickname() : currentUser.getUsername());
+        if ("organizer".equals(currentUser.getRole())) {
+            event.setOrganizerId(currentUser.getId());
         }
         eventService.createEvent(event);
         return Response.success("创建成功");
     }
 
     @PutMapping("/update")
-    public Response<?> updateEvent(@RequestBody Event event) {
+    public Response<?> updateEvent(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody Event event) {
+        Event existing = requireManageableEvent(token, event == null ? null : event.getId());
+        User currentUser = authUserResolver.resolve(token);
+        if (!"admin".equals(currentUser.getRole())) {
+            event.setAuditStatus(existing.getAuditStatus());
+            event.setOrganizerId(existing.getOrganizerId());
+        }
         eventService.updateEvent(event);
         return Response.success("更新成功");
     }
 
     @PutMapping("/update-status/{id}")
-    public Response<?> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> request) {
+    public Response<?> updateStatus(@RequestHeader(value = "Authorization", required = false) String token,
+                                    @PathVariable Long id,
+                                    @RequestBody Map<String, String> request) {
+        requireManageableEvent(token, id);
         String status = request.get("status");
         eventService.updateStatus(id, status);
         return Response.success("状态更新成功");
     }
 
     @PutMapping("/audit/{id}")
-    public Response<?> auditEvent(@PathVariable Long id, @RequestBody Map<String, String> request) {
+    public Response<?> auditEvent(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @PathVariable Long id,
+                                  @RequestBody Map<String, String> request) {
+        requireAdmin(token);
         String auditStatus = request.get("auditStatus");
         eventService.updateAuditStatus(id, auditStatus);
         return Response.success("审核操作成功");
     }
 
     @DeleteMapping("/delete/{id}")
-    public Response<?> deleteEvent(@PathVariable Long id) {
+    public Response<?> deleteEvent(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @PathVariable Long id) {
+        requireManageableEvent(token, id);
         eventService.deleteEvent(id);
         return Response.success("删除成功");
     }
 
     @DeleteMapping("/delete-batch")
-    public Response<?> deleteBatch(@RequestBody List<Long> ids) {
+    public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Long> ids) {
+        if (ids != null) {
+            for (Long id : ids) {
+                requireManageableEvent(token, id);
+            }
+        }
         eventService.deleteBatch(ids);
         return Response.success("批量删除成功");
     }
 
     @PostMapping("/{id}/order-book")
-    public Response<?> uploadOrderBook(@PathVariable Long id, @RequestParam("file") MultipartFile file) {
+    public Response<?> uploadOrderBook(@RequestHeader(value = "Authorization", required = false) String token,
+                                       @PathVariable Long id,
+                                       @RequestParam("file") MultipartFile file) {
+        requireManageableEvent(token, id);
         if (file.isEmpty()) {
             return Response.error("请选择文件");
         }
@@ -272,7 +301,9 @@ public class EventController {
     }
 
     @DeleteMapping("/{id}/order-book")
-    public Response<?> deleteOrderBook(@PathVariable Long id) {
+    public Response<?> deleteOrderBook(@RequestHeader(value = "Authorization", required = false) String token,
+                                       @PathVariable Long id) {
+        requireManageableEvent(token, id);
         Event event = eventService.findById(id);
         if (event == null) {
             return Response.error("赛事不存在");
@@ -290,5 +321,52 @@ public class EventController {
         } catch (IOException e) {
             return Response.error("删除失败: " + e.getMessage());
         }
+    }
+
+    private boolean isValidExternalApiToken(String apiToken) {
+        return externalApiToken != null && externalApiToken.equals(apiToken);
+    }
+
+    private User requireLogin(String token) {
+        User currentUser = authUserResolver.resolve(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            throw new SecurityException("请先登录");
+        }
+        return currentUser;
+    }
+
+    private User requireAdmin(String token) {
+        User currentUser = requireLogin(token);
+        if (!"admin".equals(currentUser.getRole())) {
+            throw new SecurityException("无权审核赛事");
+        }
+        return currentUser;
+    }
+
+    private User requireEventManager(String token) {
+        User currentUser = requireLogin(token);
+        if (!"admin".equals(currentUser.getRole()) && !"organizer".equals(currentUser.getRole())) {
+            throw new SecurityException("无权操作赛事管理");
+        }
+        return currentUser;
+    }
+
+    private Event requireManageableEvent(String token, Long eventId) {
+        if (eventId == null) {
+            throw new IllegalArgumentException("赛事ID不能为空");
+        }
+        User currentUser = requireEventManager(token);
+        Event event = eventService.findById(eventId);
+        if (event == null) {
+            throw new IllegalArgumentException("赛事不存在");
+        }
+        if ("admin".equals(currentUser.getRole())) {
+            return event;
+        }
+        if (Objects.equals(event.getOrganizerId(), currentUser.getId())
+                || Objects.equals(event.getCreatorId(), currentUser.getId())) {
+            return event;
+        }
+        throw new SecurityException("无权操作该赛事");
     }
 }

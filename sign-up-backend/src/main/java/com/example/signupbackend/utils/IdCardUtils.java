@@ -48,6 +48,17 @@ public final class IdCardUtils {
         return "";
     }
 
+    public static String gender(String value) {
+        String card = normalize(value);
+        if (card.matches("\\d{17}[\\dX]")) {
+            return ((card.charAt(16) - '0') % 2 == 1) ? "男" : "女";
+        }
+        if (card.matches("\\d{15}")) {
+            return ((card.charAt(14) - '0') % 2 == 1) ? "男" : "女";
+        }
+        return "";
+    }
+
     private static boolean isValidChecksum(String card) {
         int sum = 0;
         for (int i = 0; i < FACTORS.length; i++) {

@@ -1,9 +1,12 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
+import { useAuth } from '../../../composables/useAuth'
+import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { signupDetailApi, signupApi, eventApi, unitApi, athleteApi, contestGroupApi, contestApi } from '../../../utils/api'
 
 const { showToast } = useToast()
+const { currentUser } = useAuth()
 
 const loading = ref(false)
 const singleSignups = ref([])
@@ -48,9 +51,10 @@ onMounted(async () => {
     loadUnits(),
     loadAthletes(),
     loadContests(),
-    loadContestGroups(),
-    loadSingleSignupsFromBackend()
+    loadContestGroups()
   ])
+  await loadSingleSignupsFromBackend()
+  applySelectedEventFilter()
 })
 
 async function loadEvents() {
@@ -212,6 +216,16 @@ const allSingleSignupsChecked = computed(() => {
 function querySingleSignups() {
   singleSignupCurrentPage.value = 1
   checkedSingleSignupIds.value = []
+}
+
+function applySelectedEventFilter() {
+  const selected = getBackofficeSelectedEvent(currentUser.value)
+  if (!selected) return
+  const event = eventList.value.find((item) => Number(item.id) === Number(selected.id))
+    || eventList.value.find((item) => item.name === selected.name)
+  if (!event) return
+  singleSignupFilter.eventName = event.name
+  querySingleSignups()
 }
 
 function resetSingleSignups() {

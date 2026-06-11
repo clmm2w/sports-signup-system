@@ -4,6 +4,7 @@ import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
+import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, signupApi } from '../../../utils/api'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
@@ -41,7 +42,9 @@ async function loadEvents() {
     const res = await eventApi.getMyEvents()
     adminEventList.value = (res.data || []).filter(event => event.auditStatus === 'approved')
     if (adminEventList.value.length > 0) {
-      adminEventSelectedId.value = adminEventList.value[0].id
+      const storedEvent = findBackofficeSelectedEvent(adminEventList.value, currentUser.value)
+      adminEventSelectedId.value = storedEvent?.id || adminEventList.value[0].id
+      setBackofficeSelectedEvent(adminSelectedEvent.value, currentUser.value)
       await loadContestGroups(adminEventSelectedId.value)
     } else {
       adminEventSelectedId.value = null
@@ -76,6 +79,7 @@ async function loadContestGroups(eventId) {
 
 async function chooseAdminEvent() {
   if (adminEventSelectedId.value) {
+    setBackofficeSelectedEvent(adminSelectedEvent.value, currentUser.value)
     await loadContestGroups(adminEventSelectedId.value)
   }
 }
@@ -87,6 +91,7 @@ async function searchAdminEvent() {
   }
   adminEventSelectedId.value = adminEventOptions.value[0].id
   adminEventSearch.value = adminEventOptions.value[0].name
+  setBackofficeSelectedEvent(adminEventOptions.value[0], currentUser.value)
   await loadContestGroups(adminEventSelectedId.value)
 }
 
@@ -310,16 +315,17 @@ onMounted(() => {
           <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row">
             <div class="admin-cell age">
               <p class="admin-group-name">{{ row.name }}</p>
-              <p class="admin-group-years">({{ row.years }})</p>
             </div>
 
             <div class="admin-cell types">
               <p class="admin-type-title">男子组</p>
+              <p class="admin-group-years">({{ row.maleYears }})</p>
               <p class="admin-type-value">{{ row.male }}</p>
             </div>
 
             <div class="admin-cell types">
               <p class="admin-type-title">女子组</p>
+              <p class="admin-group-years">({{ row.femaleYears }})</p>
               <p class="admin-type-value">{{ row.female }}</p>
             </div>
           </div>

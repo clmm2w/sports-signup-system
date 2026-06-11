@@ -67,8 +67,8 @@ public interface SignupMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("unitId") Long unitId, @Param("status") String status);
 
-    @Select("SELECT s.* FROM signup s INNER JOIN event e ON s.event_id = e.id WHERE e.creator_id = #{creatorId} ORDER BY s.created_at DESC")
-    List<Signup> findByEventCreatorId(Long creatorId);
+    @Select("SELECT s.* FROM signup s INNER JOIN event e ON s.event_id = e.id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}) ORDER BY s.created_at DESC")
+    List<Signup> findByEventOrganizerId(Long organizerId);
 
     @Delete("DELETE FROM signup WHERE id = #{id}")
     void delete(Long id);

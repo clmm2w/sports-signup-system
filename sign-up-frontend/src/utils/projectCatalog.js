@@ -132,27 +132,87 @@ export function buildContestDisplayGroups(groups, contests) {
     }
 
     const contestGroup = contestGroups.get(contestId)
-    const existingRow = contestGroup.rows.find(row => row.name === group.name && row.years === (group.years || '-'))
-    if (existingRow) {
-      if (group.maleItems && !existingRow.male.includes(group.maleItems)) {
-        existingRow.male = existingRow.male ? `${existingRow.male}，${group.maleItems}` : group.maleItems
-      }
-      if (group.femaleItems && !existingRow.female.includes(group.femaleItems)) {
-        existingRow.female = existingRow.female ? `${existingRow.female}，${group.femaleItems}` : group.femaleItems
-      }
-    } else {
-      contestGroup.rows.push({
-        id: group.id,
-        contestId: group.contestId,
-        name: group.name,
-        years: group.years || '-',
-        male: group.maleItems || '',
-        female: group.femaleItems || ''
-      })
+    const maleItems = splitConfigItems(group.maleItems)
+    const femaleItems = splitConfigItems(group.femaleItems)
+    const existingRow = contestGroup.rows.find(row => canMergeDisplayRow(row, group, maleItems, femaleItems))
+    const row = existingRow || {
+      id: group.id,
+      ids: [],
+      contestId: group.contestId,
+      name: group.name,
+      years: group.years || '-',
+      maleYears: '',
+      femaleYears: '',
+      maleList: [],
+      femaleList: []
+    }
+
+    appendUnique(row.ids, group.id)
+    appendGroupSide(row, 'male', maleItems, group.years)
+    appendGroupSide(row, 'female', femaleItems, group.years)
+    if (!existingRow) {
+      contestGroup.rows.push(row)
     }
   })
 
-  return Array.from(contestGroups.values())
+  return Array.from(contestGroups.values()).map(contest => ({
+    ...contest,
+    rows: contest.rows.map(formatDisplayRow)
+  }))
+}
+
+function canMergeDisplayRow(row, group, maleItems, femaleItems) {
+  if (row.name !== group.name) return false
+  const years = group.years || '-'
+  const hasMaleConflict = maleItems.length > 0 && row.maleList.length > 0 && row.maleYears !== years
+  const hasFemaleConflict = femaleItems.length > 0 && row.femaleList.length > 0 && row.femaleYears !== years
+  return !hasMaleConflict && !hasFemaleConflict
+}
+
+function appendGroupSide(row, side, items, years) {
+  const itemListKey = side === 'male' ? 'maleList' : 'femaleList'
+  const yearsKey = side === 'male' ? 'maleYears' : 'femaleYears'
+  items.forEach(item => appendUnique(row[itemListKey], item))
+  if (items.length > 0) {
+    appendYear(row, yearsKey, years)
+  }
+}
+
+function appendYear(row, key, years) {
+  const value = years || row.years || '-'
+  const existing = row[key] ? row[key].split('；') : []
+  if (!existing.includes(value)) {
+    row[key] = existing.concat(value).join('；')
+  }
+}
+
+function appendUnique(list, value) {
+  if (value !== null && value !== undefined && value !== '' && !list.includes(value)) {
+    list.push(value)
+  }
+}
+
+function splitConfigItems(items) {
+  if (!items) return []
+  return String(items)
+    .split(/[,，、;；\n\r]+/)
+    .map(item => item.trim())
+    .filter(Boolean)
+}
+
+function formatDisplayRow(row) {
+  const male = row.maleList.join('、')
+  const female = row.femaleList.join('、')
+  const maleYears = row.maleYears || row.years
+  const femaleYears = row.femaleYears || row.years
+  return {
+    ...row,
+    male,
+    female,
+    maleYears,
+    femaleYears,
+    years: maleYears === femaleYears ? maleYears : `男：${maleYears} / 女：${femaleYears}`
+  }
 }
 
 export function downloadEventConfigTemplate(XLSX, catalog = FALLBACK_PROJECT_CATALOG) {

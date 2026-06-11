@@ -20,16 +20,20 @@ const passwordForm = reactive({
   confirmPassword: '',
 })
 
-function saveAdminProfile() {
+async function saveAdminProfile() {
   if (!profileForm.nickname.trim() || !profileForm.phone.trim()) {
     showToast('请填写姓名和手机号', 'error')
     return
   }
 
-  updateProfile({
+  const result = await updateProfile({
     nickname: profileForm.nickname.trim(),
     phone: profileForm.phone.trim(),
   })
+  if (!result.ok) {
+    showToast(result.message || '个人信息更新失败', 'error')
+    return
+  }
 
   editProfile.value = false
   showToast('个人信息已更新', 'success')

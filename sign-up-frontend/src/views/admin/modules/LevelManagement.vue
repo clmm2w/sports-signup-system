@@ -2,6 +2,7 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
+import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { contestGroupApi, contestApi, eventApi } from '../../../utils/api'
 
 const { showToast } = useToast()
@@ -35,6 +36,7 @@ onMounted(async () => {
   await loadEvents()
   await loadContests()
   await loadLevelsFromBackend()
+  applySelectedEventFilter()
 })
 
 async function loadEvents() {
@@ -168,6 +170,16 @@ function updateLevels(newLevels) {
 function queryLevels() {
   levelCurrentPage.value = 1
   checkedLevelIds.value = []
+}
+
+function applySelectedEventFilter() {
+  const selected = getBackofficeSelectedEvent(currentUser.value)
+  if (!selected) return
+  const event = eventList.value.find((item) => Number(item.id) === Number(selected.id))
+    || eventList.value.find((item) => item.name === selected.name)
+  if (!event) return
+  levelFilter.eventName = event.name
+  queryLevels()
 }
 
 function resetLevels() {

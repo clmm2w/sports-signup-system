@@ -6,7 +6,7 @@ import java.util.Map;
 
 public interface UserService {
     Map<String, Object> login(String username, String password);
-    Map<String, Object> register(String nickname, String phone, String password);
+    Map<String, Object> register(String nickname, String realName, String phone, String idCard, String password);
     User findById(Long id);
     User findByUsernameOrPhone(String username);
     List<User> findAll();
@@ -15,8 +15,11 @@ public interface UserService {
     void createUser(User user);
     void updateUser(User user);
     void updateUserInfo(User user);
+    User updateCurrentUserInfo(User user, User currentUser);
+    void changePassword(User currentUser, String oldPassword, String newPassword);
     void resetPassword(Long id, String newPassword);
     void updateRole(Long id, String role);
+    void updateUserType(Long id, String userType);
     void deleteUser(Long id);
     
     void deleteBatch(List<Long> ids);

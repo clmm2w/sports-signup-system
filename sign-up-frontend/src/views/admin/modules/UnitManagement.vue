@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
-import { unitApi, coachApi, athleteApi } from '../../../utils/api'
+import { unitApi, coachApi, athleteApi, unitCreateRequestApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
 
@@ -9,6 +9,7 @@ const { showToast } = useToast()
 
 const loading = ref(false)
 const units = ref([])
+const unitCreateRequests = ref([])
 
 const unitFilter = reactive({
   name: '',
@@ -50,8 +51,19 @@ async function loadUnits() {
   }
 }
 
+async function loadUnitCreateRequests() {
+  try {
+    const response = await unitCreateRequestApi.getList({ status: 'pending' })
+    unitCreateRequests.value = response.data || []
+  } catch (error) {
+    console.error('加载新建单位申请失败:', error)
+    showToast(error.message || '加载新建单位申请失败', 'error')
+  }
+}
+
 onMounted(() => {
   loadUnits()
+  loadUnitCreateRequests()
 })
 
 const unitModalMode = ref('add')
@@ -558,6 +570,26 @@ async function deleteBatchUnits() {
     showToast(error.message || '批量删除失败', 'error')
   }
 }
+
+async function auditUnitCreateRequest(item, status) {
+  const payload = { status }
+  if (status === 'approved' && !confirm(`确定通过「${item.name}」的新建单位申请吗？`)) {
+    return
+  }
+  if (status === 'rejected') {
+    const rejectReason = window.prompt(`请输入驳回「${item.name}」的原因`, '单位信息不完整')
+    if (rejectReason === null) return
+    payload.rejectReason = rejectReason
+  }
+
+  try {
+    await unitCreateRequestApi.audit(item.id, payload)
+    await Promise.all([loadUnitCreateRequests(), loadUnits()])
+    showToast(status === 'approved' ? '新建单位申请已通过' : '新建单位申请已驳回', 'success')
+  } catch (error) {
+    showToast(error.message || '审核失败', 'error')
+  }
+}
 </script>
 
 <template>
@@ -586,6 +618,46 @@ async function deleteBatchUnits() {
           <button class="btn btn-primary" type="button" @click="queryUnits">查询</button>
           <button class="btn btn-muted" type="button" @click="resetUnits">重置</button>
         </div>
+      </div>
+    </section>
+
+    <section class="table-shell request-shell">
+      <div class="table-head-actions split request-title">
+        <h2>新建单位申请审核</h2>
+        <button class="btn btn-muted" type="button" @click="loadUnitCreateRequests">刷新</button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table unit-table">
+          <thead>
+            <tr>
+              <th>单位名称</th>
+              <th>单位类型</th>
+              <th>地区</th>
+              <th>联系人</th>
+              <th>联系电话</th>
+              <th>申请人</th>
+              <th>提交时间</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in unitCreateRequests" :key="item.id">
+              <td>{{ item.name }}</td>
+              <td>{{ item.type || '-' }}</td>
+              <td>{{ item.area || '-' }}</td>
+              <td>{{ item.contactPerson || '-' }}</td>
+              <td>{{ item.contactPhone || '-' }}</td>
+              <td>{{ item.nickname || item.username || '-' }}</td>
+              <td>{{ item.createdAt ? new Date(item.createdAt).toLocaleString('zh-CN') : '-' }}</td>
+              <td class="op-col">
+                <button class="text-op" type="button" @click="auditUnitCreateRequest(item, 'approved')">通过</button>
+                <button class="text-op danger" type="button" @click="auditUnitCreateRequest(item, 'rejected')">驳回</button>
+              </td>
+            </tr>
+            <tr v-if="unitCreateRequests.length === 0"><td colspan="8" class="empty-cell">暂无待审核新建单位申请</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
@@ -825,6 +897,8 @@ async function deleteBatchUnits() {
 .table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
 .table-head-actions.split { justify-content: flex-start; }
+.request-title { align-items: center; justify-content: space-between; }
+.request-title h2 { margin: 0; font-size: 1.08rem; color: #0f172a; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
 .unit-table { min-width: 920px; }

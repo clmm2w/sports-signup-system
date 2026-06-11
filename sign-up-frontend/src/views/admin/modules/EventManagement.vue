@@ -3,7 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
-import { eventApi, signupDetailApi, signupApi } from '../../../utils/api'
+import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
@@ -11,6 +11,9 @@ const { exportMultipleEvents } = useSignupExport()
 
 const loading = ref(false)
 const events = ref([])
+const showParticipationModal = ref(false)
+const currentParticipationEvent = ref(null)
+const participationUnits = ref([])
 
 const isOrganizer = computed(() => currentUser.value?.role === 'organizer')
 
@@ -373,6 +376,32 @@ function auditStatusLabel(status) {
   if (status === 'rejected') return '已驳回'
   return '未审核'
 }
+
+function participationStatusLabel(status) {
+  if (status === 'confirmed') return '已确认'
+  if (status === 'cancelled') return '已取消'
+  return '未知'
+}
+
+async function openParticipationModal(event) {
+  currentParticipationEvent.value = event
+  showParticipationModal.value = true
+  participationUnits.value = []
+  try {
+    const eventId = String(event.id).replace('em-', '')
+    const response = await eventUnitParticipationApi.getByEvent(eventId)
+    participationUnits.value = response.data || []
+  } catch (error) {
+    console.error('加载确认参赛单位失败:', error)
+    showToast(error.message || '加载确认参赛单位失败', 'error')
+  }
+}
+
+function closeParticipationModal() {
+  showParticipationModal.value = false
+  currentParticipationEvent.value = null
+  participationUnits.value = []
+}
 </script>
 
 <template>
@@ -440,11 +469,12 @@ function auditStatusLabel(status) {
                 'reject': item.auditStatus === 'rejected' 
               }">{{ auditStatusLabel(item.auditStatus) }}</span></td>
               <td class="op-col">
+                <button class="text-op" type="button" @click="openParticipationModal(item)">确认单位</button>
                 <button class="text-op" type="button" @click="editEvent(item)">编辑</button>
                 <button class="text-op danger" type="button" @click="deleteEvent(item.id, item.name)">删除</button>
               </td>
             </tr>
-            <tr v-if="pagedEvents.length === 0"><td colspan="9" class="empty-cell">暂无匹配赛事</td></tr>
+            <tr v-if="pagedEvents.length === 0"><td colspan="10" class="empty-cell">暂无匹配赛事</td></tr>
           </tbody>
         </table>
       </div>
@@ -538,6 +568,44 @@ function auditStatusLabel(status) {
             @click="handleSaveEvent"
           >{{ eventModalMode === 'add' ? '保存' : '保存' }}</button>
           <button class="btn btn-outline" type="button" @click="closeEventModal">取消</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="modal-mask" v-if="showParticipationModal" @click.self="closeParticipationModal">
+      <section class="event-modal">
+        <header class="event-modal-head">
+          <h3>确认参赛单位</h3>
+          <button type="button" class="modal-close" @click="closeParticipationModal">×</button>
+        </header>
+
+        <div class="event-modal-content">
+          <p class="modal-hint">{{ currentParticipationEvent?.name || '-' }}</p>
+          <div class="table-wrap compact-table">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>单位名称</th>
+                  <th>地区</th>
+                  <th>单位类型</th>
+                  <th>状态</th>
+                  <th>确认时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="item in participationUnits" :key="item.id">
+                  <td>{{ item.unitName }}</td>
+                  <td>{{ item.unitArea || '-' }}</td>
+                  <td>{{ item.unitType || '-' }}</td>
+                  <td>{{ participationStatusLabel(item.status) }}</td>
+                  <td>{{ item.confirmedAt ? new Date(item.confirmedAt).toLocaleString('zh-CN') : '-' }}</td>
+                </tr>
+                <tr v-if="participationUnits.length === 0">
+                  <td colspan="5" class="empty-cell">暂无单位确认参加</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
     </div>

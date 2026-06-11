@@ -12,6 +12,7 @@ import com.example.signupbackend.utils.JwtUtils;
 import org.springframework.web.bind.annotation.*;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import io.jsonwebtoken.Claims;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,9 @@ public class SignupController {
 
     @Autowired
     private JwtUtils jwtUtils;
+
+    @Value("${app.external-api-token:m3zxjey6i2ya45kf-token}")
+    private String externalApiToken;
 
     @PostMapping("/create")
     public Response<?> createSignup(@RequestHeader(value = "Authorization", required = false) String token,
@@ -105,7 +109,7 @@ public class SignupController {
                 String username = claims.get("username", String.class);
                 User user = userService.findByUsernameOrPhone(username);
                 if (user != null) {
-                    List<Signup> signups = signupService.findByEventCreatorId(user.getId());
+                    List<Signup> signups = signupService.findByEventOrganizerId(user.getId());
                     return Response.success(signups);
                 }
             } catch (Exception e) {
@@ -199,7 +203,11 @@ public class SignupController {
     }
 
     @GetMapping("/brief-info/{eventId}")
-    public Response<List<SignupBriefInfoVO>> getBriefInfosByEventId(@PathVariable Long eventId) {
+    public Response<List<SignupBriefInfoVO>> getBriefInfosByEventId(@RequestHeader(value = "X-Api-Token", required = false) String apiToken,
+                                                                     @PathVariable Long eventId) {
+        if (!isValidExternalApiToken(apiToken)) {
+            return Response.error(401, "无效接口Token");
+        }
         List<SignupBriefInfoVO> infos = signupService.getBriefInfosByEventId(eventId);
         return Response.success(infos);
     }
@@ -236,5 +244,9 @@ public class SignupController {
             return false;
         }
         return "user".equals(user.getRole()) && Objects.equals(user.getUnitId(), signup.getUnitId());
+    }
+
+    private boolean isValidExternalApiToken(String apiToken) {
+        return externalApiToken != null && externalApiToken.equals(apiToken);
     }
 }

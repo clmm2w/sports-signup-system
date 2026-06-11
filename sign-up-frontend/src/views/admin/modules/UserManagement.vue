@@ -19,6 +19,8 @@ async function loadUsers() {
       name: user.nickname || user.username,
       phone: user.phone || '',
       type: user.role === 'organizer' ? '编排方' : user.role === 'admin' ? '管理员' : '报名方',
+      userType: user.userType || (user.role === 'user' && user.unitId ? 'unit_admin' : user.role === 'user' ? 'athlete' : ''),
+      userTypeLabel: getUserTypeLabel(user.userType || (user.role === 'user' && user.unitId ? 'unit_admin' : user.role === 'user' ? 'athlete' : '')),
       enabled: user.enabled === 1 || user.enabled === true ? '是' : '否',
       createdAt: user.createdAt ? new Date(user.createdAt).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN'),
       updatedAt: user.updatedAt ? new Date(user.updatedAt).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN'),
@@ -63,6 +65,10 @@ const userFilters = reactive({
 const userPageSize = ref(20)
 const userCurrentPage = ref(1)
 const userTypeOptions = ['编排方', '报名方', '管理员']
+const signupUserTypeOptions = [
+  { label: '运动员', value: 'athlete' },
+  { label: '单位管理员', value: 'unit_admin' },
+]
 const checkedUserIds = ref([])
 
 const showUserEditModal = ref(false)
@@ -76,6 +82,7 @@ const userEditForm = reactive({
   name: '',
   phone: '',
   type: '报名方',
+  userType: 'athlete',
   enabled: true,
   unitId: '',
 })
@@ -92,6 +99,7 @@ const addUserForm = reactive({
   name: '',
   phone: '',
   role: 'user',
+  userType: 'athlete',
 })
 const pendingUnitId = ref('')
 
@@ -133,6 +141,12 @@ const bindModalUnits = computed(() => {
 
 function updateUsers(newUsers) {
   users.value = newUsers
+}
+
+function getUserTypeLabel(userType) {
+  if (userType === 'unit_admin') return '单位管理员'
+  if (userType === 'athlete') return '运动员'
+  return '-'
 }
 
 function queryUsers() {
@@ -182,6 +196,7 @@ function addUser() {
   addUserForm.name = ''
   addUserForm.phone = ''
   addUserForm.role = 'user'
+  addUserForm.userType = 'athlete'
   showAddUserModal.value = true
 }
 
@@ -205,7 +220,8 @@ async function submitAddUser() {
       password: addUserForm.password,
       nickname: addUserForm.name.trim(),
       phone: addUserForm.phone.trim(),
-      role: addUserForm.role
+      role: addUserForm.role,
+      userType: addUserForm.role === 'user' ? addUserForm.userType : null
     })
     showAddUserModal.value = false
     showToast('创建成功', 'success')
@@ -221,6 +237,7 @@ function editUser(user) {
   userEditForm.name = user.name
   userEditForm.phone = user.phone
   userEditForm.type = user.type
+  userEditForm.userType = user.userType || 'athlete'
   userEditForm.enabled = user.enabled === '是'
   userEditForm.unitId = user.unitId || ''
   showUserEditModal.value = true
@@ -243,6 +260,7 @@ async function saveUserEdit() {
       nickname: userEditForm.name.trim(),
       phone: userEditForm.phone.trim(),
       role: userEditForm.type === '编排方' ? 'organizer' : (userEditForm.type === '管理员' ? 'admin' : 'user'),
+      userType: userEditForm.type === '报名方' ? userEditForm.userType : null,
       enabled: userEditForm.enabled ? 1 : 0,
       unitId: userEditForm.unitId ? userEditForm.unitId.replace('unit-', '') : null
     })
@@ -367,20 +385,20 @@ async function deleteBatchUsers() {
           <thead>
             <tr>
               <th class="check-col"><input type="checkbox" :checked="allUsersChecked" @change="toggleCheckAllUsers" /></th>
-              <th>用户名</th><th>姓名</th><th>手机号</th><th>用户类型</th><th>是否启用</th><th>注册时间</th><th>更新时间</th><th>操作</th>
+              <th>用户名</th><th>姓名</th><th>手机号</th><th>系统角色</th><th>报名账号类型</th><th>是否启用</th><th>注册时间</th><th>更新时间</th><th>操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in pagedUsers" :key="item.id">
               <td class="check-col"><input type="checkbox" :checked="checkedUserIds.includes(item.id)" @change="toggleCheckOneUser(item.id)" /></td>
-              <td>{{ item.username }}</td><td>{{ item.name }}</td><td>{{ item.phone }}</td><td>{{ item.type }}</td><td>{{ item.enabled }}</td><td>{{ item.createdAt }}</td><td>{{ item.updatedAt }}</td>
+              <td>{{ item.username }}</td><td>{{ item.name }}</td><td>{{ item.phone }}</td><td>{{ item.type }}</td><td>{{ item.userTypeLabel }}</td><td>{{ item.enabled }}</td><td>{{ item.createdAt }}</td><td>{{ item.updatedAt }}</td>
               <td class="op-col">
                 <button class="text-op" type="button" @click="editUser(item)">编辑</button>
                 <button class="text-op" type="button" @click="changeUserPassword(item)">修改密码</button>
                 <button class="text-op danger" type="button" @click="deleteUser(item.id, item.username)">删除</button>
               </td>
             </tr>
-            <tr v-if="pagedUsers.length === 0"><td colspan="9" class="empty-cell">暂无匹配用户</td></tr>
+            <tr v-if="pagedUsers.length === 0"><td colspan="10" class="empty-cell">暂无匹配用户</td></tr>
           </tbody>
         </table>
       </div>
@@ -410,8 +428,14 @@ async function deleteBatchUsers() {
           <label><span class="required">姓名</span><input v-model="userEditForm.name" type="text" /></label>
           <label><span class="required">手机号</span><input v-model="userEditForm.phone" type="text" /></label>
           <label>
-            <span class="required">用户类型</span>
+            <span class="required">系统角色</span>
             <select v-model="userEditForm.type"><option value="报名方">报名方</option><option value="编排方">编排方</option><option value="管理员">管理员</option></select>
+          </label>
+          <label v-if="userEditForm.type === '报名方'">
+            <span class="required">报名账号类型</span>
+            <select v-model="userEditForm.userType">
+              <option v-for="type in signupUserTypeOptions" :key="type.value" :value="type.value">{{ type.label }}</option>
+            </select>
           </label>
           <label>
             <span>是否启用</span>
@@ -509,11 +533,17 @@ async function deleteBatchUsers() {
           <label><input v-model="addUserForm.name" type="text" placeholder="姓名" /></label>
           <label><input v-model="addUserForm.phone" type="text" placeholder="手机号" /></label>
           <label>
-            <span class="required">用户类型</span>
+            <span class="required">系统角色</span>
             <select v-model="addUserForm.role">
               <option value="user">报名方</option>
               <option value="organizer">编排方</option>
               <option value="admin">管理员</option>
+            </select>
+          </label>
+          <label v-if="addUserForm.role === 'user'">
+            <span class="required">报名账号类型</span>
+            <select v-model="addUserForm.userType">
+              <option v-for="type in signupUserTypeOptions" :key="type.value" :value="type.value">{{ type.label }}</option>
             </select>
           </label>
         </div>

@@ -2,6 +2,7 @@ package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.JwtUtils;
 import com.example.signupbackend.utils.Response;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import java.util.HashMap;
@@ -26,12 +28,13 @@ public class UserController {
     private UserService userService;
     @Autowired
     private JwtUtils jwtUtils;
+    @Autowired
+    private AuthUserResolver authUserResolver;
 
     @PostMapping("/login")
     public Response<?> login(@RequestBody Map<String, String> request) {
         String username = request.get("username");
         String password = request.get("password");
-        System.out.println("Login request received: username=" + username + ", password=" + password);
         Map<String, Object> result = userService.login(username, password);
         
         String error = (String) result.get("error");
@@ -56,22 +59,28 @@ public class UserController {
     @PostMapping("/register")
     public Response<?> register(@RequestBody Map<String, String> request) {
         String nickname = request.get("nickname");
+        String realName = request.get("realName");
         String phone = request.get("phone");
+        String idCard = request.get("idCard");
         String password = request.get("password");
         
-        System.out.println("Register request received: nickname=" + nickname + ", phone=" + phone);
-        
-        Map<String, Object> result = userService.register(nickname, phone, password);
+        Map<String, Object> result = userService.register(nickname, realName, phone, idCard, password);
         String error = (String) result.get("error");
         
         if (error != null) {
             switch (error) {
                 case "PHONE_EMPTY":
                     return Response.error(400, "手机号不能为空");
+                case "REAL_NAME_EMPTY":
+                    return Response.error(400, "真实姓名不能为空");
+                case "ID_CARD_INVALID":
+                    return Response.error(400, (String) result.getOrDefault("message", "身份证号不正确"));
                 case "PASSWORD_TOO_SHORT":
                     return Response.error(400, "密码长度不能少于6位");
                 case "PHONE_EXISTS":
                     return Response.error(400, "该手机号已被注册");
+                case "ID_CARD_EXISTS":
+                    return Response.error(400, "该身份证号已被注册");
                 default:
                     return Response.error(500, "注册失败");
             }
@@ -85,70 +94,127 @@ public class UserController {
         return Response.success(data);
     }
 
+    @PutMapping("/profile")
+    public Response<User> updateProfile(@RequestHeader(value = "Authorization", required = false) String token,
+                                        @RequestBody User user) {
+        User currentUser = authUserResolver.resolve(token);
+        return Response.success(userService.updateCurrentUserInfo(user, currentUser));
+    }
+
+    @PutMapping("/change-password")
+    public Response<?> changePassword(@RequestHeader(value = "Authorization", required = false) String token,
+                                      @RequestBody Map<String, String> request) {
+        User currentUser = authUserResolver.resolve(token);
+        userService.changePassword(currentUser, request.get("oldPassword"), request.get("newPassword"));
+        return Response.success("密码修改成功");
+    }
+
     @GetMapping("/list")
-    public Response<List<User>> getUserList() {
+    public Response<List<User>> getUserList(@RequestHeader(value = "Authorization", required = false) String token) {
+        requireAdmin(token);
         List<User> users = userService.findAll();
         return Response.success(users);
     }
 
     @GetMapping("/list/page")
     public Response<Map<String, Object>> getUserListWithPage(
+            @RequestHeader(value = "Authorization", required = false) String token,
             @RequestParam(required = false) String role,
             @RequestParam(required = false) Long unitId,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
+        requireAdmin(token);
         Map<String, Object> result = userService.findByConditionsWithPage(role, unitId, keyword, page, size);
         return Response.success(result);
     }
 
     @GetMapping("/detail/{id}")
-    public Response<User> getUserDetail(@PathVariable Long id) {
+    public Response<User> getUserDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                        @PathVariable Long id) {
+        requireAdmin(token);
         User user = userService.findById(id);
         return Response.success(user);
     }
 
     @PostMapping("/create")
-    public Response<?> createUser(@RequestBody User user) {
+    public Response<?> createUser(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @RequestBody User user) {
+        requireAdmin(token);
         userService.createUser(user);
         return Response.success("创建成功");
     }
 
     @PutMapping("/update")
-    public Response<?> updateUser(@RequestBody User user) {
+    public Response<?> updateUser(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @RequestBody User user) {
+        requireAdmin(token);
         userService.updateUser(user);
         return Response.success("更新成功");
     }
 
     @PutMapping("/update-info")
-    public Response<?> updateUserInfo(@RequestBody User user) {
+    public Response<?> updateUserInfo(@RequestHeader(value = "Authorization", required = false) String token,
+                                      @RequestBody User user) {
+        requireAdmin(token);
         userService.updateUserInfo(user);
         return Response.success("更新成功");
     }
 
     @PutMapping("/reset-password/{id}")
-    public Response<?> resetPassword(@PathVariable Long id, @RequestBody Map<String, String> request) {
+    public Response<?> resetPassword(@RequestHeader(value = "Authorization", required = false) String token,
+                                     @PathVariable Long id,
+                                     @RequestBody Map<String, String> request) {
+        requireAdmin(token);
         String newPassword = request.get("password");
         userService.resetPassword(id, newPassword);
         return Response.success("密码重置成功");
     }
 
     @PutMapping("/update-role/{id}")
-    public Response<?> updateRole(@PathVariable Long id, @RequestBody Map<String, String> request) {
+    public Response<?> updateRole(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @PathVariable Long id,
+                                  @RequestBody Map<String, String> request) {
+        requireAdmin(token);
         String role = request.get("role");
         userService.updateRole(id, role);
         return Response.success("角色更新成功");
     }
 
+    @PutMapping("/update-user-type/{id}")
+    public Response<?> updateUserType(@RequestHeader(value = "Authorization", required = false) String token,
+                                      @PathVariable Long id,
+                                      @RequestBody Map<String, String> request) {
+        requireAdmin(token);
+        String userType = request.get("userType");
+        userService.updateUserType(id, userType);
+        return Response.success("用户类型更新成功");
+    }
+
     @DeleteMapping("/delete/{id}")
-    public Response<?> deleteUser(@PathVariable Long id) {
+    public Response<?> deleteUser(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @PathVariable Long id) {
+        requireAdmin(token);
         userService.deleteUser(id);
         return Response.success("删除成功");
     }
 
     @DeleteMapping("/delete-batch")
-    public Response<?> deleteBatch(@RequestBody List<Long> ids) {
+    public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Long> ids) {
+        requireAdmin(token);
         userService.deleteBatch(ids);
         return Response.success("批量删除成功");
+    }
+
+    private User requireAdmin(String token) {
+        User currentUser = authUserResolver.resolve(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            throw new SecurityException("请先登录");
+        }
+        if (!"admin".equals(currentUser.getRole())) {
+            throw new SecurityException("无权操作用户管理");
+        }
+        return currentUser;
     }
 }

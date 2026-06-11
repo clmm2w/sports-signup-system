@@ -45,14 +45,12 @@ public class AthleteController {
 
     @PostMapping("/create")
     public Response<?> createAthlete(@RequestBody Athlete athlete) {
-        athleteService.createAthlete(athlete);
-        return Response.success("创建成功");
+        return Response.success(athleteService.createAthlete(athlete));
     }
 
     @PutMapping("/update")
     public Response<?> updateAthlete(@RequestBody Athlete athlete) {
-        athleteService.updateAthlete(athlete);
-        return Response.success("更新成功");
+        return Response.success(athleteService.updateAthlete(athlete));
     }
 
     @DeleteMapping("/delete/{id}")

@@ -66,9 +66,12 @@ export const userApi = {
   create: (data) => api.post('/user/create', data),
   update: (data) => api.put('/user/update', data),
   updateInfo: (data) => api.put('/user/update-info', data),
+  updateProfile: (data) => api.put('/user/profile', data),
+  changePassword: (data) => api.put('/user/change-password', data),
   delete: (id) => api.delete(`/user/delete/${id}`),
   deleteBatch: (ids) => api.delete('/user/delete-batch', { data: ids }),
-  resetPassword: (id, password) => api.put(`/user/reset-password/${id}`, { password })
+  resetPassword: (id, password) => api.put(`/user/reset-password/${id}`, { password }),
+  updateUserType: (id, userType) => api.put(`/user/update-user-type/${id}`, { userType })
 }
 
 export const eventApi = {
@@ -135,10 +138,45 @@ export const signupCoachApi = {
 
 export const unitApi = {
   getList: () => api.get('/unit/list'),
+  search: (keyword) => api.get('/unit/search', { params: { keyword } }),
   getDetail: (id) => api.get(`/unit/detail/${id}`),
   create: (data) => api.post('/unit/create', data),
   update: (data) => api.put('/unit/update', data),
   delete: (id) => api.delete(`/unit/delete/${id}`)
+}
+
+export const unitBindingApi = {
+  getMy: () => api.get('/unit-binding/my'),
+  unbind: (id, data = {}) => api.put(`/unit-binding/${id}/unbind`, data)
+}
+
+export const unitJoinRequestApi = {
+  create: (data) => api.post('/unit-join-request/create', data),
+  getMy: () => api.get('/unit-join-request/my'),
+  getByUnit: (unitId, params = {}) => api.get(`/unit-join-request/unit/${unitId}`, { params }),
+  audit: (id, data) => api.put(`/unit-join-request/${id}/audit`, data)
+}
+
+export const unitCreateRequestApi = {
+  create: (data) => api.post('/unit-create-request/create', data),
+  getMy: () => api.get('/unit-create-request/my'),
+  getList: (params = {}) => api.get('/unit-create-request/list', { params }),
+  audit: (id, data) => api.put(`/unit-create-request/${id}/audit`, data)
+}
+
+export const signupIntentionApi = {
+  create: (data) => api.post('/signup-intention/create', data),
+  getMy: () => api.get('/signup-intention/my'),
+  getByUnit: (unitId, params = {}) => api.get(`/signup-intention/unit/${unitId}`, { params }),
+  getEligibleAthletes: (params = {}) => api.get('/signup-intention/eligible-athletes', { params }),
+  audit: (id, data) => api.put(`/signup-intention/${id}/audit`, data)
+}
+
+export const eventUnitParticipationApi = {
+  confirm: (data) => api.post('/event-unit-participation/confirm', data),
+  cancel: (id) => api.put(`/event-unit-participation/${id}/cancel`),
+  getMyUnit: () => api.get('/event-unit-participation/my-unit'),
+  getByEvent: (eventId) => api.get(`/event-unit-participation/event/${eventId}`)
 }
 
 export const athleteApi = {

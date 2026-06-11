@@ -7,14 +7,24 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Options;
 
 import java.util.List;
 import java.util.Map;
 
 @Mapper
 public interface UserMapper {
-    @Select("SELECT * FROM user WHERE username = #{username} OR phone = #{username}")
-    User findByUsernameOrPhone(String username);
+    @Select("SELECT * FROM user WHERE username = #{credential} OR phone = #{credential} LIMIT 1")
+    User findByUsernameOrPhone(String credential);
+
+    @Select("SELECT * FROM user WHERE username = #{username} LIMIT 1")
+    User findByUsername(String username);
+
+    @Select("SELECT * FROM user WHERE phone = #{phone} LIMIT 1")
+    User findByPhone(String phone);
+
+    @Select("SELECT * FROM user WHERE id_card = #{idCard} LIMIT 1")
+    User findByIdCard(String idCard);
 
     @Select("SELECT * FROM user WHERE id = #{id}")
     User findById(Long id);
@@ -26,7 +36,7 @@ public interface UserMapper {
             "SELECT * FROM user WHERE 1=1" +
             "<if test='role != null and role != \"\"'> AND role = #{role}</if>" +
             "<if test='unitId != null'> AND unit_id = #{unitId}</if>" +
-            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%'))</if>" +
+            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%') OR id_card LIKE CONCAT('%', #{keyword}, '%'))</if>" +
             " ORDER BY created_at DESC" +
             "</script>")
     List<User> findByConditions(@Param("role") String role, @Param("unitId") Long unitId, @Param("keyword") String keyword);
@@ -35,7 +45,7 @@ public interface UserMapper {
             "SELECT * FROM user WHERE 1=1" +
             "<if test='role != null and role != \"\"'> AND role = #{role}</if>" +
             "<if test='unitId != null'> AND unit_id = #{unitId}</if>" +
-            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%'))</if>" +
+            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%') OR id_card LIKE CONCAT('%', #{keyword}, '%'))</if>" +
             " ORDER BY created_at DESC" +
             " LIMIT #{offset}, #{limit}" +
             "</script>")
@@ -44,24 +54,37 @@ public interface UserMapper {
     @Select("<script>SELECT COUNT(*) FROM user WHERE 1=1" +
             "<if test='role != null and role != \"\"'> AND role = #{role}</if>" +
             "<if test='unitId != null'> AND unit_id = #{unitId}</if>" +
-            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%'))</if>" +
+            "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%') OR id_card LIKE CONCAT('%', #{keyword}, '%'))</if>" +
             "</script>")
     int countByConditions(@Param("role") String role, @Param("unitId") Long unitId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO user (username, password, nickname, phone, role, unit_id, created_at, updated_at) VALUES (#{username}, #{password}, #{nickname}, #{phone}, #{role}, #{unitId}, NOW(), NOW())")
+    @Insert("INSERT INTO user (username, password, nickname, real_name, phone, id_card, gender, birthdate, role, user_type, unit_id, enabled, created_at, updated_at) " +
+            "VALUES (#{username}, #{password}, #{nickname}, #{realName}, #{phone}, #{idCard}, #{gender}, #{birthdate}, #{role}, #{userType}, #{unitId}, #{enabled}, NOW(), NOW())")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(User user);
 
-    @Update("UPDATE user SET username = #{username}, password = #{password}, nickname = #{nickname}, phone = #{phone}, role = #{role}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE user SET username = #{username}, password = #{password}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
+            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, role = #{role}, user_type = #{userType}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
     void update(User user);
 
-    @Update("<script>UPDATE user SET nickname = #{nickname}, phone = #{phone}, role = #{role}, enabled = #{enabled}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}</script>")
+    @Update("<script>UPDATE user SET nickname = #{nickname}, phone = #{phone}, role = #{role}, user_type = #{userType}, enabled = #{enabled}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}</script>")
     void updateWithoutPassword(User user);
+
+    @Update("UPDATE user SET username = #{username}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
+            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+    void updateProfile(User user);
 
     @Update("UPDATE user SET password = #{password}, updated_at = NOW() WHERE id = #{id}")
     void updatePassword(@Param("id") Long id, @Param("password") String password);
 
     @Update("UPDATE user SET role = #{role}, updated_at = NOW() WHERE id = #{id}")
     void updateRole(@Param("id") Long id, @Param("role") String role);
+
+    @Update("UPDATE user SET user_type = #{userType}, updated_at = NOW() WHERE id = #{id}")
+    void updateUserType(@Param("id") Long id, @Param("userType") String userType);
+
+    @Update("UPDATE user SET unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+    void updateUnitId(@Param("id") Long id, @Param("unitId") Long unitId);
 
     @Delete("DELETE FROM user WHERE id = #{id}")
     void delete(Long id);

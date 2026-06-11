@@ -4,6 +4,7 @@ import com.example.signupbackend.entity.*;
 import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.mapper.SignupCoachMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
+import com.example.signupbackend.mapper.SignupIntentionMapper;
 import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.mapper.CoachMapper;
@@ -68,6 +69,9 @@ public class SignupServiceImpl implements SignupService {
     @Autowired
     private SignupParticipantService signupParticipantService;
 
+    @Autowired
+    private SignupIntentionMapper signupIntentionMapper;
+
     @Override
     public void createSignup(Signup signup) {
         signupMapper.insert(signup);
@@ -76,6 +80,16 @@ public class SignupServiceImpl implements SignupService {
     @Override
     @Transactional
     public Signup saveFullSignup(SignupSubmissionRequest request, User currentUser) {
+        return saveFullSignupInternal(request, currentUser, false);
+    }
+
+    @Override
+    @Transactional
+    public Signup appendOrCreateFullSignup(SignupSubmissionRequest request, User currentUser) {
+        return saveFullSignupInternal(request, currentUser, true);
+    }
+
+    private Signup saveFullSignupInternal(SignupSubmissionRequest request, User currentUser, boolean appendOrCreate) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("报名信息不完整");
         }
@@ -91,23 +105,41 @@ public class SignupServiceImpl implements SignupService {
         if (unitMapper.findById(request.getUnitId()) == null) {
             throw new IllegalArgumentException("报名单位不存在");
         }
+        validateUnitAdminIntentionEligibility(request, currentUser);
 
         Signup existingSignup = signupMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId());
-        if (existingSignup != null) {
+        if (existingSignup != null && !appendOrCreate) {
             throw new IllegalArgumentException("该单位已报名此赛事，请先撤回原报名后再重新报名");
         }
+        if (existingSignup != null && "rejected".equals(existingSignup.getStatus())) {
+            throw new IllegalArgumentException("该单位已有被驳回的正式报名，请先处理原报名后再转换");
+        }
 
-        Signup signup = new Signup();
-        signup.setEventId(request.getEventId());
-        signup.setUnitId(request.getUnitId());
-        signup.setUserId(request.getUserId());
-        signup.setStatus("pending");
-        signupMapper.insert(signup);
+        Signup signup = existingSignup;
+        if (signup == null) {
+            signup = new Signup();
+            signup.setEventId(request.getEventId());
+            signup.setUnitId(request.getUnitId());
+            signup.setUserId(request.getUserId());
+            signup.setStatus("pending");
+            signupMapper.insert(signup);
+        }
 
         Long signupId = signup.getId();
 
-        signupCoachMapper.deleteBySignupId(signupId);
+        Set<Long> existingCoachIds = new HashSet<>();
+        if (appendOrCreate) {
+            existingCoachIds = signupCoachMapper.findBySignupId(signupId).stream()
+                    .map(SignupCoach::getCoachId)
+                    .filter(id -> id != null)
+                    .collect(Collectors.toSet());
+        } else {
+            signupCoachMapper.deleteBySignupId(signupId);
+        }
         for (Long coachId : uniqueIds(request.getCoachIds())) {
+            if (existingCoachIds.contains(coachId)) {
+                continue;
+            }
             Coach coach = coachMapper.findById(coachId);
             if (coach == null) {
                 throw new IllegalArgumentException("教练/工作人员不存在：" + coachId);
@@ -121,9 +153,13 @@ public class SignupServiceImpl implements SignupService {
             signupCoachMapper.insert(signupCoach);
         }
 
-        signupDetailMapper.deleteBySignupId(signupId);
+        Set<String> submittedProjectKeys = appendOrCreate
+                ? collectExistingProjectKeys(signupId)
+                : new HashSet<>();
+        if (!appendOrCreate) {
+            signupDetailMapper.deleteBySignupId(signupId);
+        }
 
-        Set<String> submittedProjectKeys = new HashSet<>();
         for (SignupSubmissionRequest.Item item : request.getItems()) {
             String signupType = normalizeSignupType(item.getSignupType());
             List<Long> athleteIds = uniqueIds(item.getAthleteIds());
@@ -198,8 +234,8 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    public List<Signup> findByEventCreatorId(Long creatorId) {
-        return signupMapper.findByEventCreatorId(creatorId);
+    public List<Signup> findByEventOrganizerId(Long organizerId) {
+        return signupMapper.findByEventOrganizerId(organizerId);
     }
 
     @Override
@@ -436,6 +472,30 @@ public class SignupServiceImpl implements SignupService {
                 .collect(Collectors.toList());
     }
 
+    private void validateUnitAdminIntentionEligibility(SignupSubmissionRequest request, User currentUser) {
+        if (!isUnitAdmin(currentUser)) {
+            return;
+        }
+        Set<Long> athleteIds = new HashSet<>();
+        for (SignupSubmissionRequest.Item item : request.getItems()) {
+            if (item == null) {
+                continue;
+            }
+            athleteIds.addAll(uniqueIds(item.getAthleteIds()));
+        }
+        if (athleteIds.isEmpty()) {
+            throw new IllegalArgumentException("请选择参赛运动员");
+        }
+        int approvedCount = signupIntentionMapper.countApprovedByEventUnitAthletes(
+                request.getEventId(),
+                request.getUnitId(),
+                new ArrayList<>(athleteIds)
+        );
+        if (approvedCount != athleteIds.size()) {
+            throw new IllegalArgumentException("存在未通过报名意向的运动员，不能正式报名");
+        }
+    }
+
     private String joinMemberNames(List<ParticipantMemberInfo> members) {
         if (members == null || members.isEmpty()) {
             return "";
@@ -453,6 +513,9 @@ public class SignupServiceImpl implements SignupService {
 
         String role = currentUser.getRole();
         if ("user".equals(role)) {
+            if (!isUnitAdmin(currentUser)) {
+                throw new IllegalArgumentException("运动员不能直接正式报名，请提交报名意向");
+            }
             if (currentUser.getUnitId() == null) {
                 throw new IllegalArgumentException("当前账号未绑定单位，无法报名");
             }
@@ -482,6 +545,41 @@ public class SignupServiceImpl implements SignupService {
         }
 
         throw new IllegalArgumentException("当前账号无报名权限");
+    }
+
+    private boolean isUnitAdmin(User user) {
+        return user != null
+                && "user".equals(user.getRole())
+                && user.getUnitId() != null
+                && ("unit_admin".equals(user.getUserType()) || user.getUserType() == null);
+    }
+
+    private Set<String> collectExistingProjectKeys(Long signupId) {
+        Set<String> keys = new HashSet<>();
+        for (SignupDetail detail : signupDetailMapper.findBySignupId(signupId)) {
+            ContestGroup contestGroup = contestGroupMapper.findById(detail.getContestGroupId());
+            if (contestGroup == null) {
+                continue;
+            }
+            List<Long> athleteIds = collectDetailAthleteIds(detail);
+            if (athleteIds.isEmpty()) {
+                continue;
+            }
+            keys.add(buildParticipantProjectKey(detail.getSignupType(), athleteIds, contestGroup.getContestId()));
+        }
+        return keys;
+    }
+
+    private List<Long> collectDetailAthleteIds(SignupDetail detail) {
+        String signupType = normalizeSignupType(detail.getSignupType());
+        if ("individual".equals(signupType) && detail.getAthleteId() != null) {
+            return List.of(detail.getAthleteId());
+        }
+        return signupParticipantService.findMemberInfos(detail.getParticipantId()).stream()
+                .map(ParticipantMemberInfo::getAthleteId)
+                .filter(id -> id != null)
+                .distinct()
+                .collect(Collectors.toList());
     }
 
     private void validateUserEventOpen(Event event) {

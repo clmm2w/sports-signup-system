@@ -60,7 +60,7 @@ const organizerGroups = reactive([
       { key: 'org-dashboard', label: '工作台', icon: '⌂', path: '/admin/org-dashboard' },
       { key: 'org-event', label: '我的赛事', icon: '☰', path: '/admin/org-event' },
       { key: 'org-event-home', label: '赛事主页', icon: '⌂', path: '/admin/org-event-home' },
-      { key: 'org-signup', label: '报名管理', icon: '◌', path: '/admin/org-signup' },
+      { key: 'org-signup', label: '报名审核', icon: '◌', path: '/admin/org-signup' },
       { key: 'org-single-signup', label: '参赛报名', icon: '◌', path: '/admin/org-single-signup' },
       {
         key: 'org-config',

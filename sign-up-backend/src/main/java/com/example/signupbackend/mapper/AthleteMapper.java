@@ -13,6 +13,9 @@ public interface AthleteMapper {
     @Select("SELECT * FROM athlete WHERE id = #{id}")
     Athlete findById(Long id);
 
+    @Select("SELECT * FROM athlete WHERE id_card = #{idCard} LIMIT 1")
+    Athlete findByIdCard(String idCard);
+
     @Select("SELECT * FROM athlete")
     List<Athlete> findAll();
 
@@ -47,7 +50,7 @@ public interface AthleteMapper {
     void insert(Athlete athlete);
 
     @Update("UPDATE athlete SET unit_id = #{unitId}, name = #{name}, id_card = #{idCard}, phone = #{phone}, gender = #{gender}, birthdate = #{birthdate}, updated_at = NOW() WHERE id = #{id}")
-    void update(Athlete athlete);
+    int update(Athlete athlete);
 
     @Delete("DELETE FROM athlete WHERE id = #{id}")
     void delete(Long id);

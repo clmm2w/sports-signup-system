@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { userApi, unitApi } from '../utils/api'
+import { userApi, unitApi, unitBindingApi } from '../utils/api'
 
 const STORAGE_KEY = 'boyue_auth_user'
 
@@ -75,19 +75,12 @@ async function updateProfile(payload) {
   if (!currentUser.value) return { ok: false, message: '用户未登录' }
 
   try {
-    const response = await userApi.update({
-      id: currentUser.value.id,
-      username: currentUser.value.username,
-      password: currentUser.value.password,
-      nickname: payload.nickname,
-      phone: payload.phone,
-      role: currentUser.value.role,
-      unitId: currentUser.value.unitId
-    })
+    const response = await userApi.updateProfile(payload)
+    const updatedUser = response.data
 
     currentUser.value = {
       ...currentUser.value,
-      ...payload,
+      ...updatedUser,
     }
     saveUser(currentUser.value)
 
@@ -133,15 +126,22 @@ async function unbindUnit() {
   if (!currentUser.value) return { ok: false, message: '用户未登录' }
 
   try {
-    await userApi.update({
-      id: currentUser.value.id,
-      username: currentUser.value.username,
-      password: currentUser.value.password,
-      nickname: currentUser.value.nickname,
-      phone: currentUser.value.phone,
-      role: currentUser.value.role,
-      unitId: null
-    })
+    const bindingRes = await unitBindingApi.getMy()
+    const activeBinding = (bindingRes.data || []).find(item => item.status === 'active')
+    if (activeBinding) {
+      await unitBindingApi.unbind(activeBinding.id, { reason: '网页端用户解绑' })
+    } else {
+      await userApi.update({
+        id: currentUser.value.id,
+        username: currentUser.value.username,
+        password: currentUser.value.password,
+        nickname: currentUser.value.nickname,
+        phone: currentUser.value.phone,
+        role: currentUser.value.role,
+        userType: currentUser.value.userType,
+        unitId: null
+      })
+    }
 
     currentUser.value = {
       ...currentUser.value,
@@ -162,22 +162,8 @@ async function changePassword({ oldPassword, newPassword }) {
     return { ok: false, message: '用户未登录' }
   }
 
-  const currentPassword = currentUser.value.password || '123456'
-
-  if (oldPassword !== currentPassword) {
-    return { ok: false, message: '旧密码不正确' }
-  }
-
   try {
-    await userApi.update({
-      id: currentUser.value.id,
-      username: currentUser.value.username,
-      password: newPassword,
-      nickname: currentUser.value.nickname,
-      phone: currentUser.value.phone,
-      role: currentUser.value.role,
-      unitId: currentUser.value.unitId
-    })
+    await userApi.changePassword({ oldPassword, newPassword })
 
     currentUser.value = {
       ...currentUser.value,

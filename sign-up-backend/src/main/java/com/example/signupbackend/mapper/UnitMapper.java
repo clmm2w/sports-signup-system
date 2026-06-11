@@ -19,6 +19,9 @@ public interface UnitMapper {
     @Select("SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE id = #{id}")
     Unit findById(Long id);
 
+    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE name = #{name} LIMIT 1")
+    Unit findByName(String name);
+
     @Select("<script>" +
             "SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE 1=1" +
             "<if test='type != null and type != \"\"'> AND type = #{type}</if>" +

@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, athleteApi, signupDetailApi, signupCoachApi } from '../../utils/api'
+import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, signupDetailApi, signupCoachApi, signupIntentionApi, eventUnitParticipationApi } from '../../utils/api'
 import { useAuth } from '../../composables/useAuth'
 import { getBirthdateForAgeGroup, getIdCardError } from '../../utils/idCard'
+import { buildContestDisplayGroups } from '../../utils/projectCatalog'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,61 +31,7 @@ async function loadEventData(eventId) {
       contestApi.getList(eventId)
     ])
 
-    const contestMap = new Map();
-    (contestRes.data || []).forEach(c => {
-      contestMap.set(String(c.id), c.name);
-    });
-
-    const contestGroupMap = new Map();
-    (groupRes.data || []).forEach(group => {
-      const contestName = contestMap.get(String(group.contestId)) || '未知项目';
-      if (!contestGroupMap.has(contestName)) {
-        contestGroupMap.set(contestName, []);
-      }
-      contestGroupMap.get(contestName).push(group);
-    });
-
-    contestGroups.value = Array.from(contestGroupMap.entries()).map(([title, groups]) => {
-      const rowMap = new Map();
-      groups.forEach(group => {
-        const key = `${group.name}-${group.years}`;
-        if (!rowMap.has(key)) {
-          rowMap.set(key, {
-            name: group.name,
-            years: group.years || '未知',
-            male: [],
-            female: []
-          });
-        }
-        const row = rowMap.get(key);
-        if (group.maleItems) {
-          group.maleItems.split(',').forEach(item => {
-            const trimmed = item.trim();
-            if (trimmed && !row.male.includes(trimmed)) {
-              row.male.push(trimmed);
-            }
-          });
-        }
-        if (group.femaleItems) {
-          group.femaleItems.split(',').forEach(item => {
-            const trimmed = item.trim();
-            if (trimmed && !row.female.includes(trimmed)) {
-              row.female.push(trimmed);
-            }
-          });
-        }
-      });
-
-      return {
-        key: title.replace(/\s+/g, '-'),
-        title,
-        rows: Array.from(rowMap.values()).map(row => ({
-          ...row,
-          male: row.male.join('、'),
-          female: row.female.join('、')
-        }))
-      };
-    });
+    contestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [])
 
     openKeys.value = new Set(contestGroups.value.map((g) => g.key));
   } catch (error) {
@@ -121,7 +68,7 @@ const isInSignupPeriod = computed(() => {
 });
 
 const canSignup = computed(() => {
-  return isAuthenticated.value && isInSignupPeriod.value;
+  return isInSignupPeriod.value && eventData.value?.auditStatus === 'approved' && eventData.value?.status === 'open';
 });
 
 
@@ -832,16 +779,32 @@ async function loadTeamMembersForUnit(unitId) {
 
 async function loadAthletesForUnit(unitId) {
   try {
-    const res = await athleteApi.getList({ unitId })
-    athletes.value = res.data || []
+    const res = await signupIntentionApi.getEligibleAthletes({
+      eventId: selectedId.value,
+      unitId
+    })
+    athletes.value = (res.data || []).map(item => ({
+      id: item.athleteId,
+      name: item.athleteName || item.participantName,
+      gender: item.athleteGender || '',
+      idCard: item.athleteIdCard || '',
+      phone: item.athletePhone || ''
+    }))
   } catch (error) {
-    console.error('加载运动员失败:', error)
+    console.error('加载报名候选运动员失败:', error)
+    athletes.value = []
+    alert(error?.message || '加载报名候选运动员失败')
   }
 }
 
 async function openSignup() {
   if (!isAuthenticated.value) {
     router.push('/login')
+    return
+  }
+
+  if (eventData.value?.auditStatus !== 'approved') {
+    alert('赛事尚未审核通过，无法报名')
     return
   }
 
@@ -857,6 +820,21 @@ async function openSignup() {
 
   signupUnits.value = [currentUser.value.unit]
   selectedUnit.value = currentUser.value.unit
+
+  try {
+    const participationRes = await eventUnitParticipationApi.getMyUnit()
+    const confirmed = (participationRes.data || []).some(item =>
+      Number(item.eventId) === Number(selectedId.value) && item.status === 'confirmed'
+    )
+    if (!confirmed) {
+      alert('本单位尚未确认参加该赛事，请先到单位详情页完成赛事确认')
+      return
+    }
+  } catch (error) {
+    console.error('检查参赛确认失败:', error)
+    alert(error?.message || '检查参赛确认失败，请稍后再试')
+    return
+  }
 
   try {
     const existingSignup = await findCurrentUnitSignup()
@@ -1106,11 +1084,11 @@ async function submitSignup() {
           <button 
             type="button" 
             class="signup-btn" 
-            :class="{ 'disabled': eventData?.status !== 'open' }"
-            :disabled="eventData?.status !== 'open'"
+            :class="{ 'disabled': !canSignup }"
+            :disabled="!canSignup"
             @click="openSignup"
           >
-            {{ eventData?.status === 'upcoming' ? '报名未开始' : (eventData?.status === 'open' ? '点击报名' : '报名已结束') }}
+            {{ eventData?.auditStatus !== 'approved' ? '暂不可报名' : (eventData?.status === 'upcoming' ? '报名未开始' : (eventData?.status === 'open' ? '点击报名' : '报名已结束')) }}
           </button>
         </div>
       </section>
@@ -1152,16 +1130,17 @@ async function submitSignup() {
             <div v-for="row in group.rows" :key="`${group.key}-${row.name}`" class="contest-row">
               <div class="cell age">
                 <p class="group-name">{{ row.name }}</p>
-                <p class="group-years">({{ row.years }})</p>
               </div>
 
               <div class="cell types">
                 <p class="type-title">男子组</p>
+                <p class="type-years">({{ row.maleYears }})</p>
                 <p class="type-value">{{ row.male }}</p>
               </div>
 
               <div class="cell types">
                 <p class="type-title">女子组</p>
+                <p class="type-years">({{ row.femaleYears }})</p>
                 <p class="type-value">{{ row.female }}</p>
               </div>
             </div>
@@ -1290,7 +1269,7 @@ async function submitSignup() {
             <div class="event-athlete-head">
               <div>
                 <h3>选择参赛运动员</h3>
-                <p>先选择本次赛事要报名的运动员，下一步只会展示这些人。</p>
+                <p>这里只显示已提交并通过报名意向的运动员，下一步为他们选择具体项目。</p>
               </div>
               <div class="event-athlete-count">已选择 {{ selectedEventAthleteIds.length }} 人</div>
             </div>
@@ -1343,7 +1322,7 @@ async function submitSignup() {
                 </label>
               </div>
               <div v-if="filteredEventAthletes.length === 0" class="empty-state">
-                <p>没有符合条件的运动员</p>
+                <p>暂无已通过报名意向的运动员</p>
               </div>
             </div>
           </div>
@@ -1816,6 +1795,12 @@ async function submitSignup() {
   margin-bottom: 0.6rem;
   border-bottom: 1px dashed rgba(255, 106, 0, 0.24);
   padding-bottom: 0.45rem;
+}
+
+.type-years {
+  margin: 0 0 0.45rem;
+  color: #6b7280;
+  font-size: 0.95rem;
 }
 
 .type-value {

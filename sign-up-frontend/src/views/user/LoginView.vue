@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
 import { userApi } from '../../utils/api'
+import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,13 +26,23 @@ const loginForm = ref({
 })
 
 const registerForm = ref({
+  realName: '',
   nickname: '',
+  idCard: '',
   phone: '',
   password: '',
   confirmPassword: '',
 })
 
 const roleLabel = computed(() => roleOptions.find((item) => item.id === role.value)?.label || '用户')
+const registerIdCard = computed(() => normalizeIdCard(registerForm.value.idCard))
+const registerBirthdate = computed(() => getIdCardBirthdate(registerIdCard.value))
+const registerGender = computed(() => {
+  const card = registerIdCard.value
+  if (/^\d{17}[\dX]$/.test(card)) return Number(card.charAt(16)) % 2 === 1 ? '男' : '女'
+  if (/^\d{15}$/.test(card)) return Number(card.charAt(14)) % 2 === 1 ? '男' : '女'
+  return ''
+})
 
 function switchAuthMode(mode) {
   authMode.value = mode
@@ -53,17 +64,12 @@ function goBack() {
 
 async function handleLogin() {
   errorText.value = ''
-  console.log('Login form:', loginForm.value)
-  console.log('Account:', loginForm.value.account)
-  console.log('Password:', loginForm.value.password)
 
   const result = await loginWithTestAccount({
     account: loginForm.value.account,
     password: loginForm.value.password,
     role: role.value,
   })
-
-  console.log('Login result:', result)
 
   if (!result.ok) {
     errorText.value = result.message
@@ -78,7 +84,19 @@ async function handleLogin() {
 async function handleRegister() {
   errorText.value = ''
   
-  const { nickname, phone, password, confirmPassword } = registerForm.value
+  const { realName, nickname, phone, password, confirmPassword } = registerForm.value
+  const idCard = registerIdCard.value
+
+  if (!realName.trim()) {
+    errorText.value = '请输入真实姓名'
+    return
+  }
+
+  const idCardError = getIdCardError(idCard)
+  if (idCardError) {
+    errorText.value = idCardError
+    return
+  }
   
   if (!phone) {
     errorText.value = '请输入手机号'
@@ -111,9 +129,7 @@ async function handleRegister() {
   }
 
   try {
-    const res = await userApi.register({ nickname, phone, password })
-    console.log('注册成功:', res)
-    
+    const res = await userApi.register({ realName: realName.trim(), nickname: nickname.trim(), idCard, phone: phone.trim(), password })
     localStorage.setItem('token', res.data.token)
     localStorage.setItem('user', JSON.stringify(res.data.user))
     
@@ -206,7 +222,7 @@ async function handleRegister() {
               <input v-model="loginForm.remember" type="checkbox" />
               <span>记住我</span>
             </label>
-            <button type="button" class="text-btn">忘记密码</button>
+            <span class="help-text">忘记密码请联系管理员或单位管理员重置</span>
           </div>
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
@@ -215,9 +231,24 @@ async function handleRegister() {
 
         <form v-else class="form" @submit.prevent="handleRegister">
           <label class="field">
+            <span>真实姓名</span>
+            <input v-model="registerForm.realName" type="text" placeholder="请输入真实姓名" autocomplete="name" />
+          </label>
+
+          <label class="field">
             <span>昵称</span>
             <input v-model="registerForm.nickname" type="text" placeholder="请输入昵称" autocomplete="name" />
           </label>
+
+          <label class="field">
+            <span>身份证号</span>
+            <input v-model="registerForm.idCard" type="text" placeholder="请输入身份证号" autocomplete="off" />
+          </label>
+
+          <div class="derived-row" v-if="registerBirthdate && registerGender">
+            <span>性别：{{ registerGender }}</span>
+            <span>出生日期：{{ registerBirthdate }}</span>
+          </div>
 
           <label class="field">
             <span>手机号</span>
@@ -486,6 +517,7 @@ async function handleRegister() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 1rem;
 }
 
 .check {
@@ -501,6 +533,20 @@ async function handleRegister() {
   background: transparent;
   color: #c2410c;
   cursor: pointer;
+}
+
+.help-text {
+  color: #9a3412;
+  font-size: 0.84rem;
+  text-align: right;
+}
+
+.derived-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  color: #475569;
+  font-size: 0.88rem;
 }
 
 .primary-btn {
@@ -543,5 +589,3 @@ async function handleRegister() {
   }
 }
 </style>
-
-

@@ -1,17 +1,24 @@
 package com.example.signupbackend.service.impl;
 
+import com.example.signupbackend.entity.Athlete;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.entity.Unit;
+import com.example.signupbackend.entity.UserUnitBinding;
+import com.example.signupbackend.mapper.AthleteMapper;
 import com.example.signupbackend.mapper.UserMapper;
 import com.example.signupbackend.mapper.UnitMapper;
+import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.utils.IdCardUtils;
 import org.springframework.stereotype.Service;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.Objects;
 
 @Service
 public class UserServiceImpl implements UserService {
@@ -19,31 +26,27 @@ public class UserServiceImpl implements UserService {
     private UserMapper userMapper;
     @Autowired
     private UnitMapper unitMapper;
+    @Autowired
+    private UserUnitBindingMapper bindingMapper;
+    @Autowired
+    private AthleteMapper athleteMapper;
 
     @Override
     public Map<String, Object> login(String username, String password) {
-        System.out.println("Login attempt with username: " + username + ", password: " + password);
-        User user = userMapper.findByUsernameOrPhone(username);
-        System.out.println("User found: " + (user != null ? user.getUsername() : "null"));
-        if (user != null) {
-            System.out.println("Stored password: " + user.getPassword());
-            System.out.println("Password matches: " + password.equals(user.getPassword()));
-        }
-
         Map<String, Object> result = new HashMap<>();
+        User user = username == null || username.isBlank() ? null : userMapper.findByUsernameOrPhone(username.trim());
 
         if (user == null) {
             result.put("error", "INVALID_CREDENTIALS");
             return result;
         }
 
-        if (!password.equals(user.getPassword())) {
+        if (password == null || !password.equals(user.getPassword())) {
             result.put("error", "INVALID_CREDENTIALS");
             return result;
         }
 
         if (user.getEnabled() == null || user.getEnabled() == 0) {
-            System.out.println("User account is disabled: " + username);
             result.put("error", "ACCOUNT_DISABLED");
             return result;
         }
@@ -60,33 +63,59 @@ public class UserServiceImpl implements UserService {
     }
 
     @Override
-    public Map<String, Object> register(String nickname, String phone, String password) {
+    @Transactional
+    public Map<String, Object> register(String nickname, String realName, String phone, String idCard, String password) {
         Map<String, Object> result = new HashMap<>();
-        
-        if (phone == null || phone.isEmpty()) {
+
+        String normalizedPhone = blankToNull(phone);
+        String normalizedIdCard = IdCardUtils.normalize(idCard);
+        String normalizedName = blankToNull(realName);
+        String idCardError = IdCardUtils.validate(normalizedIdCard);
+
+        if (normalizedPhone == null) {
             result.put("error", "PHONE_EMPTY");
             return result;
         }
-        
+
+        if (normalizedName == null) {
+            result.put("error", "REAL_NAME_EMPTY");
+            return result;
+        }
+
+        if (!idCardError.isEmpty()) {
+            result.put("error", "ID_CARD_INVALID");
+            result.put("message", idCardError);
+            return result;
+        }
+
         if (password == null || password.length() < 6) {
             result.put("error", "PASSWORD_TOO_SHORT");
             return result;
         }
-        
-        User existingUser = userMapper.findByUsernameOrPhone(phone);
-        if (existingUser != null) {
+
+        if (userMapper.findByPhone(normalizedPhone) != null || userMapper.findByUsername(normalizedPhone) != null) {
             result.put("error", "PHONE_EXISTS");
             return result;
         }
-        
+
+        if (userMapper.findByIdCard(normalizedIdCard) != null || userMapper.findByUsername(normalizedIdCard) != null) {
+            result.put("error", "ID_CARD_EXISTS");
+            return result;
+        }
+
         User user = new User();
-        user.setUsername(phone);
-        user.setPhone(phone);
+        user.setUsername(normalizedPhone);
+        user.setPhone(normalizedPhone);
         user.setPassword(password);
-        user.setNickname(nickname != null ? nickname : phone);
+        user.setNickname(blankToDefault(nickname, normalizedName));
+        user.setRealName(normalizedName);
+        user.setIdCard(normalizedIdCard);
+        user.setGender(IdCardUtils.gender(normalizedIdCard));
+        user.setBirthdate(IdCardUtils.birthdate(normalizedIdCard));
         user.setRole("user");
+        user.setUserType("athlete");
         user.setEnabled(1);
-        
+
         userMapper.insert(user);
         result.put("user", user);
         result.put("error", null);
@@ -131,27 +160,105 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public void createUser(User user) {
+        prepareUserForSave(user, false);
         userMapper.insert(user);
     }
 
     @Override
     public void updateUser(User user) {
+        prepareUserForSave(user, false);
         userMapper.update(user);
     }
 
     @Override
     public void updateUserInfo(User user) {
+        prepareUserForSave(user, true);
         userMapper.updateWithoutPassword(user);
     }
 
     @Override
+    @Transactional
+    public User updateCurrentUserInfo(User payload, User currentUser) {
+        requireLogin(currentUser);
+        User user = userMapper.findById(currentUser.getId());
+        if (user == null) {
+            throw new IllegalArgumentException("用户不存在");
+        }
+
+        String nextNickname = blankToDefault(payload == null ? null : payload.getNickname(), user.getNickname());
+        String nextRealName = blankToDefault(payload == null ? null : payload.getRealName(), user.getRealName());
+        String nextPhone = payload == null ? user.getPhone() : blankToNull(payload.getPhone());
+        String nextIdCard = payload == null ? user.getIdCard() : IdCardUtils.normalize(payload.getIdCard());
+        boolean requiresIdentity = "user".equals(user.getRole()) && "athlete".equals(user.getUserType());
+
+        if (nextNickname == null || nextNickname.isBlank()) {
+            throw new IllegalArgumentException("请填写昵称");
+        }
+        if (requiresIdentity && (nextRealName == null || nextRealName.isBlank())) {
+            throw new IllegalArgumentException("请填写真实姓名");
+        }
+        if (requiresIdentity || (nextIdCard != null && !nextIdCard.isBlank())) {
+            String idCardError = IdCardUtils.validate(nextIdCard);
+            if (!idCardError.isEmpty()) {
+                throw new IllegalArgumentException(idCardError);
+            }
+        }
+
+        assertPhoneAvailable(nextPhone, user.getId());
+        assertIdCardAvailableForUser(nextIdCard, user.getId());
+
+        String oldIdCard = user.getIdCard();
+        user.setNickname(nextNickname.trim());
+        user.setRealName(nextRealName == null ? null : nextRealName.trim());
+        user.setPhone(nextPhone);
+        user.setIdCard(blankToNull(nextIdCard));
+        user.setGender(blankToNull(nextIdCard) == null ? user.getGender() : IdCardUtils.gender(nextIdCard));
+        user.setBirthdate(blankToNull(nextIdCard) == null ? user.getBirthdate() : IdCardUtils.birthdate(nextIdCard));
+        if (oldIdCard != null && oldIdCard.equals(user.getUsername()) && user.getIdCard() != null && !oldIdCard.equals(user.getIdCard())) {
+            User usernameOwner = userMapper.findByUsername(user.getIdCard());
+            if (usernameOwner != null && !Objects.equals(usernameOwner.getId(), user.getId())) {
+                throw new IllegalArgumentException("该身份证号已被其他账号使用");
+            }
+            user.setUsername(user.getIdCard());
+        }
+
+        syncActiveAthleteProfile(user);
+        userMapper.updateProfile(user);
+        return userMapper.findById(user.getId());
+    }
+
+    @Override
+    public void changePassword(User currentUser, String oldPassword, String newPassword) {
+        requireLogin(currentUser);
+        User user = userMapper.findById(currentUser.getId());
+        if (user == null) {
+            throw new IllegalArgumentException("用户不存在");
+        }
+        if (oldPassword == null || !oldPassword.equals(user.getPassword())) {
+            throw new IllegalArgumentException("旧密码不正确");
+        }
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("新密码至少 6 位");
+        }
+        userMapper.updatePassword(user.getId(), newPassword);
+    }
+
+    @Override
     public void resetPassword(Long id, String newPassword) {
+        if (newPassword == null || newPassword.length() < 6) {
+            throw new IllegalArgumentException("密码长度不能少于6位");
+        }
         userMapper.updatePassword(id, newPassword);
     }
 
     @Override
     public void updateRole(Long id, String role) {
         userMapper.updateRole(id, role);
+    }
+
+    @Override
+    public void updateUserType(Long id, String userType) {
+        userMapper.updateUserType(id, userType);
     }
 
     @Override
@@ -172,5 +279,99 @@ public class UserServiceImpl implements UserService {
     @Override
     public List<User> findOrganizers() {
         return userMapper.findByRole("organizer");
+    }
+
+    private void prepareUserForSave(User user, boolean partialUpdate) {
+        if (user == null) {
+            return;
+        }
+        if ("user".equals(user.getRole()) && user.getUserType() == null) {
+            user.setUserType(user.getUnitId() == null ? "athlete" : "unit_admin");
+        }
+        if (!partialUpdate && user.getEnabled() == null) {
+            user.setEnabled(1);
+        }
+        if (user.getPhone() != null) {
+            user.setPhone(blankToNull(user.getPhone()));
+        }
+        if (user.getRealName() != null) {
+            user.setRealName(user.getRealName().trim());
+        }
+        if (user.getIdCard() != null && !user.getIdCard().isBlank()) {
+            String idCard = IdCardUtils.normalize(user.getIdCard());
+            String idCardError = IdCardUtils.validate(idCard);
+            if (!idCardError.isEmpty()) {
+                throw new IllegalArgumentException(idCardError);
+            }
+            user.setIdCard(idCard);
+            user.setGender(IdCardUtils.gender(idCard));
+            user.setBirthdate(IdCardUtils.birthdate(idCard));
+        }
+    }
+
+    private void syncActiveAthleteProfile(User user) {
+        if (user.getIdCard() == null || user.getIdCard().isBlank()) {
+            return;
+        }
+        UserUnitBinding binding = bindingMapper.findActiveByUserId(user.getId());
+        if (binding == null || binding.getAthleteId() == null) {
+            return;
+        }
+        Athlete owner = athleteMapper.findByIdCard(user.getIdCard());
+        if (owner != null && !Objects.equals(owner.getId(), binding.getAthleteId())) {
+            throw new IllegalArgumentException("该身份证号已被其他运动员档案使用");
+        }
+        Athlete athlete = athleteMapper.findById(binding.getAthleteId());
+        if (athlete == null) {
+            return;
+        }
+        athlete.setIdCard(user.getIdCard());
+        athlete.setGender(user.getGender());
+        athlete.setBirthdate(user.getBirthdate());
+        athlete.setPhone(user.getPhone());
+        athleteMapper.update(athlete);
+    }
+
+    private void assertPhoneAvailable(String phone, Long selfId) {
+        if (phone == null || phone.isBlank()) {
+            return;
+        }
+        User byPhone = userMapper.findByPhone(phone);
+        if (byPhone != null && !Objects.equals(byPhone.getId(), selfId)) {
+            throw new IllegalArgumentException("该手机号已被注册");
+        }
+        User byUsername = userMapper.findByUsername(phone);
+        if (byUsername != null && !Objects.equals(byUsername.getId(), selfId)) {
+            throw new IllegalArgumentException("该手机号已被其他账号作为登录账号使用");
+        }
+    }
+
+    private void assertIdCardAvailableForUser(String idCard, Long selfId) {
+        if (idCard == null || idCard.isBlank()) {
+            return;
+        }
+        User byIdCard = userMapper.findByIdCard(idCard);
+        if (byIdCard != null && !Objects.equals(byIdCard.getId(), selfId)) {
+            throw new IllegalArgumentException("该身份证号已被注册");
+        }
+        User byUsername = userMapper.findByUsername(idCard);
+        if (byUsername != null && !Objects.equals(byUsername.getId(), selfId)) {
+            throw new IllegalArgumentException("该身份证号已被其他账号作为登录账号使用");
+        }
+    }
+
+    private void requireLogin(User currentUser) {
+        if (currentUser == null || currentUser.getId() == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            throw new IllegalArgumentException("请先登录");
+        }
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private String blankToDefault(String value, String defaultValue) {
+        String normalized = blankToNull(value);
+        return normalized == null ? defaultValue : normalized;
     }
 }

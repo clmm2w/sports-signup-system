@@ -1,9 +1,12 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
+import { useAuth } from '../../../composables/useAuth'
+import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi, athleteApi, contestGroupApi } from '../../../utils/api'
 
 const { showToast } = useToast()
+const { currentUser } = useAuth()
 
 const loading = ref(false)
 const signups = ref([])
@@ -37,6 +40,7 @@ onMounted(async () => {
     loadContestGroups()
   ])
   await loadSignups()
+  applySelectedEventFilter()
 })
 
 async function loadContestGroups() {
@@ -142,6 +146,16 @@ const allSignupsChecked = computed(() => {
 function querySignups() {
   signupCurrentPage.value = 1
   checkedSignupIds.value = []
+}
+
+function applySelectedEventFilter() {
+  const selected = getBackofficeSelectedEvent(currentUser.value)
+  if (!selected) return
+  const event = eventList.value.find((item) => Number(item.id) === Number(selected.id))
+    || eventList.value.find((item) => item.name === selected.name)
+  if (!event) return
+  signupFilter.eventName = event.name
+  querySignups()
 }
 
 function resetSignups() {
@@ -397,6 +411,7 @@ function closeDetailModal() {
   <div class="panel-card">
     <p class="panel-kicker">报名管理</p>
     <h1>报名审核</h1>
+    <p class="role-note">正式报名日常由编排方按负责赛事审核；管理员可查看并处理全部赛事报名。</p>
 
     <section class="query-block signup-audit-query">
       <div class="signup-audit-query-grid">
@@ -623,6 +638,7 @@ function closeDetailModal() {
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
+.role-note { margin-top: 0.45rem; color: #64748b; font-size: 0.92rem; line-height: 1.55; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .signup-audit-query .signup-audit-query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .signup-audit-query .signup-audit-query-grid label { display: grid; gap: 0.35rem; }
