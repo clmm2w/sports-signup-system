@@ -13,17 +13,17 @@ import java.util.List;
 
 @Mapper
 public interface UnitMapper {
-    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit")
+    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit")
     List<Unit> findAll();
 
-    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE id = #{id}")
+    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE id = #{id}")
     Unit findById(Long id);
 
-    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE name = #{name} LIMIT 1")
+    @Select("SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE name = #{name} LIMIT 1")
     Unit findByName(String name);
 
     @Select("<script>" +
-            "SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE 1=1" +
+            "SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE 1=1" +
             "<if test='type != null and type != \"\"'> AND type = #{type}</if>" +
             "<if test='area != null and area != \"\"'> AND area LIKE CONCAT('%', #{area}, '%')</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (name LIKE CONCAT('%', #{keyword}, '%') OR contact_person LIKE CONCAT('%', #{keyword}, '%') OR contact_phone LIKE CONCAT('%', #{keyword}, '%'))</if>" +
@@ -32,7 +32,7 @@ public interface UnitMapper {
     List<Unit> findByConditions(@Param("type") String type, @Param("area") String area, @Param("keyword") String keyword);
 
     @Select("<script>" +
-            "SELECT id, name, area, type, contact_person, contact_phone, address, created_at, updated_at FROM unit WHERE 1=1" +
+            "SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE 1=1" +
             "<if test='type != null and type != \"\"'> AND type = #{type}</if>" +
             "<if test='area != null and area != \"\"'> AND area LIKE CONCAT('%', #{area}, '%')</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (name LIKE CONCAT('%', #{keyword}, '%') OR contact_person LIKE CONCAT('%', #{keyword}, '%') OR contact_phone LIKE CONCAT('%', #{keyword}, '%'))</if>" +
@@ -48,11 +48,11 @@ public interface UnitMapper {
             "</script>")
     int countByConditions(@Param("type") String type, @Param("area") String area, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO unit (name, type, contact_person, contact_phone, area, address, created_at, updated_at) VALUES (#{name}, #{type}, #{contactPerson}, #{contactPhone}, #{area}, #{address}, NOW(), NOW())")
+    @Insert("INSERT INTO unit (name, type, contact_person, contact_phone, area, address, logo_url, created_at, updated_at) VALUES (#{name}, #{type}, #{contactPerson}, #{contactPhone}, #{area}, #{address}, #{logoUrl}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Unit unit);
 
-    @Update("UPDATE unit SET name = #{name}, type = #{type}, contact_person = #{contactPerson}, contact_phone = #{contactPhone}, area = #{area}, address = #{address}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE unit SET name = #{name}, type = #{type}, contact_person = #{contactPerson}, contact_phone = #{contactPhone}, area = #{area}, address = #{address}, logo_url = #{logoUrl}, updated_at = NOW() WHERE id = #{id}")
     void update(Unit unit);
 
     @Delete("DELETE FROM unit WHERE id = #{id}")

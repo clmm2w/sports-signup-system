@@ -58,20 +58,20 @@ public interface UserMapper {
             "</script>")
     int countByConditions(@Param("role") String role, @Param("unitId") Long unitId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO user (username, password, nickname, real_name, phone, id_card, gender, birthdate, role, user_type, unit_id, enabled, created_at, updated_at) " +
-            "VALUES (#{username}, #{password}, #{nickname}, #{realName}, #{phone}, #{idCard}, #{gender}, #{birthdate}, #{role}, #{userType}, #{unitId}, #{enabled}, NOW(), NOW())")
+    @Insert("INSERT INTO user (username, password, nickname, real_name, phone, id_card, gender, birthdate, avatar_url, role, user_type, unit_id, enabled, created_at, updated_at) " +
+            "VALUES (#{username}, #{password}, #{nickname}, #{realName}, #{phone}, #{idCard}, #{gender}, #{birthdate}, #{avatarUrl}, #{role}, #{userType}, #{unitId}, #{enabled}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(User user);
 
     @Update("UPDATE user SET username = #{username}, password = #{password}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
-            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, role = #{role}, user_type = #{userType}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, avatar_url = COALESCE(#{avatarUrl}, avatar_url), role = #{role}, user_type = #{userType}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
     void update(User user);
 
     @Update("<script>UPDATE user SET nickname = #{nickname}, phone = #{phone}, role = #{role}, user_type = #{userType}, enabled = #{enabled}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}</script>")
     void updateWithoutPassword(User user);
 
     @Update("UPDATE user SET username = #{username}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
-            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+            "id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, avatar_url = #{avatarUrl}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
     void updateProfile(User user);
 
     @Update("UPDATE user SET password = #{password}, updated_at = NOW() WHERE id = #{id}")

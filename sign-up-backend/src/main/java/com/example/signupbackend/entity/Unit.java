@@ -13,6 +13,7 @@ public class Unit {
     private String contactPerson;
     private String contactPhone;
     private String address;
+    private String logoUrl;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

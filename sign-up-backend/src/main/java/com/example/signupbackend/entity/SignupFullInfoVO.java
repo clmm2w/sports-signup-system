@@ -30,6 +30,7 @@ public class SignupFullInfoVO {
         private String phone;
         private String idCard;
         private String role;
+        private String photoUrl;
     }
     
     @Data
@@ -39,6 +40,7 @@ public class SignupFullInfoVO {
         private String gender;
         private String idCard;
         private String phone;
+        private String photoUrl;
         private Long participantId;
         private String signupType;
         private String participantName;

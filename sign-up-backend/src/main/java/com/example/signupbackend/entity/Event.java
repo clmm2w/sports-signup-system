@@ -32,6 +32,7 @@ public class Event {
     private LocalDateTime gameEnd;
     
     private String contact;
+    private String coverUrl;
     private Long creatorId;
     private String creatorName;
     private Long organizerId;

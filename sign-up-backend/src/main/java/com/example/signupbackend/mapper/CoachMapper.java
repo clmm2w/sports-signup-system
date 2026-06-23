@@ -46,11 +46,11 @@ public interface CoachMapper {
             "</script>")
     int countByConditions(@Param("unitId") Long unitId, @Param("role") String role, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO coach (unit_id, name, phone, id_number, role, created_at, updated_at) VALUES (#{unitId}, #{name}, #{phone}, #{idNumber}, #{role}, NOW(), NOW())")
+    @Insert("INSERT INTO coach (unit_id, name, phone, id_number, role, photo_url, created_at, updated_at) VALUES (#{unitId}, #{name}, #{phone}, #{idNumber}, #{role}, #{photoUrl}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Coach coach);
 
-    @Update("UPDATE coach SET unit_id = #{unitId}, name = #{name}, phone = #{phone}, id_number = #{idNumber}, role = #{role}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE coach SET unit_id = #{unitId}, name = #{name}, phone = #{phone}, id_number = #{idNumber}, role = #{role}, photo_url = #{photoUrl}, updated_at = NOW() WHERE id = #{id}")
     void update(Coach coach);
 
     @Delete("DELETE FROM coach WHERE id = #{id}")

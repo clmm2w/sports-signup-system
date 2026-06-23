@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
-import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi } from '../../utils/api'
+import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 import * as XLSX from 'xlsx'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
@@ -21,6 +21,9 @@ const showJoinAuditModal = ref(false)
 const athleteMode = ref('add')
 const teamMode = ref('add')
 const athleteImportInput = ref(null)
+const unitLogoInput = ref(null)
+const athletePhotoInput = ref(null)
+const teamPhotoInput = ref(null)
 
 const unitForm = reactive({
   name: '',
@@ -29,6 +32,7 @@ const unitForm = reactive({
   type: '个人',
   area: '',
   address: '',
+  logoUrl: '',
 })
 
 const athleteForm = reactive({
@@ -38,6 +42,7 @@ const athleteForm = reactive({
   birthDate: '',
   idNumber: '',
   phone: '',
+  photoUrl: '',
 })
 
 const teamForm = reactive({
@@ -46,6 +51,7 @@ const teamForm = reactive({
   role: '教练',
   phone: '',
   idNumber: '',
+  photoUrl: '',
 })
 
 const joinAuditForm = reactive({
@@ -91,7 +97,8 @@ async function loadAthletes() {
       gender: item.gender,
       birthDate: item.birthdate ? item.birthdate.split('T')[0] : '',
       idNumber: item.idCard,
-      phone: item.phone || ''
+      phone: item.phone || '',
+      photoUrl: item.photoUrl || ''
     }))
   } catch (error) {
     console.error('加载运动员数据失败:', error)
@@ -113,7 +120,8 @@ async function loadTeamMembers() {
       name: item.name,
       role: item.role || '教练',
       phone: item.phone || '',
-      idNumber: item.idNumber || ''
+      idNumber: item.idNumber || '',
+      photoUrl: item.photoUrl || ''
     }))
   } catch (error) {
     console.error('加载团队成员数据失败:', error)
@@ -354,6 +362,7 @@ function openUnitModal() {
   unitForm.type = unit.value.type || '个人'
   unitForm.area = unit.value.area || ''
   unitForm.address = unit.value.address || ''
+  unitForm.logoUrl = unit.value.logoUrl || ''
   showUnitModal.value = true
 }
 
@@ -371,6 +380,7 @@ async function saveUnit() {
       type: unitForm.type,
       area: unitForm.area.trim(),
       address: unitForm.address.trim(),
+      logoUrl: unitForm.logoUrl,
     })
     
     if (result.ok) {
@@ -382,6 +392,30 @@ async function saveUnit() {
   } catch (error) {
     console.error('保存单位信息失败:', error)
     showToast('保存单位信息失败，请重试', 'error')
+  }
+}
+
+function openUnitLogoUpload() {
+  unitLogoInput.value?.click()
+}
+
+async function handleUnitLogoChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'units')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    unitForm.logoUrl = response.data.url
+    showToast('单位头像上传成功', 'success')
+  } catch (error) {
+    console.error('单位头像上传失败:', error)
+    showToast(error.message || '单位头像上传失败', 'error')
+  } finally {
+    event.target.value = ''
   }
 }
 
@@ -423,6 +457,7 @@ function openAthleteModal(mode, item = null) {
     athleteForm.birthDate = item.birthDate
     athleteForm.idNumber = item.idNumber
     athleteForm.phone = item.phone || ''
+    athleteForm.photoUrl = item.photoUrl || ''
   } else {
     athleteForm.id = ''
     athleteForm.name = ''
@@ -430,6 +465,7 @@ function openAthleteModal(mode, item = null) {
     athleteForm.birthDate = ''
     athleteForm.idNumber = ''
     athleteForm.phone = ''
+    athleteForm.photoUrl = ''
   }
 
   showAthleteModal.value = true
@@ -601,7 +637,9 @@ async function saveAthlete() {
       name: athleteForm.name.trim(),
       idCard: idNumber,
       gender: athleteForm.gender,
-      birthdate: athleteForm.birthDate
+      birthdate: athleteForm.birthDate,
+      phone: athleteForm.phone || '',
+      photoUrl: athleteForm.photoUrl || ''
     }
 
     if (athleteMode.value === 'add') {
@@ -644,12 +682,14 @@ function openTeamModal(mode, item = null) {
     teamForm.role = item.role
     teamForm.phone = item.phone
     teamForm.idNumber = item.idNumber || ''
+    teamForm.photoUrl = item.photoUrl || ''
   } else {
     teamForm.id = ''
     teamForm.name = ''
     teamForm.role = '教练'
     teamForm.phone = ''
     teamForm.idNumber = ''
+    teamForm.photoUrl = ''
   }
 
   showTeamModal.value = true
@@ -673,7 +713,8 @@ async function saveTeamMember() {
       name: teamForm.name.trim(),
       role: teamForm.role,
       phone: teamForm.phone || '',
-      idNumber: teamForm.idNumber || ''
+      idNumber: teamForm.idNumber || '',
+      photoUrl: teamForm.photoUrl || ''
     }
 
     if (teamMode.value === 'add') {
@@ -691,6 +732,46 @@ async function saveTeamMember() {
   } finally {
     loading.value = false
   }
+}
+
+function openAthletePhotoUpload() {
+  athletePhotoInput.value?.click()
+}
+
+function openTeamPhotoUpload() {
+  teamPhotoInput.value?.click()
+}
+
+async function uploadImageToForm(event, scope, onSuccess, successMessage) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', scope)
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    onSuccess(response.data.url)
+    showToast(successMessage, 'success')
+  } catch (error) {
+    console.error(`${successMessage}失败:`, error)
+    showToast(error.message || `${successMessage}失败`, 'error')
+  } finally {
+    event.target.value = ''
+  }
+}
+
+function handleAthletePhotoChange(event) {
+  uploadImageToForm(event, 'athletes', (url) => {
+    athleteForm.photoUrl = url
+  }, '运动员头像上传成功')
+}
+
+function handleTeamPhotoChange(event) {
+  uploadImageToForm(event, 'coaches', (url) => {
+    teamForm.photoUrl = url
+  }, '成员头像上传成功')
 }
 
 async function removeTeamMember(id) {
@@ -836,7 +917,10 @@ async function auditIntention(item, status) {
 
     <section class="container" v-if="unit">
       <header class="summary-card glass">
-        <div class="summary-avatar">单位</div>
+        <div class="summary-avatar">
+          <img v-if="unit.logoUrl" :src="unit.logoUrl" alt="" />
+          <span v-else>单位</span>
+        </div>
         <div class="summary-main">
           <h1>{{ unit.name }}</h1>
           <p>联系人：{{ unit.contactPerson || '-' }} / {{ unit.contactPhone || '-' }}</p>
@@ -1161,6 +1245,21 @@ async function auditIntention(item, status) {
       <section class="unit-modal glass">
         <h3>修改资料</h3>
 
+        <section class="unit-logo-editor">
+          <div class="unit-logo-preview">
+            <img v-if="unitForm.logoUrl" :src="unitForm.logoUrl" alt="单位头像" />
+            <span v-else>单位</span>
+          </div>
+          <button class="tool-btn" type="button" @click="openUnitLogoUpload">上传头像</button>
+          <input
+            ref="unitLogoInput"
+            class="hidden-file-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="handleUnitLogoChange"
+          />
+        </section>
+
         <label>
           <span>单位名称</span>
           <input v-model="unitForm.name" type="text" />
@@ -1222,7 +1321,17 @@ async function auditIntention(item, status) {
             />
           </div>
         </div>
-        <div class="avatar-upload">＋<br />头像</div>
+        <button class="avatar-upload" type="button" @click="openAthletePhotoUpload">
+          <img v-if="athleteForm.photoUrl" :src="athleteForm.photoUrl" alt="运动员头像" />
+          <span v-else>＋<br />头像</span>
+        </button>
+        <input
+          ref="athletePhotoInput"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          class="hidden-file-input"
+          @change="handleAthletePhotoChange"
+        />
 
         <div class="form-grid">
           <label>
@@ -1264,7 +1373,17 @@ async function auditIntention(item, status) {
     <div class="modal-mask" v-if="showTeamModal" @click.self="showTeamModal = false">
       <section class="member-modal glass">
         <h3>{{ teamMode === 'add' ? '新增成员' : '编辑成员信息' }}</h3>
-        <div class="avatar-upload">＋<br />头像</div>
+        <button class="avatar-upload" type="button" @click="openTeamPhotoUpload">
+          <img v-if="teamForm.photoUrl" :src="teamForm.photoUrl" alt="成员头像" />
+          <span v-else>＋<br />头像</span>
+        </button>
+        <input
+          ref="teamPhotoInput"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          class="hidden-file-input"
+          @change="handleTeamPhotoChange"
+        />
 
         <div class="form-grid">
           <label>
@@ -1397,6 +1516,14 @@ async function auditIntention(item, status) {
   place-items: center;
   color: #c2410c;
   background: linear-gradient(145deg, #fff2e8, #fff8f3);
+  overflow: hidden;
+}
+
+.summary-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .summary-main h1 { font-size: 1.45rem; margin: 0; }
@@ -1776,6 +1903,36 @@ async function auditIntention(item, status) {
   margin-top: -0.1rem;
 }
 
+.unit-logo-editor {
+  display: grid;
+  grid-template-columns: 104px auto;
+  gap: 0.8rem;
+  align-items: center;
+}
+
+.unit-logo-preview {
+  width: 104px;
+  height: 104px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #64748b;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.unit-logo-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hidden-file-input {
+  display: none;
+}
+
 .avatar-upload {
   width: 120px;
   height: 120px;
@@ -1786,6 +1943,15 @@ async function auditIntention(item, status) {
   color: #6b7280;
   margin-bottom: 0.2rem;
   line-height: 1.4;
+  background: #fff;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.avatar-upload img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .form-grid {

@@ -68,6 +68,7 @@ public class SignupDetailController {
             vo.setSignupType(detail.getSignupType());
             vo.setParticipantName(detail.getParticipantName());
             vo.setParticipantNumber(detail.getParticipantNumber());
+            vo.setPhotoUrl(detail.getPhotoUrl());
             vo.setMembers(detail.getMembers());
             vo.setAthleteNumber(firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber()));
 
@@ -94,6 +95,7 @@ public class SignupDetailController {
                 vo.setAthleteId(athlete.getId());
                 vo.setAthleteName(athlete.getName());
                 vo.setAthleteGender(athlete.getGender());
+                vo.setPhotoUrl(athlete.getPhotoUrl());
                 gender = athlete.getGender();
             } else {
                 vo.setAthleteId(detail.getAthleteId());

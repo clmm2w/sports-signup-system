@@ -3,7 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
-import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi } from '../../../utils/api'
+import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi, fileApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
@@ -11,6 +11,7 @@ const { exportMultipleEvents } = useSignupExport()
 
 const loading = ref(false)
 const events = ref([])
+const eventCoverInput = ref(null)
 const showParticipationModal = ref(false)
 const currentParticipationEvent = ref(null)
 const participationUnits = ref([])
@@ -45,6 +46,7 @@ async function loadEvents() {
       creatorName: event.creatorName || '未知',
       auditStatus: event.auditStatus || 'pending',
       status: event.status || 'open',
+      coverUrl: event.coverUrl || '',
     }))
   } catch (error) {
     console.error('加载赛事列表失败:', error)
@@ -77,6 +79,7 @@ const eventForm = reactive({
   organizer: '',
   organizerContact: '',
   auditStatus: 'pending',
+  coverUrl: '',
 })
 
 const organizerList = ref([])
@@ -182,6 +185,7 @@ function openNewEventModal() {
   }
   eventForm.organizer = ''
   eventForm.organizerContact = ''
+  eventForm.coverUrl = ''
   showEventModal.value = true
 }
 
@@ -210,6 +214,7 @@ function openEditEventModal(event) {
   eventForm.organizer = event.host || ''
   eventForm.organizerContact = event.contact || event.organizerContact || ''
   eventForm.auditStatus = event.auditStatus || 'pending'
+  eventForm.coverUrl = event.coverUrl || ''
   showEventModal.value = true
 }
 
@@ -275,6 +280,7 @@ async function saveEvent() {
         organizerId: eventForm.schedulerId,
         host: eventForm.organizer,
         contact: eventForm.organizerContact,
+        coverUrl: eventForm.coverUrl,
         signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
         signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
         gameStart: eventForm.eventStartDate ? eventForm.eventStartDate + ' 08:00:00' : null,
@@ -293,6 +299,7 @@ async function saveEvent() {
         organizerId: eventForm.schedulerId,
         host: eventForm.organizer,
         contact: eventForm.organizerContact,
+        coverUrl: eventForm.coverUrl,
         signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
         signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
         gameStart: eventForm.eventStartDate ? eventForm.eventStartDate + ' 08:00:00' : null,
@@ -308,6 +315,30 @@ async function saveEvent() {
   } catch (error) {
     console.error('保存赛事失败:', error)
     showToast('保存失败：' + (error.message || '未知错误'), 'error')
+  }
+}
+
+function openEventCoverUpload() {
+  eventCoverInput.value?.click()
+}
+
+async function handleEventCoverChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'events')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    eventForm.coverUrl = response.data.url
+    showToast('赛事图上传成功', 'success')
+  } catch (error) {
+    console.error('赛事图上传失败:', error)
+    showToast(error.message || '赛事图上传失败', 'error')
+  } finally {
+    event.target.value = ''
   }
 }
 
@@ -508,6 +539,23 @@ function closeParticipationModal() {
             </label>
           </div>
 
+          <section class="image-upload-section">
+            <div class="image-preview-box">
+              <img v-if="eventForm.coverUrl" :src="eventForm.coverUrl" alt="赛事图" />
+              <span v-else>赛事图</span>
+            </div>
+            <div class="image-upload-actions">
+              <button class="btn btn-primary" type="button" @click="openEventCoverUpload">上传赛事图</button>
+              <input
+                ref="eventCoverInput"
+                class="hidden-file-input"
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                @change="handleEventCoverChange"
+              />
+            </div>
+          </section>
+
           <div class="event-form-grid two-col">
             <label>
               <span class="required">报名开始时间:</span>
@@ -687,10 +735,15 @@ function closeParticipationModal() {
 .event-form-grid input, .event-form-grid select {
   height: 44px;
 }
+.image-upload-section { margin-bottom: 1rem; display: grid; grid-template-columns: 180px 1fr; gap: 1rem; align-items: center; }
+.image-preview-box { width: 180px; aspect-ratio: 4 / 3; border: 1px dashed #cbd5e1; border-radius: 8px; overflow: hidden; background: #f8fafc; color: #64748b; display: grid; place-items: center; }
+.image-preview-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.image-upload-actions { display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; }
+.hidden-file-input { display: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
 .required::before { content: '*'; color: #dc2626; margin-right: 4px; }
 
 @media (max-width: 1280px) { .event-query .event-query-grid { grid-template-columns: 1fr; } .event-actions-row { flex-direction: column; align-items: flex-start; } }
-@media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } .event-form-grid.two-col, .event-form-grid.three-col { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } .event-form-grid.two-col, .event-form-grid.three-col, .image-upload-section { grid-template-columns: 1fr; } }
 </style>

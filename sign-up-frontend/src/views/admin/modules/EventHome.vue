@@ -660,7 +660,10 @@ onMounted(() => {
     </section>
 
     <section v-if="adminSelectedEvent" class="admin-event-hero">
-      <div class="admin-event-logo" aria-hidden="true">赛事图</div>
+      <div class="admin-event-logo" aria-hidden="true">
+        <img v-if="adminSelectedEvent.coverUrl" :src="adminSelectedEvent.coverUrl" alt="" />
+        <span v-else>赛事图</span>
+      </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
       <div class="admin-event-meta">
         <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
@@ -847,6 +850,10 @@ onMounted(() => {
               </div>
               <div class="admin-member-list">
                 <div v-for="coach in adminHeadCoaches" :key="coach.id" class="admin-member-item">
+                  <div class="admin-roster-avatar">
+                    <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                    <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
+                  </div>
                   <div class="admin-member-name">{{ coach.name }}</div>
                   <input type="checkbox" :checked="coach.checked" @change="toggleAdminHeadCoach(coach)" />
                 </div>
@@ -859,6 +866,10 @@ onMounted(() => {
               </div>
               <div class="admin-member-list">
                 <div v-for="leader in adminLeaders" :key="leader.id" class="admin-member-item">
+                  <div class="admin-roster-avatar">
+                    <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                    <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
+                  </div>
                   <div class="admin-member-name">{{ leader.name }}</div>
                   <input type="checkbox" :checked="leader.checked" @change="toggleAdminLeader(leader)" />
                 </div>
@@ -873,6 +884,10 @@ onMounted(() => {
               </div>
               <div class="admin-member-list">
                 <div v-for="staff in adminStaff" :key="staff.id" class="admin-member-item">
+                  <div class="admin-roster-avatar">
+                    <img v-if="staff.photoUrl" :src="staff.photoUrl" alt="" />
+                    <span v-else>{{ (staff.name || '工').slice(0, 1) }}</span>
+                  </div>
                   <div class="admin-member-name">{{ staff.name }}</div>
                   <input type="checkbox" :checked="staff.checked" @change="toggleAdminStaff(staff)" />
                 </div>
@@ -912,6 +927,10 @@ onMounted(() => {
             </div>
             <div v-else class="admin-registered-athlete-list">
               <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-athlete-item">
+                <div class="admin-roster-avatar athlete">
+                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
+                </div>
                 <div class="admin-athlete-info">
                   <div class="admin-athlete-name">{{ athlete.name }}</div>
                   <div class="admin-athlete-idcard">{{ athlete.idCard }}</div>
@@ -959,15 +978,27 @@ onMounted(() => {
             <h3>带队成员</h3>
             <div class="admin-selected-members">
               <div v-for="coach in adminHeadCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
-                {{ coach.name }}
+                <span class="admin-roster-avatar compact">
+                  <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                  <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
+                </span>
+                <span>{{ coach.name }}</span>
                 <span class="admin-member-role">教练</span>
               </div>
               <div v-for="leader in adminLeaders.filter(l => l.checked)" :key="leader.id" class="admin-selected-member">
-                {{ leader.name }}
+                <span class="admin-roster-avatar compact">
+                  <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                  <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
+                </span>
+                <span>{{ leader.name }}</span>
                 <span class="admin-member-role">领队</span>
               </div>
               <div v-for="staff in adminStaff.filter(s => s.checked)" :key="staff.id" class="admin-selected-member">
-                {{ staff.name }}
+                <span class="admin-roster-avatar compact">
+                  <img v-if="staff.photoUrl" :src="staff.photoUrl" alt="" />
+                  <span v-else>{{ (staff.name || '工').slice(0, 1) }}</span>
+                </span>
+                <span>{{ staff.name }}</span>
                 <span class="admin-member-role">工作人员</span>
               </div>
             </div>
@@ -976,7 +1007,10 @@ onMounted(() => {
 
             <div class="admin-registered-list">
               <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-item">
-                <div class="admin-athlete-avatar">👤</div>
+                <div class="admin-athlete-avatar">
+                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
+                </div>
                 <div class="admin-athlete-info">
                   <div class="admin-athlete-name">{{ athlete.name }}</div>
                 </div>
@@ -1071,13 +1105,19 @@ onMounted(() => {
           
           <div class="admin-athlete-select-list">
             <div class="admin-athlete-select-header">
-              <div class="admin-select-col-name">姓名</div>
+              <div class="admin-select-col-name">运动员</div>
               <div class="admin-select-col-idcard">身份证号</div>
               <div class="admin-select-col-gender">性别</div>
               <div class="admin-select-col-action">选择</div>
             </div>
             <div v-for="athlete in adminAthletes" :key="athlete.id" class="admin-athlete-select-row">
-              <div class="admin-select-col-name">{{ athlete.name }}</div>
+              <div class="admin-select-col-name admin-select-athlete-name">
+                <span class="admin-roster-avatar compact">
+                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
+                </span>
+                <span>{{ athlete.name }}</span>
+              </div>
               <div class="admin-select-col-idcard">{{ athlete.idCard }}</div>
               <div class="admin-select-col-gender">{{ athlete.gender === '男' ? '男' : (athlete.gender === '女' ? '女' : '未知') }}</div>
               <div class="admin-select-col-action">
@@ -1109,7 +1149,8 @@ onMounted(() => {
 .admin-event-picker-main { display: grid; grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr); gap: 0.6rem; align-items: center; }
 .admin-event-picker-main input, .admin-event-picker-main select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; padding: 0 0.7rem; background: #fff; }
 .admin-event-hero { margin-top: 1rem; border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding: 1.4rem 1rem 1rem; text-align: center; }
-.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; }
+.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; overflow: hidden; }
+.admin-event-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .admin-event-hero h2 { margin-top: 0.9rem; color: #0f172a; font-size: clamp(1.25rem, 2.3vw, 1.8rem); }
 .admin-event-meta { margin-top: 0.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; color: #475569; }
 .admin-event-hero-actions { margin-top: 0.85rem; display: inline-flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
@@ -1400,6 +1441,37 @@ onMounted(() => {
   gap: 0.5rem;
 }
 
+.admin-roster-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #fff2e8, #fff8f2);
+  color: #c2410c;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: 0 0 auto;
+  font-weight: 800;
+}
+
+.admin-roster-avatar.athlete,
+.admin-roster-avatar.compact {
+  border-radius: 50%;
+}
+
+.admin-roster-avatar.compact {
+  width: 34px;
+  height: 34px;
+  font-size: 0.85rem;
+}
+
+.admin-roster-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .admin-member-name {
   font-weight: 600;
   color: #111827;
@@ -1495,9 +1567,9 @@ onMounted(() => {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.45rem;
 }
 
 .admin-member-role {
@@ -1563,6 +1635,17 @@ onMounted(() => {
   display: grid;
   place-items: center;
   font-size: 1.8rem;
+  color: #c2410c;
+  overflow: hidden;
+  flex: 0 0 auto;
+  font-weight: 800;
+}
+
+.admin-athlete-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .admin-athlete-name {
@@ -1690,6 +1773,7 @@ onMounted(() => {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
+  gap: 0.85rem;
   justify-content: space-between;
   align-items: center;
 }
@@ -1798,6 +1882,13 @@ onMounted(() => {
 .admin-select-col-name {
   font-weight: 600;
   color: #111827;
+}
+
+.admin-select-athlete-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .admin-select-col-idcard {

@@ -254,7 +254,10 @@ onMounted(() => {
     </section>
 
     <section v-if="adminSelectedEvent" class="admin-event-hero">
-      <div class="admin-event-logo" aria-hidden="true">赛事图</div>
+      <div class="admin-event-logo" aria-hidden="true">
+        <img v-if="adminSelectedEvent.coverUrl" :src="adminSelectedEvent.coverUrl" alt="" />
+        <span v-else>赛事图</span>
+      </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
       <div class="admin-event-meta">
         <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
@@ -370,7 +373,8 @@ onMounted(() => {
 .admin-event-picker-main { display: grid; grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr); gap: 0.6rem; align-items: center; }
 .admin-event-picker-main input, .admin-event-picker-main select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; padding: 0 0.7rem; background: #fff; }
 .admin-event-hero { margin-top: 1rem; border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding: 1.4rem 1rem 1rem; text-align: center; }
-.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; }
+.admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; overflow: hidden; }
+.admin-event-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .admin-event-hero h2 { margin-top: 0.9rem; color: #0f172a; font-size: clamp(1.25rem, 2.3vw, 1.8rem); }
 .admin-event-meta { margin-top: 0.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; color: #475569; }
 .admin-event-info-grid { margin-top: 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }

@@ -1,7 +1,9 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Coach;
+import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.CoachService;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,13 +17,20 @@ public class CoachController {
     @Autowired
     private CoachService coachService;
 
+    @Autowired
+    private AuthUserResolver authUserResolver;
+
     @GetMapping("/list")
-    public Response<List<Coach>> getCoachList(@RequestParam(required = false) Long unitId, @RequestParam(required = false) String role) {
+    public Response<List<Coach>> getCoachList(@RequestHeader(value = "Authorization", required = false) String token,
+                                              @RequestParam(required = false) Long unitId,
+                                              @RequestParam(required = false) String role) {
+        User currentUser = requireLogin(token);
+        Long scopedUnitId = resolveReadableUnitId(currentUser, unitId);
         List<Coach> coaches;
-        if (unitId != null && role != null && !role.isEmpty()) {
-            coaches = coachService.findByUnitIdAndRole(unitId, role);
-        } else if (unitId != null) {
-            coaches = coachService.findByUnitId(unitId);
+        if (scopedUnitId != null && role != null && !role.isEmpty()) {
+            coaches = coachService.findByUnitIdAndRole(scopedUnitId, role);
+        } else if (scopedUnitId != null) {
+            coaches = coachService.findByUnitId(scopedUnitId);
         } else {
             coaches = coachService.findAll();
         }
@@ -30,42 +39,108 @@ public class CoachController {
 
     @GetMapping("/list/page")
     public Response<Map<String, Object>> getCoachListWithPage(
+            @RequestHeader(value = "Authorization", required = false) String token,
             @RequestParam(required = false) Long unitId,
             @RequestParam(required = false) String role,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        Map<String, Object> result = coachService.findByConditionsWithPage(unitId, role, keyword, page, size);
+        User currentUser = requireLogin(token);
+        Long scopedUnitId = resolveReadableUnitId(currentUser, unitId);
+        Map<String, Object> result = coachService.findByConditionsWithPage(scopedUnitId, role, keyword, page, size);
         return Response.success(result);
     }
 
     @GetMapping("/detail/{id}")
-    public Response<Coach> getCoachDetail(@PathVariable Long id) {
+    public Response<Coach> getCoachDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                          @PathVariable Long id) {
+        User currentUser = requireLogin(token);
         Coach coach = coachService.findById(id);
+        requireReadableUnit(currentUser, coach == null ? null : coach.getUnitId());
         return Response.success(coach);
     }
 
     @PostMapping("/create")
-    public Response<?> createCoach(@RequestBody Coach coach) {
+    public Response<?> createCoach(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody Coach coach) {
+        User currentUser = requireLogin(token);
+        requireWritableUnit(currentUser, coach == null ? null : coach.getUnitId());
         Coach createdCoach = coachService.createCoach(coach);
         return Response.success(createdCoach);
     }
 
     @PutMapping("/update")
-    public Response<?> updateCoach(@RequestBody Coach coach) {
+    public Response<?> updateCoach(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody Coach coach) {
+        User currentUser = requireLogin(token);
+        requireWritableUnit(currentUser, coach == null ? null : coach.getUnitId());
         coachService.updateCoach(coach);
         return Response.success("更新成功");
     }
 
     @DeleteMapping("/delete/{id}")
-    public Response<?> deleteCoach(@PathVariable Long id) {
+    public Response<?> deleteCoach(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @PathVariable Long id) {
+        User currentUser = requireLogin(token);
+        Coach coach = coachService.findById(id);
+        requireWritableUnit(currentUser, coach == null ? null : coach.getUnitId());
         coachService.deleteCoach(id);
         return Response.success("删除成功");
     }
 
     @DeleteMapping("/delete-batch")
-    public Response<?> deleteBatch(@RequestBody List<Long> ids) {
+    public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Long> ids) {
+        User currentUser = requireLogin(token);
+        for (Long id : ids) {
+            Coach coach = coachService.findById(id);
+            requireWritableUnit(currentUser, coach == null ? null : coach.getUnitId());
+        }
         coachService.deleteBatch(ids);
         return Response.success("批量删除成功");
+    }
+
+    private User requireLogin(String token) {
+        User currentUser = authUserResolver.resolve(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            throw new SecurityException("请先登录");
+        }
+        return currentUser;
+    }
+
+    private Long resolveReadableUnitId(User currentUser, Long requestedUnitId) {
+        if (canReadAllUnits(currentUser)) {
+            return requestedUnitId;
+        }
+        Long ownUnitId = currentUser.getUnitId();
+        if (ownUnitId == null) {
+            throw new SecurityException("当前账号未绑定单位");
+        }
+        if (requestedUnitId != null && !ownUnitId.equals(requestedUnitId)) {
+            throw new SecurityException("无权查看其他单位教练/工作人员");
+        }
+        return ownUnitId;
+    }
+
+    private void requireReadableUnit(User currentUser, Long unitId) {
+        if (canReadAllUnits(currentUser)) {
+            return;
+        }
+        if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
+            throw new SecurityException("无权查看该教练/工作人员");
+        }
+    }
+
+    private void requireWritableUnit(User currentUser, Long unitId) {
+        if ("admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole())) {
+            return;
+        }
+        if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
+            throw new SecurityException("无权维护其他单位教练/工作人员");
+        }
+    }
+
+    private boolean canReadAllUnits(User currentUser) {
+        return "admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole());
     }
 }

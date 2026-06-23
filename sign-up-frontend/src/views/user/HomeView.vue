@@ -24,6 +24,7 @@ onMounted(async () => {
         signupStart: event.signupStart ? event.signupStart.split(' ')[0] : '未知',
         signupEnd: event.signupEnd ? event.signupEnd.split(' ')[0] : '未知',
         status: event.status,
+        coverUrl: event.coverUrl || '',
       }
     }).filter(Boolean)
   } catch (error) {
@@ -136,7 +137,13 @@ function statusClass(status) {
         <button v-if="!isAuthenticated" type="button" class="login-link" @click="goToLogin">登录</button>
 
         <div v-else class="user-menu">
-          <button type="button" class="user-trigger" aria-haspopup="menu"> <span class="user-avatar" aria-hidden="true">👤</span><span class="user-name">{{ currentUser?.nickname || '用户' }}</span></button>
+          <button type="button" class="user-trigger" aria-haspopup="menu">
+            <span class="user-avatar" aria-hidden="true">
+              <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
+              <span v-else>👤</span>
+            </span>
+            <span class="user-name">{{ currentUser?.nickname || '用户' }}</span>
+          </button>
           <div class="user-dropdown">
             <button type="button" @click="goToProfile">个人信息</button>
             <button type="button" @click="handleLogout">退出登录</button>
@@ -177,7 +184,10 @@ function statusClass(status) {
           class="event-card"
           :style="{ animationDelay: `${index * 60}ms` }"
         >
-          <div class="event-cover" aria-hidden="true">赛事</div>
+          <div class="event-cover" aria-hidden="true">
+            <img v-if="item.coverUrl" :src="item.coverUrl" alt="" />
+            <span v-else>赛事</span>
+          </div>
 
           <div class="event-content" @click="goToDetail(item.id)">
             <h3>{{ item.name }}</h3>
@@ -297,6 +307,24 @@ function statusClass(status) {
 
 .user-menu {
   position: relative;
+}
+
+.user-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff2e8;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.user-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .user-dropdown {
@@ -494,6 +522,14 @@ function statusClass(status) {
   color: #c2410c;
   display: grid;
   place-items: center;
+  overflow: hidden;
+}
+
+.event-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .event-content { cursor: pointer; position: relative; z-index: 2; }
@@ -535,5 +571,3 @@ function statusClass(status) {
   .actions { grid-template-columns: 1fr; }
 }
 </style>
-
-

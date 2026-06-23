@@ -17,6 +17,7 @@ import com.example.signupbackend.service.SignupCoachService;
 import com.example.signupbackend.service.SignupParticipantService;
 import com.example.signupbackend.utils.ProjectCatalog;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,6 +72,9 @@ public class SignupServiceImpl implements SignupService {
 
     @Autowired
     private SignupIntentionMapper signupIntentionMapper;
+
+    @Value("${app.signup.require-approved-intention:true}")
+    private boolean requireApprovedIntention;
 
     @Override
     public void createSignup(Signup signup) {
@@ -362,6 +366,7 @@ public class SignupServiceImpl implements SignupService {
                     coachVO.setPhone(coach.getPhone());
                     coachVO.setIdCard(coach.getIdNumber());
                     coachVO.setRole(coach.getRole());
+                    coachVO.setPhotoUrl(coach.getPhotoUrl());
                     
                     switch (coach.getRole()) {
                         case "教练":
@@ -405,9 +410,11 @@ public class SignupServiceImpl implements SignupService {
                     athleteVO.setGender(athlete.getGender());
                     athleteVO.setIdCard(athlete.getIdCard());
                     athleteVO.setPhone(athlete.getPhone());
+                    athleteVO.setPhotoUrl(athlete.getPhotoUrl());
                 } else {
                     athleteVO.setName(detail.getParticipantName());
                     athleteVO.setGender(getSignupTypeLabel(detail.getSignupType()));
+                    athleteVO.setPhotoUrl(detail.getPhotoUrl());
                 }
                 
                 ContestGroup group = contestGroupMapper.findById(detail.getContestGroupId());
@@ -449,8 +456,10 @@ public class SignupServiceImpl implements SignupService {
                 SignupBriefInfoVO vo = new SignupBriefInfoVO();
                 vo.setUnitName(signup.getUnitName());
                 vo.setSignupType(getSignupTypeLabel(athlete.getSignupType()));
+                vo.setGender(firstNonBlank(joinMemberGenders(athlete.getMembers()), athlete.getGender()));
                 vo.setParticipantName(firstNonBlank(athlete.getParticipantName(), athlete.getName()));
                 vo.setMemberNames(joinMemberNames(athlete.getMembers()));
+                vo.setMemberGenders(joinMemberGenders(athlete.getMembers()));
                 vo.setProjectCode(athlete.getProjectCode());
                 vo.setParticipantNumber(firstNonBlank(athlete.getParticipantNumber(), athlete.getAthleteNumber()));
                 vo.setGroupName(athlete.getGroupName());
@@ -474,6 +483,9 @@ public class SignupServiceImpl implements SignupService {
 
     private void validateUnitAdminIntentionEligibility(SignupSubmissionRequest request, User currentUser) {
         if (!isUnitAdmin(currentUser)) {
+            return;
+        }
+        if (!requireApprovedIntention) {
             return;
         }
         Set<Long> athleteIds = new HashSet<>();
@@ -503,6 +515,17 @@ public class SignupServiceImpl implements SignupService {
         return members.stream()
                 .map(ParticipantMemberInfo::getName)
                 .filter(name -> name != null && !name.isBlank())
+                .collect(Collectors.joining("、"));
+    }
+
+    private String joinMemberGenders(List<ParticipantMemberInfo> members) {
+        if (members == null || members.isEmpty()) {
+            return "";
+        }
+        return members.stream()
+                .map(ParticipantMemberInfo::getGender)
+                .filter(gender -> gender != null && !gender.isBlank())
+                .distinct()
                 .collect(Collectors.joining("、"));
     }
 

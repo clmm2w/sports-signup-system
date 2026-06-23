@@ -98,6 +98,10 @@ export const eventApi = {
   deleteOrderBook: (id) => api.delete(`/event/${id}/order-book`)
 }
 
+export const fileApi = {
+  uploadImage: (formData) => api.post('/file/image', formData)
+}
+
 export const signupApi = {
   getList: () => api.get('/signup/list'),
   getMySignups: () => api.get('/signup/my-signups'),

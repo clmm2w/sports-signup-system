@@ -15,6 +15,7 @@ public class SignupDetailVO {
     private Long athleteId;
     private String athleteName;
     private String athleteGender;
+    private String photoUrl;
     private Long participantId;
     private String signupType;
     private String participantName;

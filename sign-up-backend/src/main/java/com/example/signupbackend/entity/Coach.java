@@ -12,6 +12,7 @@ public class Coach {
     private String phone;
     private String idNumber;
     private String role;
+    private String photoUrl;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

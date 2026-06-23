@@ -1,7 +1,9 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Athlete;
+import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.AthleteService;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.web.bind.annotation.*;
 
@@ -15,11 +17,17 @@ public class AthleteController {
     @Autowired
     private AthleteService athleteService;
 
+    @Autowired
+    private AuthUserResolver authUserResolver;
+
     @GetMapping("/list")
-    public Response<List<Athlete>> getAthleteList(@RequestParam(required = false) Long unitId) {
+    public Response<List<Athlete>> getAthleteList(@RequestHeader(value = "Authorization", required = false) String token,
+                                                  @RequestParam(required = false) Long unitId) {
+        User currentUser = requireLogin(token);
+        Long scopedUnitId = resolveReadableUnitId(currentUser, unitId);
         List<Athlete> athletes;
-        if (unitId != null) {
-            athletes = athleteService.findByUnitId(unitId);
+        if (scopedUnitId != null) {
+            athletes = athleteService.findByUnitId(scopedUnitId);
         } else {
             athletes = athleteService.findAll();
         }
@@ -28,46 +36,117 @@ public class AthleteController {
 
     @GetMapping("/list/page")
     public Response<Map<String, Object>> getAthleteListWithPage(
+            @RequestHeader(value = "Authorization", required = false) String token,
             @RequestParam(required = false) Long unitId,
             @RequestParam(required = false) String gender,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
-        Map<String, Object> result = athleteService.findByConditionsWithPage(unitId, gender, keyword, page, size);
+        User currentUser = requireLogin(token);
+        Long scopedUnitId = resolveReadableUnitId(currentUser, unitId);
+        Map<String, Object> result = athleteService.findByConditionsWithPage(scopedUnitId, gender, keyword, page, size);
         return Response.success(result);
     }
 
     @GetMapping("/detail/{id}")
-    public Response<Athlete> getAthleteDetail(@PathVariable Long id) {
+    public Response<Athlete> getAthleteDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                              @PathVariable Long id) {
+        User currentUser = requireLogin(token);
         Athlete athlete = athleteService.findById(id);
+        requireReadableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         return Response.success(athlete);
     }
 
     @PostMapping("/create")
-    public Response<?> createAthlete(@RequestBody Athlete athlete) {
+    public Response<?> createAthlete(@RequestHeader(value = "Authorization", required = false) String token,
+                                     @RequestBody Athlete athlete) {
+        User currentUser = requireLogin(token);
+        requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         return Response.success(athleteService.createAthlete(athlete));
     }
 
     @PutMapping("/update")
-    public Response<?> updateAthlete(@RequestBody Athlete athlete) {
+    public Response<?> updateAthlete(@RequestHeader(value = "Authorization", required = false) String token,
+                                     @RequestBody Athlete athlete) {
+        User currentUser = requireLogin(token);
+        requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         return Response.success(athleteService.updateAthlete(athlete));
     }
 
     @DeleteMapping("/delete/{id}")
-    public Response<?> deleteAthlete(@PathVariable Long id) {
+    public Response<?> deleteAthlete(@RequestHeader(value = "Authorization", required = false) String token,
+                                     @PathVariable Long id) {
+        User currentUser = requireLogin(token);
+        Athlete athlete = athleteService.findById(id);
+        requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         athleteService.deleteAthlete(id);
         return Response.success("删除成功");
     }
 
     @DeleteMapping("/delete-batch")
-    public Response<?> deleteBatch(@RequestBody List<Long> ids) {
+    public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Long> ids) {
+        User currentUser = requireLogin(token);
+        for (Long id : ids) {
+            Athlete athlete = athleteService.findById(id);
+            requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
+        }
         athleteService.deleteBatch(ids);
         return Response.success("批量删除成功");
     }
 
     @PostMapping("/batch-create")
-    public Response<?> batchCreate(@RequestBody List<Athlete> athletes) {
+    public Response<?> batchCreate(@RequestHeader(value = "Authorization", required = false) String token,
+                                   @RequestBody List<Athlete> athletes) {
+        User currentUser = requireLogin(token);
+        for (Athlete athlete : athletes) {
+            requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
+        }
         athleteService.batchCreate(athletes);
         return Response.success("批量创建成功");
+    }
+
+    private User requireLogin(String token) {
+        User currentUser = authUserResolver.resolve(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            throw new SecurityException("请先登录");
+        }
+        return currentUser;
+    }
+
+    private Long resolveReadableUnitId(User currentUser, Long requestedUnitId) {
+        if (canReadAllUnits(currentUser)) {
+            return requestedUnitId;
+        }
+        Long ownUnitId = currentUser.getUnitId();
+        if (ownUnitId == null) {
+            throw new SecurityException("当前账号未绑定单位");
+        }
+        if (requestedUnitId != null && !ownUnitId.equals(requestedUnitId)) {
+            throw new SecurityException("无权查看其他单位运动员");
+        }
+        return ownUnitId;
+    }
+
+    private void requireReadableUnit(User currentUser, Long unitId) {
+        if (canReadAllUnits(currentUser)) {
+            return;
+        }
+        if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
+            throw new SecurityException("无权查看该运动员");
+        }
+    }
+
+    private void requireWritableUnit(User currentUser, Long unitId) {
+        if ("admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole())) {
+            return;
+        }
+        if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
+            throw new SecurityException("无权维护其他单位运动员");
+        }
+    }
+
+    private boolean canReadAllUnits(User currentUser) {
+        return "admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole());
     }
 }

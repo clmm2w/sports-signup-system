@@ -16,6 +16,7 @@ public class User {
     private String idCard;
     private String gender;
     private LocalDate birthdate;
+    private String avatarUrl;
     private String role;
     private String userType;
     private Long unitId;

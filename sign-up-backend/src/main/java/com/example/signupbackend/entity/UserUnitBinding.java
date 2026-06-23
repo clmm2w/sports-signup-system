@@ -25,4 +25,5 @@ public class UserUnitBinding {
     private String athleteGender;
     private String athleteIdCard;
     private String athletePhone;
+    private String athletePhotoUrl;
 }

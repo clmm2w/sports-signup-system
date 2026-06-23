@@ -151,6 +151,10 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
         athlete.setPhone(blankToDefault(auditRequest.getPhone(), request.getPhone()));
         athlete.setGender(blankToDefault(auditRequest.getGender(), IdCardUtils.gender(idCard)));
         athlete.setBirthdate(auditRequest.getBirthdate() != null ? auditRequest.getBirthdate() : IdCardUtils.birthdate(idCard));
+        User applicant = userMapper.findById(request.getUserId());
+        if (applicant != null) {
+            athlete.setPhotoUrl(applicant.getAvatarUrl());
+        }
         requireAthleteFields(athlete);
         athleteMapper.insert(athlete);
         request.setCreatedAthleteId(athlete.getId());

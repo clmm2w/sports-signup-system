@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
-import { userApi, unitApi, unitBindingApi, unitCreateRequestApi } from '../../utils/api'
+import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 
 const router = useRouter()
@@ -18,12 +18,14 @@ const isEditingUnit = ref(false)
 const passwordError = ref('')
 const unitStateLoading = ref(false)
 const unitCreateRequests = ref([])
+const avatarInput = ref(null)
 
 const profileForm = reactive({
   realName: '',
   nickname: '',
   phone: '',
   idCard: '',
+  avatarUrl: '',
 })
 
 const unitForm = reactive({
@@ -49,6 +51,7 @@ if (user.value) {
   profileForm.nickname = user.value.nickname || ''
   profileForm.phone = user.value.phone || ''
   profileForm.idCard = user.value.idCard || ''
+  profileForm.avatarUrl = user.value.avatarUrl || ''
 }
 
 onMounted(() => {
@@ -117,7 +120,44 @@ function startEditProfile() {
   profileForm.nickname = user.value?.nickname || ''
   profileForm.phone = user.value?.phone || ''
   profileForm.idCard = user.value?.idCard || ''
+  profileForm.avatarUrl = user.value?.avatarUrl || ''
   editProfile.value = true
+}
+
+function openAvatarUpload() {
+  avatarInput.value?.click()
+}
+
+async function handleAvatarChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'users')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    const avatarUrl = response.data.url
+    profileForm.avatarUrl = avatarUrl
+    const result = await updateProfile({
+      realName: profileForm.realName.trim() || user.value?.realName || '',
+      nickname: profileForm.nickname.trim() || user.value?.nickname || '',
+      idCard: normalizeIdCard(profileForm.idCard || user.value?.idCard || ''),
+      phone: profileForm.phone.trim() || user.value?.phone || '',
+      avatarUrl,
+    })
+    if (!result.ok) {
+      showToast(result.message || '头像保存失败', 'error')
+      return
+    }
+    showToast('头像已更新', 'success')
+  } catch (error) {
+    console.error('头像上传失败:', error)
+    showToast(error.message || '头像上传失败', 'error')
+  } finally {
+    event.target.value = ''
+  }
 }
 
 async function saveProfile() {
@@ -137,6 +177,7 @@ async function saveProfile() {
     nickname: profileForm.nickname.trim(),
     idCard,
     phone: profileForm.phone.trim(),
+    avatarUrl: profileForm.avatarUrl || user.value?.avatarUrl || '',
   })
   if (!result.ok) {
     showToast(result.message || '个人信息更新失败', 'error')
@@ -281,7 +322,22 @@ async function savePassword() {
       </header>
 
       <section class="user-card glass">
-        <div class="avatar">头像</div>
+        <div class="avatar-panel">
+          <button class="avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
+            <img v-if="user.avatarUrl" :src="user.avatarUrl" alt="用户头像" />
+            <span v-else>头像</span>
+          </button>
+          <button class="avatar-action" type="button" @click="openAvatarUpload">
+            {{ user.avatarUrl ? '更换头像' : '上传头像' }}
+          </button>
+        </div>
+        <input
+          ref="avatarInput"
+          class="hidden-file-input"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          @change="handleAvatarChange"
+        />
 
         <div class="user-meta" v-if="!editProfile">
           <p>👤 {{ user.realName || user.nickname || '-' }}</p>
@@ -474,8 +530,13 @@ async function savePassword() {
 .glass { background: rgba(255, 255, 255, 0.84); border: 1px solid rgba(255, 106, 0, 0.16); border-radius: 16px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08); }
 .header-card { padding: 1rem 1.2rem; }
 .header-card h1 { font-size: 1.4rem; font-weight: 700; }
-.user-card { padding: 1.25rem; display: grid; grid-template-columns: 84px 1fr auto; gap: 1.2rem; align-items: center; }
-.avatar { width: 84px; height: 84px; border-radius: 14px; border: 1px solid rgba(255, 106, 0, 0.24); background: linear-gradient(145deg, #fff2e8, #fff8f3); color: #c2410c; display: grid; place-items: center; }
+.user-card { padding: 1.25rem; display: grid; grid-template-columns: 108px 1fr auto; gap: 1.2rem; align-items: center; }
+.avatar-panel { display: grid; justify-items: center; gap: 0.45rem; }
+.avatar { width: 84px; height: 84px; border-radius: 14px; border: 1px solid rgba(255, 106, 0, 0.24); background: linear-gradient(145deg, #fff2e8, #fff8f3); color: #c2410c; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar-action { border: 1px solid rgba(255, 106, 0, 0.28); background: #fff7ed; color: #c2410c; border-radius: 999px; height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; cursor: pointer; }
+.avatar-action:hover { background: #ffedd5; }
+.hidden-file-input { display: none; }
 .user-meta p { font-size: 1.06rem; font-weight: 620; color: #1f2937; }
 .user-meta p + p { margin-top: 0.4rem; }
 .actions { display: flex; gap: 0.65rem; }

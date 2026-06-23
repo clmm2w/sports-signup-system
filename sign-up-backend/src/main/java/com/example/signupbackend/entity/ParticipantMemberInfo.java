@@ -9,5 +9,6 @@ public class ParticipantMemberInfo {
     private String gender;
     private String idCard;
     private String phone;
+    private String photoUrl;
     private Integer memberOrder;
 }

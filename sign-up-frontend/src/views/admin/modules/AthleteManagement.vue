@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
-import { athleteApi, unitApi } from '../../../utils/api'
+import { athleteApi, unitApi, fileApi } from '../../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
 import * as XLSX from 'xlsx'
 
@@ -10,6 +10,7 @@ const { showToast } = useToast()
 const loading = ref(false)
 const athletes = ref([])
 const unitList = ref([])
+const athletePhotoInput = ref(null)
 
 const athleteFilter = reactive({
   name: '',
@@ -28,7 +29,8 @@ const athleteForm = reactive({
   idNumber: '',
   unitId: '',
   phone: '',
-  birthdate: ''
+  birthdate: '',
+  photoUrl: ''
 })
 
 onMounted(async () => {
@@ -68,7 +70,8 @@ async function loadAthletesFromBackend() {
       unitId: athlete.unitId,
       unit: unitMap.get(athlete.unitId) || '未知单位',
       phone: athlete.phone || '',
-      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
+      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : '',
+      photoUrl: athlete.photoUrl || ''
     }))
   } catch (error) {
     console.error('加载运动员列表失败:', error)
@@ -154,6 +157,7 @@ function addAthlete() {
   athleteForm.unitId = ''
   athleteForm.phone = ''
   athleteForm.birthdate = ''
+  athleteForm.photoUrl = ''
   showAthleteModal.value = true
 }
 
@@ -336,6 +340,7 @@ function editAthlete(item) {
   athleteForm.unitId = item.unitId || ''
   athleteForm.phone = item.phone || ''
   athleteForm.birthdate = item.birthdate || ''
+  athleteForm.photoUrl = item.photoUrl || ''
   showAthleteModal.value = true
 }
 
@@ -370,7 +375,8 @@ async function saveAthleteDetail() {
         idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
-        birthdate
+        birthdate,
+        photoUrl: athleteForm.photoUrl || ''
       }
       await athleteApi.create(data)
       showToast('添加成功', 'success')
@@ -382,7 +388,8 @@ async function saveAthleteDetail() {
         idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
-        birthdate
+        birthdate,
+        photoUrl: athleteForm.photoUrl || ''
       }
       await athleteApi.update(data)
       showToast('保存成功', 'success')
@@ -393,6 +400,30 @@ async function saveAthleteDetail() {
     showToast(error.message || '操作失败', 'error')
   } finally {
     loading.value = false
+  }
+}
+
+function openAthletePhotoUpload() {
+  athletePhotoInput.value?.click()
+}
+
+async function handleAthletePhotoChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'athletes')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    athleteForm.photoUrl = response.data.url
+    showToast('运动员头像上传成功', 'success')
+  } catch (error) {
+    console.error('运动员头像上传失败:', error)
+    showToast(error.message || '运动员头像上传失败', 'error')
+  } finally {
+    event.target.value = ''
   }
 }
 
@@ -496,6 +527,20 @@ async function deleteAthlete(id, name) {
           <button type="button" class="modal-close" @click="closeAthleteModal">×</button>
         </header>
 
+        <div class="athlete-photo-row">
+          <button class="athlete-photo-upload" type="button" @click="openAthletePhotoUpload">
+            <img v-if="athleteForm.photoUrl" :src="athleteForm.photoUrl" alt="运动员头像" />
+            <span v-else>上传头像</span>
+          </button>
+          <input
+            ref="athletePhotoInput"
+            class="hidden-file-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="handleAthletePhotoChange"
+          />
+        </div>
+
         <div class="athlete-form-grid">
           <label><span class="required">运动员名称</span><input v-model="athleteForm.name" type="text" /></label>
           <label>
@@ -572,6 +617,10 @@ async function deleteAthlete(id, name) {
 .athlete-modal-head { height: 56px; padding: 0 1.2rem; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
 .athlete-modal-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }
 .modal-close { border: none; background: transparent; font-size: 1.8rem; line-height: 1; color: #6b7280; cursor: pointer; }
+.athlete-photo-row { padding: 1rem 1.2rem 0; }
+.athlete-photo-upload { width: 112px; height: 112px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; color: #64748b; display: grid; place-items: center; overflow: hidden; cursor: pointer; padding: 0; }
+.athlete-photo-upload img { width: 100%; height: 100%; object-fit: cover; }
+.hidden-file-input { display: none; }
 .athlete-form-grid { padding: 1.1rem 1.2rem 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 1.2rem; flex: 1; }
 .athlete-form-grid label { display: grid; gap: 0.35rem; }
 .athlete-form-grid span { color: #111827; font-size: 0.95rem; font-weight: 500; }

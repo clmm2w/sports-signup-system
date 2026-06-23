@@ -14,6 +14,7 @@ public class Athlete {
     private String phone;
     private String gender;
     private LocalDate birthdate;
+    private String photoUrl;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

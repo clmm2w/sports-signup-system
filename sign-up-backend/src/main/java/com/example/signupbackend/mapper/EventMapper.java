@@ -52,10 +52,10 @@ public interface EventMapper {
     @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.organizer_id = #{organizerId} ORDER BY e.date DESC")
     List<Event> findByOrganizerId(Long organizerId);
 
-    @Insert("INSERT INTO event (name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, creator_id, created_at, updated_at) VALUES (#{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{creatorId}, NOW(), NOW())")
+    @Insert("INSERT INTO event (name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, cover_url, creator_id, created_at, updated_at) VALUES (#{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{coverUrl}, #{creatorId}, NOW(), NOW())")
     void insert(Event event);
 
-    @Update("UPDATE event SET name = #{name}, date = #{date}, location = #{location}, status = #{status}, audit_status = #{auditStatus}, host = #{host}, organizer_id = #{organizerId}, signup_start = #{signupStart}, signup_end = #{signupEnd}, game_start = #{gameStart}, game_end = #{gameEnd}, contact = #{contact}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE event SET name = #{name}, date = #{date}, location = #{location}, status = #{status}, audit_status = #{auditStatus}, host = #{host}, organizer_id = #{organizerId}, signup_start = #{signupStart}, signup_end = #{signupEnd}, game_start = #{gameStart}, game_end = #{gameEnd}, contact = #{contact}, cover_url = #{coverUrl}, updated_at = NOW() WHERE id = #{id}")
     void update(Event event);
 
     @Update("UPDATE event SET status = #{status}, updated_at = NOW() WHERE id = #{id}")

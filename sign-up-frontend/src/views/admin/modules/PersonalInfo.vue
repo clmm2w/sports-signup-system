@@ -2,14 +2,17 @@
 import { reactive, ref } from 'vue'
 import { useAuth } from '../../../composables/useAuth'
 import { useToast } from '../../../composables/useToast'
+import { fileApi } from '../../../utils/api'
 
 const { currentUser, updateProfile, changePassword } = useAuth()
 const { showToast } = useToast()
 
 const editProfile = ref(false)
+const avatarInput = ref(null)
 const profileForm = reactive({
   nickname: currentUser.value?.nickname || '',
   phone: currentUser.value?.phone || '',
+  avatarUrl: currentUser.value?.avatarUrl || '',
 })
 
 const showPasswordModal = ref(false)
@@ -29,6 +32,9 @@ async function saveAdminProfile() {
   const result = await updateProfile({
     nickname: profileForm.nickname.trim(),
     phone: profileForm.phone.trim(),
+    realName: currentUser.value?.realName || '',
+    idCard: currentUser.value?.idCard || '',
+    avatarUrl: profileForm.avatarUrl || currentUser.value?.avatarUrl || '',
   })
   if (!result.ok) {
     showToast(result.message || '个人信息更新失败', 'error')
@@ -37,6 +43,42 @@ async function saveAdminProfile() {
 
   editProfile.value = false
   showToast('个人信息已更新', 'success')
+}
+
+function openAvatarUpload() {
+  avatarInput.value?.click()
+}
+
+async function handleAvatarChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'users')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    const avatarUrl = response.data.url
+    profileForm.avatarUrl = avatarUrl
+    const result = await updateProfile({
+      nickname: profileForm.nickname.trim() || currentUser.value?.nickname || '',
+      phone: profileForm.phone.trim() || currentUser.value?.phone || '',
+      realName: currentUser.value?.realName || '',
+      idCard: currentUser.value?.idCard || '',
+      avatarUrl,
+    })
+    if (!result.ok) {
+      showToast(result.message || '头像保存失败', 'error')
+      return
+    }
+    showToast('头像已更新', 'success')
+  } catch (error) {
+    console.error('头像上传失败:', error)
+    showToast(error.message || '头像上传失败', 'error')
+  } finally {
+    event.target.value = ''
+  }
 }
 
 function openPasswordModal() {
@@ -95,7 +137,22 @@ async function savePassword() {
     <h1>个人信息</h1>
 
     <section class="info-card">
-      <div class="admin-avatar">管理员</div>
+      <div class="avatar-panel">
+        <button class="admin-avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
+          <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="管理员头像" />
+          <span v-else>管理员</span>
+        </button>
+        <button class="avatar-action" type="button" @click="openAvatarUpload">
+          {{ currentUser?.avatarUrl ? '更换头像' : '上传头像' }}
+        </button>
+        <input
+          ref="avatarInput"
+          class="hidden-file-input"
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          @change="handleAvatarChange"
+        />
+      </div>
       <div class="info-content" v-if="!editProfile">
         <p>👤 {{ currentUser?.nickname || '-' }}</p>
         <p>📞 {{ currentUser?.phone || '-' }}</p>
@@ -135,7 +192,12 @@ async function savePassword() {
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .info-card { margin-top: 1.2rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 14px; background: rgba(255, 255, 255, 0.85); padding: 1.1rem; display: grid; grid-template-columns: 90px 1fr auto; gap: 1rem; align-items: center; }
-.admin-avatar { width: 90px; height: 90px; border-radius: 14px; border: 1px solid rgba(59, 130, 246, 0.26); background: linear-gradient(145deg, #eff6ff, #dbeafe); color: #1d4ed8; font-weight: 620; display: grid; place-items: center; }
+.avatar-panel { display: grid; justify-items: center; gap: 0.45rem; }
+.admin-avatar { width: 90px; height: 90px; border-radius: 14px; border: 1px solid rgba(59, 130, 246, 0.26); background: linear-gradient(145deg, #eff6ff, #dbeafe); color: #1d4ed8; font-weight: 620; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
+.admin-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-action { border: 1px solid rgba(37, 99, 235, 0.24); background: #eff6ff; color: #1d4ed8; border-radius: 999px; height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; cursor: pointer; }
+.avatar-action:hover { background: #dbeafe; }
+.hidden-file-input { display: none; }
 .info-content p { font-size: 1.03rem; color: #1f2937; font-weight: 600; }
 .info-content p + p { margin-top: 0.45rem; }
 .edit-form { display: grid; gap: 0.7rem; }

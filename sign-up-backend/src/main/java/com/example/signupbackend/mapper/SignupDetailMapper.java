@@ -10,28 +10,36 @@ import java.util.List;
 public interface SignupDetailMapper {
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
             "sp.participant_number AS athlete_number, " +
+            "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
             "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id " +
+            "LEFT JOIN athlete a ON a.id = sd.athlete_id " +
             "WHERE sd.signup_id = #{signupId}")
     List<SignupDetail> findBySignupId(Long signupId);
 
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
             "sp.participant_number AS athlete_number, " +
+            "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
             "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id " +
+            "LEFT JOIN athlete a ON a.id = sd.athlete_id " +
             "WHERE sd.id = #{id}")
     SignupDetail findById(Long id);
 
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
             "sp.participant_number AS athlete_number, " +
+            "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
-            "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id")
+            "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id " +
+            "LEFT JOIN athlete a ON a.id = sd.athlete_id")
     List<SignupDetail> findAll();
 
     @Select("<script>SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
             "sp.participant_number AS athlete_number, " +
+            "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
             "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id " +
+            "LEFT JOIN athlete a ON a.id = sd.athlete_id " +
             "WHERE sd.id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     List<SignupDetail> findByIds(@Param("ids") List<Long> ids);
 

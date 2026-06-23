@@ -28,6 +28,30 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             "/api/user/register"
     );
 
+    private static final List<String> PUBLIC_GET_EXACT_PATHS = List.of(
+            "/api/event/list",
+            "/api/contest/project-catalog",
+            "/api/contest/list",
+            "/api/contest-group/list",
+            "/api/contest-group-item/list",
+            "/api/unit/search"
+    );
+
+    private static final List<String> PUBLIC_GET_PREFIX_PATHS = List.of(
+            "/api/event/detail/",
+            "/api/contest/detail/",
+            "/api/contest-group/detail/",
+            "/api/unit/detail/"
+    );
+
+    private static final List<String> EXTERNAL_TOKEN_PATHS = List.of(
+            "/api/event/organizer/active-approved"
+    );
+
+    private static final List<String> EXTERNAL_TOKEN_PREFIX_PATHS = List.of(
+            "/api/signup/brief-info/"
+    );
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
@@ -41,7 +65,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
 
-        if ("GET".equalsIgnoreCase(request.getMethod()) || "OPTIONS".equalsIgnoreCase(request.getMethod())) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if (isExternalTokenPath(path)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        if ("GET".equalsIgnoreCase(request.getMethod()) && isPublicGetPath(path)) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -82,5 +116,33 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         response.setContentType("application/json;charset=UTF-8");
         response.getWriter().write("{\"code\":401,\"message\":\"请先登录\",\"data\":null}");
+    }
+
+    private boolean isPublicGetPath(String path) {
+        if (PUBLIC_GET_EXACT_PATHS.contains(path)) {
+            return true;
+        }
+        for (String publicPath : PUBLIC_GET_PREFIX_PATHS) {
+            if (path.startsWith(publicPath)) {
+                return true;
+            }
+        }
+        return isPublicOrderBookPath(path);
+    }
+
+    private boolean isExternalTokenPath(String path) {
+        if (EXTERNAL_TOKEN_PATHS.contains(path)) {
+            return true;
+        }
+        for (String tokenPath : EXTERNAL_TOKEN_PREFIX_PATHS) {
+            if (path.startsWith(tokenPath)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isPublicOrderBookPath(String path) {
+        return path.matches("^/api/event/\\d+/order-book(/export)?$");
     }
 }

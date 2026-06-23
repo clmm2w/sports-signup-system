@@ -1,7 +1,7 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
-import { unitApi, coachApi, athleteApi, unitCreateRequestApi } from '../../../utils/api'
+import { unitApi, coachApi, athleteApi, unitCreateRequestApi, fileApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
 
@@ -27,6 +27,9 @@ const showUnitMemberModal = ref(false)
 const unitMemberModalMode = ref('add')
 const showUnitAthleteModal = ref(false)
 const unitAthleteModalMode = ref('add')
+const unitLogoInput = ref(null)
+const unitMemberPhotoInput = ref(null)
+const unitAthletePhotoInput = ref(null)
 
 async function loadUnits() {
   loading.value = true
@@ -40,6 +43,7 @@ async function loadUnits() {
       contactPerson: unit.contactPerson || '',
       contactPhone: unit.contactPhone || '',
       address: unit.address || '',
+      logoUrl: unit.logoUrl || '',
       updatedAt: unit.updatedAt ? new Date(unit.updatedAt).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN'),
       _rawId: unit.id
     }))
@@ -75,7 +79,7 @@ const unitEditForm = reactive({
   contactPerson: '',
   contactPhone: '',
   address: '',
-  avatar: '',
+  logoUrl: '',
 })
 const unitMemberForm = reactive({
   id: '',
@@ -83,7 +87,7 @@ const unitMemberForm = reactive({
   name: '',
   phone: '',
   idNumber: '',
-  avatar: '',
+  photoUrl: '',
 })
 
 const unitAthleteStore = ref({})
@@ -94,6 +98,7 @@ const unitAthleteForm = reactive({
   gender: '',
   idCard: '',
   birthdate: '',
+  photoUrl: '',
 })
 
 const filteredUnits = computed(() => {
@@ -184,7 +189,7 @@ function addUnit() {
   unitEditForm.contactPerson = ''
   unitEditForm.contactPhone = ''
   unitEditForm.address = ''
-  unitEditForm.avatar = ''
+  unitEditForm.logoUrl = ''
   showUnitEditModal.value = true
 }
 
@@ -197,7 +202,7 @@ async function editUnit(unit) {
   unitEditForm.contactPerson = unit.contactPerson || ''
   unitEditForm.contactPhone = unit.contactPhone || ''
   unitEditForm.address = unit.address || ''
-  unitEditForm.avatar = unit.avatar || ''
+  unitEditForm.logoUrl = unit.logoUrl || ''
   
   // 从后端加载成员列表
   try {
@@ -209,7 +214,7 @@ async function editUnit(unit) {
       name: member.name,
       phone: member.phone || '',
       idNumber: member.idNumber || '',
-      avatar: member.avatar || ''
+      photoUrl: member.photoUrl || ''
     }))
     
     const newStore = {
@@ -231,7 +236,8 @@ async function editUnit(unit) {
       phone: athlete.phone || '',
       gender: athlete.gender || '',
       idCard: athlete.idCard || '',
-      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
+      birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : '',
+      photoUrl: athlete.photoUrl || ''
     }))
     
     unitAthleteStore.value = {
@@ -263,7 +269,8 @@ async function saveUnitEdit() {
         type: unitEditForm.type,
         contactPerson: unitEditForm.contactPerson.trim(),
         contactPhone: unitEditForm.contactPhone.trim(),
-        address: unitEditForm.address.trim()
+        address: unitEditForm.address.trim(),
+        logoUrl: unitEditForm.logoUrl
       })
       showUnitEditModal.value = false
       showToast('单位已添加', 'success')
@@ -279,7 +286,8 @@ async function saveUnitEdit() {
       type: unitEditForm.type,
       contactPerson: unitEditForm.contactPerson.trim(),
       contactPhone: unitEditForm.contactPhone.trim(),
-      address: unitEditForm.address.trim()
+      address: unitEditForm.address.trim(),
+      logoUrl: unitEditForm.logoUrl
     })
     showUnitEditModal.value = false
     showToast('单位信息已保存', 'success')
@@ -296,7 +304,7 @@ function openAddUnitMemberModal() {
   unitMemberForm.name = ''
   unitMemberForm.phone = ''
   unitMemberForm.idNumber = ''
-  unitMemberForm.avatar = ''
+  unitMemberForm.photoUrl = ''
   showUnitMemberModal.value = true
 }
 
@@ -307,7 +315,7 @@ function openEditUnitMemberModal(member) {
   unitMemberForm.name = member.name
   unitMemberForm.phone = member.phone || ''
   unitMemberForm.idNumber = member.idNumber || ''
-  unitMemberForm.avatar = member.avatar || ''
+  unitMemberForm.photoUrl = member.photoUrl || ''
   showUnitMemberModal.value = true
 }
 
@@ -333,6 +341,7 @@ async function saveUnitMember() {
       phone: unitMemberForm.phone.trim(),
       idNumber: unitMemberForm.idNumber.trim(),
       role: unitMemberForm.role,
+      photoUrl: unitMemberForm.photoUrl || '',
       unitId: parseInt(unitId, 10) // 转换为数字
     }
 
@@ -356,7 +365,7 @@ async function saveUnitMember() {
         name: unitMemberForm.name.trim(),
         phone: unitMemberForm.phone.trim(),
         idNumber: unitMemberForm.idNumber.trim(),
-        avatar: unitMemberForm.avatar,
+        photoUrl: unitMemberForm.photoUrl || '',
       })
     } else {
       const idx = currentList.findIndex((item) => item.id === unitMemberForm.id)
@@ -367,7 +376,7 @@ async function saveUnitMember() {
           name: unitMemberForm.name.trim(),
           phone: unitMemberForm.phone.trim(),
           idNumber: unitMemberForm.idNumber.trim(),
-          avatar: unitMemberForm.avatar,
+          photoUrl: unitMemberForm.photoUrl || '',
         }
       }
     }
@@ -412,6 +421,7 @@ function openAddUnitAthleteModal() {
   unitAthleteForm.gender = ''
   unitAthleteForm.idCard = ''
   unitAthleteForm.birthdate = ''
+  unitAthleteForm.photoUrl = ''
   showUnitAthleteModal.value = true
 }
 
@@ -423,6 +433,7 @@ function openEditUnitAthleteModal(athlete) {
   unitAthleteForm.gender = athlete.gender || ''
   unitAthleteForm.idCard = athlete.idCard || ''
   unitAthleteForm.birthdate = athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
+  unitAthleteForm.photoUrl = athlete.photoUrl || ''
   showUnitAthleteModal.value = true
 }
 
@@ -465,6 +476,7 @@ async function saveUnitAthlete() {
       gender: unitAthleteForm.gender,
       idCard,
       birthdate,
+      photoUrl: unitAthleteForm.photoUrl || '',
       unitId: parseInt(unitId, 10)
     }
 
@@ -488,6 +500,7 @@ async function saveUnitAthlete() {
         gender: unitAthleteForm.gender,
         idCard,
         birthdate,
+        photoUrl: unitAthleteForm.photoUrl || '',
       })
     } else {
       const idx = currentList.findIndex((item) => item.id === unitAthleteForm.id)
@@ -499,6 +512,7 @@ async function saveUnitAthlete() {
           gender: unitAthleteForm.gender,
           idCard,
           birthdate,
+          photoUrl: unitAthleteForm.photoUrl || '',
         }
       }
     }
@@ -533,14 +547,68 @@ function deleteUnitAthlete(athleteId) {
   doDelete()
 }
 
-function mockUploadUnitAvatar() {
-  unitEditForm.avatar = '已上传单位头像'
-  showToast('单位头像上传成功（模拟）', 'success')
+function openUnitLogoUpload() {
+  unitLogoInput.value?.click()
 }
 
-function mockUploadUnitMemberAvatar() {
-  unitMemberForm.avatar = '已上传成员头像'
-  showToast('成员头像上传成功（模拟）', 'success')
+async function handleUnitLogoChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', 'units')
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    unitEditForm.logoUrl = response.data.url
+    showToast('单位头像上传成功', 'success')
+  } catch (error) {
+    console.error('单位头像上传失败:', error)
+    showToast(error.message || '单位头像上传失败', 'error')
+  } finally {
+    event.target.value = ''
+  }
+}
+
+function openUnitMemberPhotoUpload() {
+  unitMemberPhotoInput.value?.click()
+}
+
+function openUnitAthletePhotoUpload() {
+  unitAthletePhotoInput.value?.click()
+}
+
+async function uploadScopedImage(event, scope, onSuccess, successMessage) {
+  const file = event.target.files?.[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('scope', scope)
+
+  try {
+    const response = await fileApi.uploadImage(formData)
+    onSuccess(response.data.url)
+    showToast(successMessage, 'success')
+  } catch (error) {
+    console.error(`${successMessage}失败:`, error)
+    showToast(error.message || `${successMessage}失败`, 'error')
+  } finally {
+    event.target.value = ''
+  }
+}
+
+function handleUnitMemberPhotoChange(event) {
+  uploadScopedImage(event, 'coaches', (url) => {
+    unitMemberForm.photoUrl = url
+  }, '成员头像上传成功')
+}
+
+function handleUnitAthletePhotoChange(event) {
+  uploadScopedImage(event, 'athletes', (url) => {
+    unitAthleteForm.photoUrl = url
+  }, '运动员头像上传成功')
 }
 
 async function deleteUnit(id, name) {
@@ -755,8 +823,18 @@ async function auditUnitCreateRequest(item, status) {
 
         <section class="unit-logo-section add-unit-logo">
           <h4>单位头像</h4>
-          <div class="unit-logo-box">{{ unitEditForm.avatar || 'image' }}</div>
-          <button class="btn btn-primary" type="button" @click="mockUploadUnitAvatar">上传</button>
+          <div class="unit-logo-box">
+            <img v-if="unitEditForm.logoUrl" :src="unitEditForm.logoUrl" alt="单位头像" />
+            <span v-else>image</span>
+          </div>
+          <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">上传</button>
+          <input
+            ref="unitLogoInput"
+            class="hidden-file-input"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="handleUnitLogoChange"
+          />
         </section>
 
         <section class="unit-member-block">
@@ -817,8 +895,18 @@ async function auditUnitCreateRequest(item, status) {
             <p class="meta-value">{{ unitEditForm.name }}</p>
 
             <p class="meta-label">队员头像:</p>
-            <div class="member-avatar-box">{{ unitMemberForm.avatar || 'image' }}</div>
-            <button class="btn btn-primary" type="button" @click="mockUploadUnitMemberAvatar">上传</button>
+            <button class="member-avatar-box" type="button" @click="openUnitMemberPhotoUpload">
+              <img v-if="unitMemberForm.photoUrl" :src="unitMemberForm.photoUrl" alt="成员头像" />
+              <span v-else>image</span>
+            </button>
+            <button class="btn btn-primary" type="button" @click="openUnitMemberPhotoUpload">上传</button>
+            <input
+              ref="unitMemberPhotoInput"
+              class="hidden-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              @change="handleUnitMemberPhotoChange"
+            />
           </div>
 
           <div class="unit-member-right">
@@ -855,6 +943,19 @@ async function auditUnitCreateRequest(item, status) {
           <div class="unit-member-left">
             <p class="meta-label">单位名称:</p>
             <p class="meta-value">{{ unitEditForm.name }}</p>
+            <p class="meta-label">运动员头像:</p>
+            <button class="member-avatar-box" type="button" @click="openUnitAthletePhotoUpload">
+              <img v-if="unitAthleteForm.photoUrl" :src="unitAthleteForm.photoUrl" alt="运动员头像" />
+              <span v-else>image</span>
+            </button>
+            <button class="btn btn-primary" type="button" @click="openUnitAthletePhotoUpload">上传</button>
+            <input
+              ref="unitAthletePhotoInput"
+              class="hidden-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              @change="handleUnitAthletePhotoChange"
+            />
           </div>
 
           <div class="unit-member-right">
@@ -934,7 +1035,9 @@ async function auditUnitCreateRequest(item, status) {
 .unit-detail-form-grid input, .unit-detail-form-grid select { height: 40px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.72rem; }
 .add-unit-logo { padding: 0.4rem 1.2rem 1rem; display: grid; gap: 0.5rem; width: 250px; }
 .add-unit-logo h4 { margin: 0; color: #111827; }
-.unit-logo-box { height: 120px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; }
+.unit-logo-box { height: 120px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; overflow: hidden; }
+.unit-logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hidden-file-input { display: none; }
 .unit-member-block { margin: 0.2rem 1.2rem; border-top: 1px solid #e5e7eb; padding-top: 0.9rem; }
 .unit-member-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.8rem; }
 .unit-member-head h4 { margin: 0; color: #111827; }
@@ -948,7 +1051,8 @@ async function auditUnitCreateRequest(item, status) {
 .unit-member-left { display: grid; align-content: start; gap: 0.65rem; }
 .meta-label { margin: 0; color: #111827; font-size: 1.05rem; }
 .meta-value { margin: 0; color: #111827; font-size: 2rem; font-weight: 600; }
-.member-avatar-box { width: 170px; height: 130px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; }
+.member-avatar-box { width: 170px; height: 130px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; cursor: pointer; overflow: hidden; padding: 0; }
+.member-avatar-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .unit-member-right { display: grid; gap: 0.75rem; }
 .unit-member-right label { display: grid; gap: 0.34rem; }
 .unit-member-right span { color: #111827; font-size: 0.92rem; }

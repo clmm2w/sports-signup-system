@@ -6,3 +6,6 @@ __pycache__/
 deploy/
 frontend-dist*.tar.gz
 *.jar
+
+# Local browser automation state
+.playwright-*/

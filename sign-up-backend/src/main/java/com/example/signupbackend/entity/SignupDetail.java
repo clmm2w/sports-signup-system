@@ -14,6 +14,7 @@ public class SignupDetail {
     private String signupType;
     private String participantName;
     private String participantNumber;
+    private String photoUrl;
     private Long contestGroupId;
     private String item;
     private String athleteNumber;

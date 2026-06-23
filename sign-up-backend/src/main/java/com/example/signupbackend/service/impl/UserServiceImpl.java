@@ -214,6 +214,7 @@ public class UserServiceImpl implements UserService {
         user.setIdCard(blankToNull(nextIdCard));
         user.setGender(blankToNull(nextIdCard) == null ? user.getGender() : IdCardUtils.gender(nextIdCard));
         user.setBirthdate(blankToNull(nextIdCard) == null ? user.getBirthdate() : IdCardUtils.birthdate(nextIdCard));
+        user.setAvatarUrl(blankToDefault(payload == null ? null : payload.getAvatarUrl(), user.getAvatarUrl()));
         if (oldIdCard != null && oldIdCard.equals(user.getUsername()) && user.getIdCard() != null && !oldIdCard.equals(user.getIdCard())) {
             User usernameOwner = userMapper.findByUsername(user.getIdCard());
             if (usernameOwner != null && !Objects.equals(usernameOwner.getId(), user.getId())) {

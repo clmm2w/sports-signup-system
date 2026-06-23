@@ -102,7 +102,8 @@ async function updateUnit(payload) {
       contactPerson: payload.contactPerson,
       contactPhone: payload.contactPhone,
       area: payload.area,
-      address: payload.address
+      address: payload.address,
+      logoUrl: payload.logoUrl
     }
     const response = await unitApi.update(unitData)
 

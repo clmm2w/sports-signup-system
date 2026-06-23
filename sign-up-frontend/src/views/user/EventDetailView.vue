@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, signupDetailApi, signupCoachApi, signupIntentionApi, eventUnitParticipationApi } from '../../utils/api'
+import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, signupDetailApi, signupCoachApi, athleteApi, eventUnitParticipationApi } from '../../utils/api'
 import { useAuth } from '../../composables/useAuth'
 import { getBirthdateForAgeGroup, getIdCardError } from '../../utils/idCard'
 import { buildContestDisplayGroups } from '../../utils/projectCatalog'
@@ -15,6 +15,7 @@ const eventData = ref(null)
 const contestGroups = ref([])
 const loading = ref(false)
 const events = ref([])
+const eventParticipation = ref(null)
 
 async function loadEventData(eventId) {
   loading.value = true
@@ -46,6 +47,7 @@ onMounted(async () => {
     const listResponse = await eventApi.getList()
     events.value = listResponse.data
     await loadEventData(selectedId.value)
+    await loadParticipationStatus()
   } catch (error) {
     console.error('初始化失败:', error)
   }
@@ -53,6 +55,7 @@ onMounted(async () => {
 
 watch(selectedId, async (newId) => {
   await loadEventData(newId)
+  await loadParticipationStatus()
 });
 
 const isInSignupPeriod = computed(() => {
@@ -69,6 +72,79 @@ const isInSignupPeriod = computed(() => {
 
 const canSignup = computed(() => {
   return isInSignupPeriod.value && eventData.value?.auditStatus === 'approved' && eventData.value?.status === 'open';
+});
+
+const canConfirmParticipation = computed(() => {
+  if (!eventData.value || eventData.value.auditStatus !== 'approved') return false
+  if (!eventData.value.signupEnd) return true
+  return new Date() <= new Date(eventData.value.signupEnd)
+})
+
+const currentUnit = computed(() => currentUser.value?.unit || null)
+
+const isUnitAdmin = computed(() => {
+  const user = currentUser.value
+  return user?.role === 'user' && user?.unitId && (user.userType === 'unit_admin' || !user.userType)
+})
+
+const participationStatus = computed(() => eventParticipation.value?.status || 'none')
+
+const isParticipationConfirmed = computed(() => participationStatus.value === 'confirmed')
+
+const participationButtonText = computed(() => {
+  if (isParticipationConfirmed.value) return '已确认参加'
+  if (participationStatus.value === 'cancelled') return '重新确认参加'
+  return '确认参加'
+})
+
+async function loadParticipationStatus() {
+  eventParticipation.value = null
+  if (!selectedId.value || !isUnitAdmin.value || !currentUnit.value?.id) return
+
+  try {
+    const response = await eventUnitParticipationApi.getMyUnit()
+    eventParticipation.value = (response.data || []).find(item =>
+      Number(item.eventId) === Number(selectedId.value)
+    ) || null
+  } catch (error) {
+    console.error('加载参赛确认状态失败:', error)
+  }
+}
+
+async function confirmCurrentParticipation() {
+  if (!isAuthenticated.value) {
+    router.push('/login')
+    return
+  }
+
+  if (!isUnitAdmin.value || !currentUnit.value?.id) {
+    alert('只有单位管理员可以确认参加赛事')
+    return
+  }
+
+  if (!canConfirmParticipation.value) {
+    alert('当前赛事暂不能确认参加')
+    return
+  }
+
+  loading.value = true
+  try {
+    const response = await eventUnitParticipationApi.confirm({
+      eventId: Number(selectedId.value),
+      unitId: Number(currentUnit.value.id)
+    })
+    eventParticipation.value = response.data
+    alert('已确认参加赛事')
+  } catch (error) {
+    console.error('确认参赛失败:', error)
+    alert(error?.message || '确认参赛失败，请稍后再试')
+  } finally {
+    loading.value = false
+  }
+}
+
+watch(currentUser, () => {
+  loadParticipationStatus()
 });
 
 
@@ -725,8 +801,14 @@ async function loadExistingSignupItems() {
             name: athlete.name,
             gender: athlete.gender,
             idCard: athlete.idCard,
-            phone: athlete.phone
+            phone: athlete.phone,
+            photoUrl: athlete.photoUrl || ''
           }))
+      members.forEach(member => {
+        if (!member.photoUrl) {
+          member.photoUrl = getAthleteById(member.athleteId)?.photoUrl || ''
+        }
+      })
       const group = signupContestGroups.value.find(item => Number(item.id) === Number(detail.contestGroupId))
       return {
         id: `existing-${detail.id}`,
@@ -779,16 +861,14 @@ async function loadTeamMembersForUnit(unitId) {
 
 async function loadAthletesForUnit(unitId) {
   try {
-    const res = await signupIntentionApi.getEligibleAthletes({
-      eventId: selectedId.value,
-      unitId
-    })
+    const res = await athleteApi.getList({ unitId })
     athletes.value = (res.data || []).map(item => ({
-      id: item.athleteId,
-      name: item.athleteName || item.participantName,
-      gender: item.athleteGender || '',
-      idCard: item.athleteIdCard || '',
-      phone: item.athletePhone || ''
+      id: item.id,
+      name: item.name || '',
+      gender: item.gender || '',
+      idCard: item.idCard || '',
+      phone: item.phone || '',
+      photoUrl: item.photoUrl || ''
     }))
   } catch (error) {
     console.error('加载报名候选运动员失败:', error)
@@ -822,12 +902,9 @@ async function openSignup() {
   selectedUnit.value = currentUser.value.unit
 
   try {
-    const participationRes = await eventUnitParticipationApi.getMyUnit()
-    const confirmed = (participationRes.data || []).some(item =>
-      Number(item.eventId) === Number(selectedId.value) && item.status === 'confirmed'
-    )
-    if (!confirmed) {
-      alert('本单位尚未确认参加该赛事，请先到单位详情页完成赛事确认')
+    await loadParticipationStatus()
+    if (!isParticipationConfirmed.value) {
+      alert('本单位尚未确认参加该赛事，请先点击报名按钮旁的“确认参加”')
       return
     }
   } catch (error) {
@@ -1073,7 +1150,10 @@ async function submitSignup() {
       </header>
 
       <section class="hero-card glass">
-        <div class="hero-logo" aria-hidden="true">赛事图</div>
+        <div class="hero-logo" aria-hidden="true">
+          <img v-if="eventData?.coverUrl" :src="eventData.coverUrl" alt="" />
+          <span v-else>赛事图</span>
+        </div>
         <h2>{{ eventData?.name }}</h2>
         <div class="hero-meta">
           <span>◴ 开赛时间：{{ eventData?.date }}</span>
@@ -1081,6 +1161,16 @@ async function submitSignup() {
         </div>
 
         <div class="hero-actions">
+          <button
+            v-if="isUnitAdmin"
+            type="button"
+            class="participation-btn"
+            :class="{ confirmed: isParticipationConfirmed, disabled: isParticipationConfirmed || !canConfirmParticipation || loading }"
+            :disabled="isParticipationConfirmed || !canConfirmParticipation || loading"
+            @click="confirmCurrentParticipation"
+          >
+            {{ participationButtonText }}
+          </button>
           <button 
             type="button" 
             class="signup-btn" 
@@ -1231,6 +1321,10 @@ async function submitSignup() {
               </div>
               <div class="member-list">
                 <div v-for="coach in headCoaches" :key="coach.id" class="member-item">
+                  <div class="roster-avatar">
+                    <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                    <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
+                  </div>
                   <div class="member-name">{{ coach.name }}</div>
                   <input type="checkbox" :checked="coach.checked" @change="toggleHeadCoach(coach)" />
                 </div>
@@ -1244,6 +1338,10 @@ async function submitSignup() {
               </div>
               <div class="member-list">
                 <div v-for="leader in leaders" :key="leader.id" class="member-item">
+                  <div class="roster-avatar">
+                    <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                    <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
+                  </div>
                   <div class="member-name">{{ leader.name }}</div>
                   <input type="checkbox" :checked="leader.checked" @change="toggleLeader(leader)" />
                 </div>
@@ -1257,6 +1355,10 @@ async function submitSignup() {
               </div>
               <div class="member-list">
                 <div v-for="staffMember in staff" :key="staffMember.id" class="member-item">
+                  <div class="roster-avatar">
+                    <img v-if="staffMember.photoUrl" :src="staffMember.photoUrl" alt="" />
+                    <span v-else>{{ (staffMember.name || '工').slice(0, 1) }}</span>
+                  </div>
                   <div class="member-name">{{ staffMember.name }}</div>
                   <input type="checkbox" :checked="staffMember.checked" @change="toggleStaff(staffMember)" />
                 </div>
@@ -1269,7 +1371,7 @@ async function submitSignup() {
             <div class="event-athlete-head">
               <div>
                 <h3>选择参赛运动员</h3>
-                <p>这里只显示已提交并通过报名意向的运动员，下一步为他们选择具体项目。</p>
+                <p>测试阶段显示本单位全部运动员，下一步为他们选择具体项目。</p>
               </div>
               <div class="event-athlete-count">已选择 {{ selectedEventAthleteIds.length }} 人</div>
             </div>
@@ -1294,7 +1396,7 @@ async function submitSignup() {
                       @change="toggleAllFilteredEventAthletes"
                     />
                   </label>
-                  <span>姓名</span>
+                  <span>运动员</span>
                   <span>性别</span>
                   <span>身份证/手机号</span>
                   <span>状态</span>
@@ -1313,7 +1415,13 @@ async function submitSignup() {
                       @change="toggleEventAthlete(athlete.id)"
                     />
                   </span>
-                  <strong>{{ athlete.name || '未填写姓名' }}</strong>
+                  <span class="athlete-identity">
+                    <span class="roster-avatar athlete">
+                      <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                      <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
+                    </span>
+                    <strong>{{ athlete.name || '未填写姓名' }}</strong>
+                  </span>
                   <span>{{ athlete.gender || '未知' }}</span>
                   <span>{{ athlete.idCard || '未填写身份证' }}<small v-if="athlete.phone"> · {{ athlete.phone }}</small></span>
                   <span class="status-pill">
@@ -1322,7 +1430,7 @@ async function submitSignup() {
                 </label>
               </div>
               <div v-if="filteredEventAthletes.length === 0" class="empty-state">
-                <p>暂无已通过报名意向的运动员</p>
+                <p>暂无本单位运动员</p>
               </div>
             </div>
           </div>
@@ -1360,6 +1468,10 @@ async function submitSignup() {
                     :class="{ selected: isAthleteInDraft(athlete.id), used: isAthleteInSignupItems(athlete.id), missing: isAthleteInfoMissing(athlete) }"
                     @click="toggleDraftMember(athlete.id)"
                   >
+                    <span class="roster-avatar athlete">
+                      <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                      <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
+                    </span>
                     <span class="athlete-pool-main">
                       <strong>{{ athlete.name || '未填写姓名' }}</strong>
                       <small>{{ athlete.gender || '未知性别' }} · {{ athlete.idCard || '未填写身份证' }}</small>
@@ -1494,7 +1606,15 @@ async function submitSignup() {
                         <span>{{ getSignupTypeLabel(item.signupType) }}</span>
                         <strong>{{ item.participantName }}</strong>
                       </div>
-                      <div class="item-subtitle">{{ item.members.map(member => member.name).join('、') }}</div>
+                      <div class="item-subtitle with-avatars">
+                        <span v-for="member in item.members" :key="member.athleteId || member.name" class="mini-member">
+                          <span class="roster-avatar mini">
+                            <img v-if="member.photoUrl" :src="member.photoUrl" alt="" />
+                            <span v-else>{{ (member.name || '运').slice(0, 1) }}</span>
+                          </span>
+                          <span>{{ member.name }}</span>
+                        </span>
+                      </div>
                       <div class="item-meta">{{ item.contestName }} · {{ item.groupName }} · {{ item.item }}</div>
                     </div>
                     <div class="item-state">
@@ -1511,15 +1631,27 @@ async function submitSignup() {
             <h3>带队成员</h3>
             <div class="selected-members">
               <div v-for="coach in headCoaches.filter(c => c.checked)" :key="coach.id" class="selected-member">
-                {{ coach.name }}
+                <span class="roster-avatar compact">
+                  <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                  <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
+                </span>
+                <span>{{ coach.name }}</span>
                 <span class="member-role">教练</span>
               </div>
               <div v-for="leader in leaders.filter(l => l.checked)" :key="leader.id" class="selected-member">
-                {{ leader.name }}
+                <span class="roster-avatar compact">
+                  <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                  <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
+                </span>
+                <span>{{ leader.name }}</span>
                 <span class="member-role">领队</span>
               </div>
               <div v-for="staffMember in staff.filter(s => s.checked)" :key="staffMember.id" class="selected-member">
-                {{ staffMember.name }}
+                <span class="roster-avatar compact">
+                  <img v-if="staffMember.photoUrl" :src="staffMember.photoUrl" alt="" />
+                  <span v-else>{{ (staffMember.name || '工').slice(0, 1) }}</span>
+                </span>
+                <span>{{ staffMember.name }}</span>
                 <span class="member-role">工作人员</span>
               </div>
               <div v-if="!headCoaches.filter(c => c.checked).length && !leaders.filter(l => l.checked).length && !staff.filter(s => s.checked).length" class="empty-tip">
@@ -1537,7 +1669,15 @@ async function submitSignup() {
                   </div>
                   <span class="number-preview">{{ getNumberLabel(group.signupType) }}：{{ group.participantNumber }}</span>
                 </div>
-                <div class="member-line">{{ group.members.map(member => `${member.name}(${member.gender || '-'})`).join('、') }}</div>
+                <div class="member-line with-avatars">
+                  <span v-for="member in group.members" :key="member.athleteId || member.name" class="mini-member">
+                    <span class="roster-avatar mini">
+                      <img v-if="member.photoUrl" :src="member.photoUrl" alt="" />
+                      <span v-else>{{ (member.name || '运').slice(0, 1) }}</span>
+                    </span>
+                    <span>{{ member.name }}({{ member.gender || '-' }})</span>
+                  </span>
+                </div>
                 <div class="confirm-item-grid">
                   <div v-for="item in group.items" :key="item.id" class="confirm-item-row">
                     <span>{{ item.contestName }}</span>
@@ -1674,6 +1814,14 @@ async function submitSignup() {
   color: #c2410c;
   display: grid;
   place-items: center;
+  overflow: hidden;
+}
+
+.hero-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .hero-card h2 {
@@ -1863,6 +2011,41 @@ async function submitSignup() {
 }
 
 .signup-btn.disabled:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.participation-btn {
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  border-radius: 12px;
+  padding: 0.6rem 1.2rem;
+  background: rgba(239, 246, 255, 0.96);
+  color: #1d4ed8;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+
+.participation-btn:hover {
+  background: #dbeafe;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.16);
+}
+
+.participation-btn.confirmed {
+  border-color: rgba(22, 163, 74, 0.28);
+  background: rgba(240, 253, 244, 0.96);
+  color: #15803d;
+}
+
+.participation-btn.disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+  transform: none;
+  box-shadow: none;
+}
+
+.participation-btn.disabled:hover {
   transform: none;
   box-shadow: none;
 }
@@ -2153,6 +2336,44 @@ async function submitSignup() {
   gap: 0.5rem;
 }
 
+.roster-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, #fff2e8, #fff8f2);
+  color: #c2410c;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: 0 0 auto;
+  font-weight: 800;
+}
+
+.roster-avatar.athlete {
+  border-radius: 50%;
+}
+
+.roster-avatar.compact {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  font-size: 0.85rem;
+}
+
+.roster-avatar.mini {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 0.72rem;
+}
+
+.roster-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
 .member-name {
   font-weight: 600;
   color: #111827;
@@ -2227,7 +2448,7 @@ async function submitSignup() {
 .event-athlete-table-head,
 .event-athlete-row {
   display: grid;
-  grid-template-columns: 56px 1.1fr 0.55fr 1.7fr 120px;
+  grid-template-columns: 56px minmax(150px, 1.2fr) 0.55fr 1.6fr 120px;
   gap: 0.8rem;
   align-items: center;
   padding: 0.75rem 0.9rem;
@@ -2263,6 +2484,14 @@ async function submitSignup() {
 .event-athlete-row span {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.athlete-identity,
+.mini-member {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
 }
 
 .event-athlete-row .status-pill {
@@ -2393,7 +2622,7 @@ async function submitSignup() {
   border-radius: 10px;
   background: #fff;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.7rem;
   align-items: center;
   text-align: left;
@@ -2433,6 +2662,14 @@ async function submitSignup() {
   color: #64748b;
   font-size: 0.86rem;
   overflow-wrap: anywhere;
+}
+
+.item-subtitle.with-avatars,
+.member-line.with-avatars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.7rem;
+  align-items: center;
 }
 
 .status-pill,
@@ -2940,9 +3177,9 @@ async function submitSignup() {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 0.3rem;
+  gap: 0.45rem;
 }
 
 .member-role {

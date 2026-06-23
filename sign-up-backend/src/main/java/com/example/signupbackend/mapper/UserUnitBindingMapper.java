@@ -8,7 +8,7 @@ import java.util.List;
 @Mapper
 public interface UserUnitBindingMapper {
     String SELECT_WITH_JOIN = "SELECT b.*, u.name AS unit_name, a.name AS athlete_name, a.gender AS athlete_gender, " +
-            "a.id_card AS athlete_id_card, a.phone AS athlete_phone FROM user_unit_binding b " +
+            "a.id_card AS athlete_id_card, a.phone AS athlete_phone, a.photo_url AS athlete_photo_url FROM user_unit_binding b " +
             "LEFT JOIN unit u ON u.id = b.unit_id " +
             "LEFT JOIN athlete a ON a.id = b.athlete_id ";
 

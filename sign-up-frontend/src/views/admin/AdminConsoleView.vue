@@ -201,7 +201,10 @@ function openProfile() {
         </div>
         <div class="admin-menu">
           <button type="button" class="admin-trigger" aria-haspopup="menu">
-            <span class="avatar-icon">👤</span>
+            <span class="avatar-icon">
+              <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
+              <span v-else>👤</span>
+            </span>
             <span>{{ currentUser?.nickname || currentUser?.username || 'admin' }}</span>
           </button>
           <div class="admin-dropdown">
@@ -423,6 +426,15 @@ function openProfile() {
   display: grid;
   place-items: center;
   font-size: 0.82rem;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.avatar-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .admin-dropdown {
