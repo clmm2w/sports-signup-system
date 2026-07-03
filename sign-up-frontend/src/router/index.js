@@ -5,7 +5,16 @@ import LoginView from '../views/user/LoginView.vue'
 import EventDetailView from '../views/user/EventDetailView.vue'
 import ProfileView from '../views/user/ProfileView.vue'
 import UnitDetailView from '../views/user/UnitDetailView.vue'
+import BadgeVerifyView from '../views/user/BadgeVerifyView.vue'
 import AdminConsoleView from '../views/admin/AdminConsoleView.vue'
+import {
+  getRoleHomePath,
+  isAllowedWebUser,
+  isBackofficeUser,
+  isOrganizerRoute,
+  isRegistrationRoute,
+  isUnitAdminUser,
+} from '../utils/authNavigation'
 
 const router = createRouter({
   history: createWebHistory(),
@@ -13,11 +22,11 @@ const router = createRouter({
     { path: '/', name: 'home', component: HomeView },
     { path: '/login', name: 'login', component: LoginView },
     { path: '/events/:eventId', name: 'event-detail', component: EventDetailView },
+    { path: '/badge-verify', name: 'badge-verify', component: BadgeVerifyView },
     { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
-    { path: '/unit-detail', name: 'unit-detail', component: UnitDetailView, meta: { requiresAuth: true } },
+    { path: '/unit-detail', name: 'unit-detail', component: UnitDetailView, meta: { requiresAuth: true, requiresUnitAdmin: true } },
     {
       path: '/admin',
-      name: 'admin',
       component: AdminConsoleView,
       meta: { requiresAuth: true, requiresBackoffice: true },
       children: [
@@ -51,7 +60,11 @@ const router = createRouter({
   ],
 })
 
-const adminOnlyRoutes = ['user', 'unit', 'audit-event', 'event', 'event-home', 'group', 'level', 'account', 'system-config', 'single-signup', 'signup-audit', 'athlete', 'team']
+function clearAuthCache() {
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+  localStorage.removeItem('boyue_auth_user')
+}
 
 // 路由守卫
 router.beforeEach((to) => {
@@ -63,33 +76,88 @@ router.beforeEach((to) => {
     user = null
   }
 
+  if (!user) {
+    if (!to.meta.requiresAuth && !to.meta.requiresBackoffice) {
+      return true
+    }
+    return {
+      path: '/login',
+      query: { redirect: to.fullPath },
+      replace: true,
+    }
+  }
+
+  if (!isAllowedWebUser(user)) {
+    clearAuthCache()
+    if (!to.meta.requiresAuth && !to.meta.requiresBackoffice) {
+      return true
+    }
+    return {
+      path: '/login',
+      query: { redirect: to.fullPath },
+      replace: true,
+    }
+  }
+
+  if (to.name === 'login') {
+    return {
+      path: getRoleHomePath(user),
+      replace: true,
+    }
+  }
+
+  if (isBackofficeUser(user) && isRegistrationRoute(to)) {
+    return {
+      path: getRoleHomePath(user),
+      replace: true,
+    }
+  }
+
   if (!to.meta.requiresAuth && !to.meta.requiresBackoffice) {
     return true
   }
 
-  if (!user) {
+  if (to.meta.requiresAuth && !isAllowedWebUser(user)) {
+    clearAuthCache()
     return {
       path: '/login',
       query: { redirect: to.fullPath },
+      replace: true,
     }
   }
 
   if (to.meta.requiresBackoffice && user.role !== 'admin' && user.role !== 'organizer') {
     return {
-      path: '/login',
-      query: { redirect: to.fullPath },
+      path: getRoleHomePath(user),
+      replace: true,
+    }
+  }
+
+  if (to.meta.requiresUnitAdmin && !isUnitAdminUser(user)) {
+    return {
+      path: getRoleHomePath(user),
+      replace: true,
     }
   }
 
   if (to.meta.role === 'organizer' && user.role !== 'organizer') {
     return {
-      path: '/admin/event-home',
+      path: getRoleHomePath(user),
+      replace: true,
     }
   }
 
-  if (user.role === 'organizer' && adminOnlyRoutes.some(r => to.path.includes(r) && !to.path.includes('org-'))) {
+  if (to.path === '/admin' || to.path === '/admin/') {
     return {
-      path: '/admin/org-dashboard',
+      path: getRoleHomePath(user),
+      replace: true,
+    }
+  }
+
+  if (user.role === 'organizer' && to.path.startsWith('/admin') && !isOrganizerRoute(to)) {
+    return {
+      path: getRoleHomePath(user),
+      replace: true,
     }
   }
 

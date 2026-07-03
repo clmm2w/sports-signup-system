@@ -61,6 +61,7 @@ api.interceptors.response.use(
 export const userApi = {
   login: (data) => api.post('/user/login', data),
   register: (data) => api.post('/user/register', data),
+  registerUnitApplicant: (data) => api.post('/user/register-unit-applicant', data),
   getList: () => api.get('/user/list'),
   getDetail: (id) => api.get(`/user/detail/${id}`),
   create: (data) => api.post('/user/create', data),
@@ -118,6 +119,13 @@ export const signupApi = {
   rejectBatch: (ids) => api.put('/signup/reject-batch', ids),
   audit: (id, status) => api.put(`/signup/audit/${id}`, { status }),
   getFullInfoByEventId: (eventId) => api.get(`/signup/full-info/${eventId}`)
+}
+
+export const badgeApi = {
+  exportBadges: (data) => api.post('/badges/export', data, {
+    responseType: 'blob'
+  }),
+  verify: (token) => api.get('/badges/verify', { params: { token } })
 }
 
 export const signupDetailApi = {

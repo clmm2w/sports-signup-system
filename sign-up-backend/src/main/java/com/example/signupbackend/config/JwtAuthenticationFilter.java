@@ -25,7 +25,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final List<String> WHITE_LIST = List.of(
             "/api/user/login",
-            "/api/user/register"
+            "/api/user/register",
+            "/api/user/register-unit-applicant"
     );
 
     private static final List<String> PUBLIC_GET_EXACT_PATHS = List.of(
@@ -34,7 +35,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             "/api/contest/list",
             "/api/contest-group/list",
             "/api/contest-group-item/list",
-            "/api/unit/search"
+            "/api/unit/search",
+            "/api/badges/verify"
     );
 
     private static final List<String> PUBLIC_GET_PREFIX_PATHS = List.of(

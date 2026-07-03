@@ -21,7 +21,11 @@ public final class ProjectCatalog {
             new ProjectCatalogItem(7, "空手道", List.of("individual")),
             new ProjectCatalogItem(8, "跆拳道品势(个人)", List.of("individual")),
             new ProjectCatalogItem(9, "跆拳道竞技(团体)", List.of("team")),
-            new ProjectCatalogItem(10, "混双", List.of("mixed"))
+            new ProjectCatalogItem(10, "混双", List.of("mixed")),
+            new ProjectCatalogItem(11, "跆拳道品势(团体)", List.of("team")),
+            new ProjectCatalogItem(12, "跆拳道击破", List.of("individual")),
+            new ProjectCatalogItem(13, "跆拳道幼儿体适能", List.of("individual")),
+            new ProjectCatalogItem(14, "跆拳道舞", List.of("team"))
     );
 
     private static final Map<Integer, ProjectCatalogItem> BY_CODE = ITEMS.stream()
@@ -51,7 +55,7 @@ public final class ProjectCatalog {
     public static ProjectCatalogItem requireByCode(Integer code) {
         ProjectCatalogItem item = BY_CODE.get(code);
         if (item == null) {
-            throw new IllegalArgumentException("项目编号必须在 0-10 范围内");
+            throw new IllegalArgumentException("项目编号必须在 " + minCode() + "-" + maxCode() + " 范围内");
         }
         return item;
     }
@@ -83,5 +87,13 @@ public final class ProjectCatalog {
                 .replace("（", "(")
                 .replace("）", ")")
                 .replaceAll("\\s+", "");
+    }
+
+    private static int minCode() {
+        return ITEMS.stream().mapToInt(ProjectCatalogItem::getCode).min().orElse(0);
+    }
+
+    private static int maxCode() {
+        return ITEMS.stream().mapToInt(ProjectCatalogItem::getCode).max().orElse(0);
     }
 }

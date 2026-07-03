@@ -4,8 +4,12 @@ __pycache__/
 
 # Local build/deployment artifacts
 deploy/
+output/
 frontend-dist*.tar.gz
 *.jar
+.env
+.env.*
+!.env.example
 
 # Local browser automation state
 .playwright-*/

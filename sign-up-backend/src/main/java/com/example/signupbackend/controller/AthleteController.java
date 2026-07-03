@@ -118,10 +118,8 @@ public class AthleteController {
         if (canReadAllUnits(currentUser)) {
             return requestedUnitId;
         }
+        requireUnitAdmin(currentUser);
         Long ownUnitId = currentUser.getUnitId();
-        if (ownUnitId == null) {
-            throw new SecurityException("当前账号未绑定单位");
-        }
         if (requestedUnitId != null && !ownUnitId.equals(requestedUnitId)) {
             throw new SecurityException("无权查看其他单位运动员");
         }
@@ -132,6 +130,7 @@ public class AthleteController {
         if (canReadAllUnits(currentUser)) {
             return;
         }
+        requireUnitAdmin(currentUser);
         if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
             throw new SecurityException("无权查看该运动员");
         }
@@ -141,6 +140,7 @@ public class AthleteController {
         if ("admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole())) {
             return;
         }
+        requireUnitAdmin(currentUser);
         if (unitId == null || currentUser.getUnitId() == null || !currentUser.getUnitId().equals(unitId)) {
             throw new SecurityException("无权维护其他单位运动员");
         }
@@ -148,5 +148,13 @@ public class AthleteController {
 
     private boolean canReadAllUnits(User currentUser) {
         return "admin".equals(currentUser.getRole()) || "organizer".equals(currentUser.getRole());
+    }
+
+    private void requireUnitAdmin(User currentUser) {
+        if (!"user".equals(currentUser.getRole())
+                || currentUser.getUnitId() == null
+                || (currentUser.getUserType() != null && !"unit_admin".equals(currentUser.getUserType()))) {
+            throw new SecurityException("无权访问单位运动员管理");
+        }
     }
 }

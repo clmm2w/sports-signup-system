@@ -1,11 +1,13 @@
 package com.example.signupbackend.controller;
 
+import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.Signup;
 import com.example.signupbackend.entity.SignupBriefInfoVO;
 import com.example.signupbackend.entity.SignupFullInfoVO;
 import com.example.signupbackend.entity.SignupSubmissionRequest;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.SignupService;
+import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.JwtUtils;
@@ -23,6 +25,9 @@ import java.util.Objects;
 public class SignupController {
     @Autowired
     private SignupService signupService;
+
+    @Autowired
+    private EventService eventService;
 
     @Autowired
     private UserService userService;
@@ -197,9 +202,35 @@ public class SignupController {
     }
     
     @GetMapping("/full-info/{eventId}")
-    public Response<List<SignupFullInfoVO>> getFullInfosByEventId(@PathVariable Long eventId) {
+    public Response<List<SignupFullInfoVO>> getFullInfosByEventId(@RequestHeader(value = "Authorization", required = false) String token,
+                                                                   @PathVariable Long eventId) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            return Response.error(401, "请先登录");
+        }
+
+        Event event = eventService.findById(eventId);
+        if (event == null) {
+            return Response.error(404, "赛事不存在");
+        }
+
         List<SignupFullInfoVO> infos = signupService.getFullInfosByEventId(eventId);
-        return Response.success(infos);
+        if ("admin".equals(currentUser.getRole())) {
+            return Response.success(infos);
+        }
+        if ("organizer".equals(currentUser.getRole())) {
+            if (Objects.equals(event.getOrganizerId(), currentUser.getId()) || Objects.equals(event.getCreatorId(), currentUser.getId())) {
+                return Response.success(infos);
+            }
+            return Response.error(403, "无权查看该赛事报名信息");
+        }
+        if (isUnitAdmin(currentUser)) {
+            List<SignupFullInfoVO> scopedInfos = infos.stream()
+                    .filter(info -> Objects.equals(info.getUnitId(), currentUser.getUnitId()))
+                    .toList();
+            return Response.success(scopedInfos);
+        }
+        return Response.error(403, "无权限");
     }
 
     @GetMapping("/brief-info/{eventId}")
@@ -243,7 +274,14 @@ public class SignupController {
         if (user == null || user.getEnabled() == null || user.getEnabled() != 1 || signup == null) {
             return false;
         }
-        return "user".equals(user.getRole()) && Objects.equals(user.getUnitId(), signup.getUnitId());
+        return isUnitAdmin(user) && Objects.equals(user.getUnitId(), signup.getUnitId());
+    }
+
+    private boolean isUnitAdmin(User user) {
+        return user != null
+                && "user".equals(user.getRole())
+                && user.getUnitId() != null
+                && (user.getUserType() == null || "unit_admin".equals(user.getUserType()));
     }
 
     private boolean isValidExternalApiToken(String apiToken) {

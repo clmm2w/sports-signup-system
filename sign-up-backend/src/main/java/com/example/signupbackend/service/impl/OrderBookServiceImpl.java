@@ -1,11 +1,14 @@
 package com.example.signupbackend.service.impl;
 
+import com.example.signupbackend.entity.Contest;
 import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.ParticipantMemberInfo;
 import com.example.signupbackend.entity.SignupFullInfoVO;
+import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.SignupService;
+import com.example.signupbackend.utils.IdCardUtils;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -13,14 +16,21 @@ import com.lowagie.text.Font;
 import com.lowagie.text.PageSize;
 import com.lowagie.text.Paragraph;
 import com.lowagie.text.Phrase;
+import com.lowagie.text.Rectangle;
 import com.lowagie.text.pdf.BaseFont;
+import com.lowagie.text.pdf.ColumnText;
+import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
+import com.lowagie.text.pdf.PdfPageEventHelper;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
+import org.apache.poi.wp.usermodel.HeaderFooterType;
 import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
 import org.apache.poi.xwpf.usermodel.BreakType;
 import org.apache.poi.xwpf.usermodel.TableWidthType;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFFooter;
+import org.apache.poi.xwpf.usermodel.XWPFHeader;
 import org.apache.poi.xwpf.usermodel.XWPFParagraph;
 import org.apache.poi.xwpf.usermodel.XWPFRun;
 import org.apache.poi.xwpf.usermodel.XWPFTable;
@@ -32,9 +42,12 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -44,16 +57,27 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.CTTcPr;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STFldCharType;
+import org.openxmlformats.schemas.wordprocessingml.x2006.main.STMerge;
+
 @Service
 public class OrderBookServiceImpl implements OrderBookService {
     private static final String FORMAT_DOCX = "docx";
     private static final String FORMAT_PDF = "pdf";
+    private static final Set<Integer> TAEKWONDO_PROJECT_CODES = Set.of(0, 1, 8, 9, 10, 11, 12, 13, 14);
+    private static final Set<Integer> TAEKWONDO_POOMSAE_CODES = Set.of(0, 8, 10, 11);
+    private static final Set<Integer> TAEKWONDO_KYORUGI_CODES = Set.of(1, 9);
+    private static final DateTimeFormatter CHINESE_DATE = DateTimeFormatter.ofPattern("M月d日");
 
     @Autowired
     private EventService eventService;
 
     @Autowired
     private SignupService signupService;
+
+    @Autowired
+    private ContestMapper contestMapper;
 
     private volatile BaseFont chineseBaseFont;
 
@@ -65,14 +89,15 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
 
         String normalizedFormat = normalizeFormat(format);
-        OrderBookData data = buildOrderBookData(event);
+        boolean taekwondo = isTaekwondoEvent(event.getId());
+        OrderBookData data = buildOrderBookData(event, taekwondo);
         if (data.teams.isEmpty()) {
             throw new IllegalArgumentException("该赛事暂无审核通过的报名信息");
         }
 
         byte[] content = FORMAT_PDF.equals(normalizedFormat)
-                ? generatePdf(data)
-                : generateDocx(data);
+                ? (taekwondo ? generateTaekwondoPdf(data) : generatePdf(data))
+                : (taekwondo ? generateTaekwondoDocx(data) : generateDocx(data));
         String extension = FORMAT_PDF.equals(normalizedFormat) ? ".pdf" : ".docx";
         String contentType = FORMAT_PDF.equals(normalizedFormat)
                 ? "application/pdf"
@@ -80,13 +105,20 @@ public class OrderBookServiceImpl implements OrderBookService {
         return new ExportFile(content, safeFileName(event.getName()) + "_秩序册" + extension, contentType);
     }
 
-    private OrderBookData buildOrderBookData(Event event) {
+    private OrderBookData buildOrderBookData(Event event, boolean taekwondoOnly) {
         List<SignupFullInfoVO> approvedSignups = signupService.getFullInfosByEventId(event.getId()).stream()
                 .filter(signup -> "approved".equals(signup.getStatus()))
                 .collect(Collectors.toList());
 
         OrderBookData data = new OrderBookData(event);
         for (SignupFullInfoVO signup : approvedSignups) {
+            List<SignupFullInfoVO.AthleteInfoVO> eligibleAthletes = safeList(signup.getAthletes()).stream()
+                    .filter(athlete -> !taekwondoOnly || isTaekwondoProject(athlete.getProjectCode(), athlete.getContestName()))
+                    .collect(Collectors.toList());
+            if (eligibleAthletes.isEmpty()) {
+                continue;
+            }
+
             String unitName = defaultText(signup.getUnitName(), "未知单位");
             TeamData team = data.teams.computeIfAbsent(unitName, name -> new TeamData(name));
 
@@ -94,7 +126,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             addPeople(team.coaches, signup.getHeadCoaches());
             addPeople(team.staff, signup.getStaff());
 
-            for (SignupFullInfoVO.AthleteInfoVO athlete : safeList(signup.getAthletes())) {
+            for (SignupFullInfoVO.AthleteInfoVO athlete : eligibleAthletes) {
                 String signupType = normalizeSignupType(athlete.getSignupType());
                 List<MemberLine> members = normalizeMembers(athlete);
                 String projectText = buildProjectText(signupType, athlete);
@@ -103,10 +135,17 @@ public class OrderBookServiceImpl implements OrderBookService {
                     AthleteLine athleteLine = team.athletes.computeIfAbsent(member.key(), key ->
                             new AthleteLine(member.athleteId, member.name, member.gender, member.idCard, member.phone));
                     athleteLine.projects.add(projectText);
+                    athleteLine.setTaekwondoGroupName(defaultText(athlete.getGroupName(), ""));
+                    if (isTaekwondoPoomsae(athlete.getProjectCode(), athlete.getContestName())) {
+                        athleteLine.poomsaeItems.add(normalizeTaekwondoLevel(athlete.getLevel()));
+                    } else if (isTaekwondoKyorugi(athlete.getProjectCode(), athlete.getContestName())) {
+                        athleteLine.kyorugiItems.add(normalizeTaekwondoLevel(athlete.getLevel()));
+                    }
                 }
 
                 GroupEntry entry = new GroupEntry(
                         signupType,
+                        athlete.getProjectCode(),
                         defaultText(athlete.getContestName(), "未知项目"),
                         defaultText(athlete.getGroupName(), "未知组别"),
                         defaultText(athlete.getLevel(), "无级别"),
@@ -135,6 +174,455 @@ public class OrderBookServiceImpl implements OrderBookService {
                 .thenComparing(GroupEntry::groupName)
                 .thenComparing(GroupEntry::level)
                 .thenComparing(GroupEntry::displayName)));
+    }
+
+    private byte[] generateTaekwondoDocx(OrderBookData data) {
+        try (XWPFDocument document = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            addTaekwondoDocxHeaderFooter(document, data);
+            addDocxHeading(document, "各代表队名单");
+            addTaekwondoDocxRepresentativeList(document, data.teams.values());
+            addDocxPageBreak(document);
+            addDocxHeading(document, "各项目分组表");
+            addTaekwondoDocxGroupTables(document, data);
+            addDocxPageBreak(document);
+            addDocxHeading(document, "各代表队人数统计表");
+            addTaekwondoDocxTeamStats(document, data.teams.values());
+            document.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new IllegalStateException("生成跆拳道Word秩序册失败", e);
+        }
+    }
+
+    private void addTaekwondoDocxRepresentativeList(XWPFDocument document, Collection<TeamData> teams) {
+        XWPFTable table = document.createTable(1, 8);
+        table.removeRow(0);
+        table.setWidthType(TableWidthType.PCT);
+        table.setWidth("100%");
+        int teamIndex = 1;
+        for (TeamData team : teams) {
+            XWPFTableRow section = table.createRow();
+            ensureDocxCells(section, 8);
+            mergeDocxRowCells(section, 0, 7);
+            setDocxCellText(section.getCell(0), "（" + teamIndex++ + "）" + team.unitName + "（" + team.totalCount() + "人）", true);
+            addDocxRow(table, new String[]{"序", "姓名", "性别", "职务", "出生年月", "组别", "竞技", "品势"}, true);
+
+            int index = 1;
+            index = addTaekwondoDocxPeopleRows(table, index, "领队", team.leaders.values());
+            index = addTaekwondoDocxPeopleRows(table, index, "教练", team.coaches.values());
+            index = addTaekwondoDocxPeopleRows(table, index, "工作人员", team.staff.values());
+            for (AthleteLine athlete : team.athletes.values()) {
+                addDocxRow(table, new String[]{
+                        String.valueOf(index++),
+                        athlete.name,
+                        defaultText(athlete.gender, ""),
+                        "运动员",
+                        formatBirthdate(athlete.idCard),
+                        defaultText(athlete.taekwondoGroupName, ""),
+                        joinInline(athlete.kyorugiItems),
+                        joinInline(athlete.poomsaeItems)
+                }, false);
+            }
+        }
+    }
+
+    private int addTaekwondoDocxPeopleRows(XWPFTable table, int index, String role, Collection<PersonLine> people) {
+        for (PersonLine person : people) {
+            addDocxRow(table, new String[]{String.valueOf(index++), person.name(), "", role, "", "", "", ""}, false);
+        }
+        return index;
+    }
+
+    private void addTaekwondoDocxGroupTables(XWPFDocument document, OrderBookData data) {
+        XWPFTable table = document.createTable(1, 6);
+        table.removeRow(0);
+        table.setWidthType(TableWidthType.PCT);
+        table.setWidth("100%");
+        addDocxRow(table, new String[]{"项目", "人数", "代表队", "姓名", "代表队", "姓名"}, true);
+        for (TaekwondoGroupBlock block : buildTaekwondoGroupBlocks(data)) {
+            List<GroupEntry> entries = block.entries();
+            for (int i = 0; i < entries.size(); i += 2) {
+                GroupEntry left = entries.get(i);
+                GroupEntry right = i + 1 < entries.size() ? entries.get(i + 1) : null;
+                addDocxRow(table, new String[]{
+                        i == 0 ? block.label() : "",
+                        i == 0 ? String.valueOf(entries.size()) : "",
+                        left.unitName(),
+                        left.participantDisplay(),
+                        right == null ? "" : right.unitName(),
+                        right == null ? "" : right.participantDisplay()
+                }, false);
+            }
+        }
+    }
+
+    private void addTaekwondoDocxTeamStats(XWPFDocument document, Collection<TeamData> teams) {
+        XWPFTable table = createDocxTable(document, new String[]{"序", "代表队", "领队", "教练", "工作人员", "运动员", "总计"});
+        int index = 1;
+        int leaderTotal = 0;
+        int coachTotal = 0;
+        int staffTotal = 0;
+        int athleteTotal = 0;
+        for (TeamData team : teams) {
+            leaderTotal += team.leaders.size();
+            coachTotal += team.coaches.size();
+            staffTotal += team.staff.size();
+            athleteTotal += team.athletes.size();
+            addDocxRow(table, new String[]{
+                    String.valueOf(index++),
+                    team.unitName,
+                    blankZero(team.leaders.size()),
+                    blankZero(team.coaches.size()),
+                    blankZero(team.staff.size()),
+                    blankZero(team.athletes.size()),
+                    String.valueOf(team.totalCount())
+            }, false);
+        }
+        addDocxRow(table, new String[]{"总计", "", blankZero(leaderTotal), blankZero(coachTotal), blankZero(staffTotal), blankZero(athleteTotal), String.valueOf(leaderTotal + coachTotal + staffTotal + athleteTotal)}, true);
+    }
+
+    private byte[] generateTaekwondoPdf(OrderBookData data) {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Document document = new Document(PageSize.A4, 54, 54, 82, 54);
+            PdfWriter writer = PdfWriter.getInstance(document, out);
+            writer.setPageEvent(new TaekwondoPdfPageEvent(data, resolveChineseBaseFont()));
+            document.open();
+            addTaekwondoPdfTitle(document, "各代表队名单");
+            addTaekwondoPdfRepresentativeList(document, data.teams.values());
+            document.newPage();
+            addTaekwondoPdfTitle(document, "各项目分组表");
+            addTaekwondoPdfGroupTables(document, data);
+            document.newPage();
+            addTaekwondoPdfTitle(document, "各代表队人数统计表");
+            addTaekwondoPdfTeamStats(document, data.teams.values());
+            document.close();
+            return out.toByteArray();
+        } catch (DocumentException | IOException e) {
+            throw new IllegalStateException("生成跆拳道PDF秩序册失败", e);
+        }
+    }
+
+    private void addTaekwondoPdfRepresentativeList(Document document, Collection<TeamData> teams) throws DocumentException, IOException {
+        PdfPTable table = new PdfPTable(new float[]{0.55f, 1.65f, 0.8f, 1.35f, 1.65f, 1.4f, 0.95f, 0.95f});
+        table.setWidthPercentage(100);
+        table.setSplitRows(true);
+        table.setSpacingBefore(46);
+        int teamIndex = 1;
+        for (TeamData team : teams) {
+            PdfPCell section = createTaekwondoPdfCell("（" + teamIndex++ + "）" + team.unitName + "（" + team.totalCount() + "人）", 11, Font.BOLD);
+            section.setColspan(8);
+            section.setHorizontalAlignment(Element.ALIGN_LEFT);
+            section.setPadding(3);
+            table.addCell(section);
+            addTaekwondoPdfHeaderRow(table, new String[]{"序", "姓名", "性别", "职务", "出生年月", "组别", "竞技", "品势"});
+
+            int index = 1;
+            index = addTaekwondoPdfPeopleRows(table, index, "领队", team.leaders.values());
+            index = addTaekwondoPdfPeopleRows(table, index, "教练", team.coaches.values());
+            index = addTaekwondoPdfPeopleRows(table, index, "工作人员", team.staff.values());
+            for (AthleteLine athlete : team.athletes.values()) {
+                addTaekwondoPdfRow(table, new String[]{
+                        String.valueOf(index++),
+                        athlete.name,
+                        defaultText(athlete.gender, ""),
+                        "运动员",
+                        formatBirthdate(athlete.idCard),
+                        defaultText(athlete.taekwondoGroupName, ""),
+                        joinInline(athlete.kyorugiItems),
+                        joinInline(athlete.poomsaeItems)
+                });
+            }
+        }
+        document.add(table);
+    }
+
+    private int addTaekwondoPdfPeopleRows(PdfPTable table, int index, String role, Collection<PersonLine> people) throws IOException {
+        for (PersonLine person : people) {
+            addTaekwondoPdfRow(table, new String[]{String.valueOf(index++), person.name(), "", role, "", "", "", ""});
+        }
+        return index;
+    }
+
+    private void addTaekwondoPdfGroupTables(Document document, OrderBookData data) throws DocumentException, IOException {
+        PdfPTable table = new PdfPTable(new float[]{1.45f, 0.45f, 2.35f, 1.05f, 2.35f, 1.05f});
+        table.setWidthPercentage(100);
+        table.setSplitRows(false);
+        table.setSpacingBefore(40);
+        addTaekwondoPdfHeaderRow(table, new String[]{"项目", "人数", "代表队", "姓名", "代表队", "姓名"});
+        for (TaekwondoGroupBlock block : buildTaekwondoGroupBlocks(data)) {
+            List<GroupEntry> entries = block.entries();
+            int rowCount = Math.max(1, (int) Math.ceil(entries.size() / 2.0));
+            for (int i = 0; i < entries.size(); i += 2) {
+                GroupEntry left = entries.get(i);
+                GroupEntry right = i + 1 < entries.size() ? entries.get(i + 1) : null;
+                if (i == 0) {
+                    PdfPCell labelCell = createTaekwondoPdfCell(block.label(), 8, Font.NORMAL);
+                    labelCell.setRowspan(rowCount);
+                    table.addCell(labelCell);
+                    PdfPCell countCell = createTaekwondoPdfCell(String.valueOf(entries.size()), 8, Font.NORMAL);
+                    countCell.setRowspan(rowCount);
+                    table.addCell(countCell);
+                }
+                addTaekwondoPdfCell(table, left.unitName(), 8, Font.NORMAL);
+                addTaekwondoPdfCell(table, left.participantDisplay(), 8, Font.NORMAL);
+                addTaekwondoPdfCell(table, right == null ? "" : right.unitName(), 8, Font.NORMAL);
+                addTaekwondoPdfCell(table, right == null ? "" : right.participantDisplay(), 8, Font.NORMAL);
+            }
+        }
+        document.add(table);
+    }
+
+    private void addTaekwondoPdfTeamStats(Document document, Collection<TeamData> teams) throws DocumentException, IOException {
+        PdfPTable table = new PdfPTable(new float[]{0.65f, 3.0f, 0.8f, 0.8f, 1.0f, 1.0f, 0.8f});
+        table.setWidthPercentage(100);
+        table.setSpacingBefore(56);
+        addTaekwondoPdfHeaderRow(table, new String[]{"序", "代表队", "领队", "教练", "工作人员", "运动员", "总计"});
+        int index = 1;
+        int leaderTotal = 0;
+        int coachTotal = 0;
+        int staffTotal = 0;
+        int athleteTotal = 0;
+        for (TeamData team : teams) {
+            leaderTotal += team.leaders.size();
+            coachTotal += team.coaches.size();
+            staffTotal += team.staff.size();
+            athleteTotal += team.athletes.size();
+            addTaekwondoPdfRow(table, new String[]{
+                    String.valueOf(index++),
+                    team.unitName,
+                    blankZero(team.leaders.size()),
+                    blankZero(team.coaches.size()),
+                    blankZero(team.staff.size()),
+                    blankZero(team.athletes.size()),
+                    String.valueOf(team.totalCount())
+            });
+        }
+        addTaekwondoPdfRow(table, new String[]{"总计", "", blankZero(leaderTotal), blankZero(coachTotal), blankZero(staffTotal), blankZero(athleteTotal), String.valueOf(leaderTotal + coachTotal + staffTotal + athleteTotal)}, true);
+        document.add(table);
+    }
+
+    private void addTaekwondoDocxHeaderFooter(XWPFDocument document, OrderBookData data) {
+        XWPFHeader header = document.createHeader(HeaderFooterType.DEFAULT);
+        XWPFTable table = header.createTable(1, 3);
+        table.setWidthType(TableWidthType.PCT);
+        table.setWidth("100%");
+        XWPFTableRow row = table.getRow(0);
+        setDocxCellText(row.getCell(0), defaultText(data.event.getName(), ""), false);
+        setDocxCellText(row.getCell(1), formatEventDateRange(data.event), false);
+        setDocxCellText(row.getCell(2), defaultText(data.event.getLocation(), ""), false);
+
+        XWPFFooter footer = document.createFooter(HeaderFooterType.DEFAULT);
+        XWPFParagraph paragraph = footer.createParagraph();
+        paragraph.setAlignment(ParagraphAlignment.CENTER);
+        XWPFRun prefix = paragraph.createRun();
+        prefix.setFontFamily("宋体");
+        prefix.setFontSize(10);
+        prefix.setText("- ");
+        addDocxPageNumberField(paragraph);
+        XWPFRun suffix = paragraph.createRun();
+        suffix.setFontFamily("宋体");
+        suffix.setFontSize(10);
+        suffix.setText(" -");
+    }
+
+    private void addDocxPageNumberField(XWPFParagraph paragraph) {
+        XWPFRun begin = paragraph.createRun();
+        begin.getCTR().addNewFldChar().setFldCharType(STFldCharType.BEGIN);
+        XWPFRun instr = paragraph.createRun();
+        instr.getCTR().addNewInstrText().setStringValue("PAGE");
+        XWPFRun separate = paragraph.createRun();
+        separate.getCTR().addNewFldChar().setFldCharType(STFldCharType.SEPARATE);
+        XWPFRun current = paragraph.createRun();
+        current.setFontFamily("宋体");
+        current.setFontSize(10);
+        current.setText("1");
+        XWPFRun end = paragraph.createRun();
+        end.getCTR().addNewFldChar().setFldCharType(STFldCharType.END);
+    }
+
+    private void addDocxRow(XWPFTable table, String[] values, boolean bold) {
+        XWPFTableRow row = table.createRow();
+        ensureDocxCells(row, values.length);
+        for (int i = 0; i < values.length; i++) {
+            setDocxCellText(row.getCell(i), values[i], bold);
+        }
+    }
+
+    private void ensureDocxCells(XWPFTableRow row, int count) {
+        while (row.getTableCells().size() < count) {
+            row.addNewTableCell();
+        }
+    }
+
+    private void mergeDocxRowCells(XWPFTableRow row, int from, int to) {
+        for (int i = from; i <= to; i++) {
+            XWPFTableCell cell = row.getCell(i);
+            CTTcPr tcPr = cell.getCTTc().isSetTcPr() ? cell.getCTTc().getTcPr() : cell.getCTTc().addNewTcPr();
+            tcPr.addNewHMerge().setVal(i == from ? STMerge.RESTART : STMerge.CONTINUE);
+        }
+    }
+
+    private void addTaekwondoPdfHeaderRow(PdfPTable table, String[] headers) throws IOException {
+        for (String header : headers) {
+            addTaekwondoPdfCell(table, header, 9, Font.BOLD);
+        }
+    }
+
+    private void addTaekwondoPdfRow(PdfPTable table, String[] values) throws IOException {
+        addTaekwondoPdfRow(table, values, false);
+    }
+
+    private void addTaekwondoPdfRow(PdfPTable table, String[] values, boolean bold) throws IOException {
+        for (String value : values) {
+            addTaekwondoPdfCell(table, value, 9, bold ? Font.BOLD : Font.NORMAL);
+        }
+    }
+
+    private void addTaekwondoPdfCell(PdfPTable table, String value, float size, int style) throws IOException {
+        table.addCell(createTaekwondoPdfCell(value, size, style));
+    }
+
+    private PdfPCell createTaekwondoPdfCell(String value, float size, int style) throws IOException {
+        Font font = pdfFont(size, style);
+        PdfPCell cell = new PdfPCell(new Phrase(defaultText(value, ""), font));
+        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+        cell.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        cell.setPadding(2.4f);
+        cell.setMinimumHeight(15f);
+        return cell;
+    }
+
+    private void addTaekwondoPdfTitle(Document document, String title) throws DocumentException, IOException {
+        Paragraph paragraph = new Paragraph(title, pdfFont(17, Font.BOLD));
+        paragraph.setAlignment(Element.ALIGN_CENTER);
+        paragraph.setSpacingBefore(6);
+        paragraph.setSpacingAfter(8);
+        document.add(paragraph);
+    }
+
+    private List<TaekwondoGroupBlock> buildTaekwondoGroupBlocks(OrderBookData data) {
+        List<GroupEntry> allEntries = data.groupEntries.values().stream()
+                .flatMap(Collection::stream)
+                .filter(entry -> isTaekwondoProject(entry.projectCode(), entry.contestName()))
+                .collect(Collectors.toList());
+        Map<String, List<GroupEntry>> grouped = new LinkedHashMap<>();
+        for (GroupEntry entry : allEntries) {
+            String label = buildTaekwondoGroupLabel(entry);
+            grouped.computeIfAbsent(label, ignored -> new ArrayList<>()).add(entry);
+        }
+        List<TaekwondoGroupBlock> blocks = new ArrayList<>();
+        for (Map.Entry<String, List<GroupEntry>> entry : grouped.entrySet()) {
+            List<GroupEntry> rows = entry.getValue();
+            rows.sort(Comparator.comparing(GroupEntry::unitName).thenComparing(GroupEntry::participantDisplay));
+            blocks.add(new TaekwondoGroupBlock(entry.getKey(), rows));
+        }
+        blocks.sort(Comparator.comparing(TaekwondoGroupBlock::label));
+        return blocks;
+    }
+
+    private String buildTaekwondoGroupLabel(GroupEntry entry) {
+        String groupName = defaultText(entry.groupName(), "");
+        String stem = groupName.replaceAll("组$", "");
+        String gender = normalizeGender(firstMemberGender(entry));
+        String level = normalizeTaekwondoLevel(entry.level());
+        if (stem.startsWith("小学") && stem.length() > 2 && !gender.isBlank()) {
+            return "小学" + gender + stem.substring(2) + level;
+        }
+        if (stem.matches("[甲乙丙丁]") && !gender.isBlank()) {
+            return gender + stem + level;
+        }
+        if (!gender.isBlank()) {
+            return stem + ("男".equals(gender) ? "男子" : "女子") + level;
+        }
+        return stem + level;
+    }
+
+    private String firstMemberGender(GroupEntry entry) {
+        return entry.members().stream()
+                .map(MemberLine::gender)
+                .filter(value -> value != null && !value.isBlank())
+                .findFirst()
+                .orElse("");
+    }
+
+    private String normalizeGender(String gender) {
+        String text = defaultText(gender, "");
+        if (text.contains("男")) {
+            return "男";
+        }
+        if (text.contains("女")) {
+            return "女";
+        }
+        return "";
+    }
+
+    private String normalizeTaekwondoLevel(String level) {
+        String text = defaultText(level, "");
+        text = text.replace("KG", "kg").replace("Kg", "kg");
+        text = text.replaceFirst("^(男子|女子|男|女)(甲|乙|丙|丁)?", "");
+        text = text.replaceFirst("^(甲|乙|丙|丁)(?=\\d)", "");
+        return text;
+    }
+
+    private String formatBirthdate(String idCard) {
+        LocalDate birthdate = IdCardUtils.birthdate(idCard);
+        return birthdate == null ? "" : birthdate.toString();
+    }
+
+    private String joinInline(Collection<String> values) {
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .distinct()
+                .collect(Collectors.joining("、"));
+    }
+
+    private String blankZero(int value) {
+        return value == 0 ? "" : String.valueOf(value);
+    }
+
+    private boolean isTaekwondoEvent(Long eventId) {
+        return contestMapper.findByEventId(eventId).stream()
+                .anyMatch(contest -> isTaekwondoContest(contest));
+    }
+
+    private boolean isTaekwondoContest(Contest contest) {
+        return contest != null && isTaekwondoProject(contest.getProjectCode(), contest.getName());
+    }
+
+    private boolean isTaekwondoProject(Integer projectCode, String contestName) {
+        if (projectCode != null && TAEKWONDO_PROJECT_CODES.contains(projectCode)) {
+            return true;
+        }
+        return contestName != null && contestName.contains("跆拳道");
+    }
+
+    private boolean isTaekwondoPoomsae(Integer projectCode, String contestName) {
+        if (projectCode != null && TAEKWONDO_POOMSAE_CODES.contains(projectCode)) {
+            return true;
+        }
+        return contestName != null && contestName.contains("品势");
+    }
+
+    private boolean isTaekwondoKyorugi(Integer projectCode, String contestName) {
+        if (projectCode != null && TAEKWONDO_KYORUGI_CODES.contains(projectCode)) {
+            return true;
+        }
+        return contestName != null && contestName.contains("竞技");
+    }
+
+    private String formatEventDateRange(Event event) {
+        LocalDate start = event.getGameStart() == null ? event.getDate() : event.getGameStart().toLocalDate();
+        LocalDate end = event.getGameEnd() == null ? start : event.getGameEnd().toLocalDate();
+        if (start == null) {
+            return "";
+        }
+        if (end == null || start.equals(end)) {
+            return start.format(CHINESE_DATE);
+        }
+        if (start.getMonthValue() == end.getMonthValue()) {
+            return start.format(CHINESE_DATE) + "-" + end.getDayOfMonth() + "日";
+        }
+        return start.format(CHINESE_DATE) + "-" + end.format(CHINESE_DATE);
     }
 
     private byte[] generateDocx(OrderBookData data) {
@@ -621,6 +1109,41 @@ public class OrderBookServiceImpl implements OrderBookService {
         return list == null ? List.of() : list;
     }
 
+    private class TaekwondoPdfPageEvent extends PdfPageEventHelper {
+        private final String eventName;
+        private final String dateRange;
+        private final String location;
+        private final BaseFont baseFont;
+
+        private TaekwondoPdfPageEvent(OrderBookData data, BaseFont baseFont) {
+            this.eventName = defaultText(data.event.getName(), "");
+            this.dateRange = formatEventDateRange(data.event);
+            this.location = defaultText(data.event.getLocation(), "");
+            this.baseFont = baseFont;
+        }
+
+        @Override
+        public void onEndPage(PdfWriter writer, Document document) {
+            PdfContentByte canvas = writer.getDirectContent();
+            Rectangle page = document.getPageSize();
+            Font headerFont = new Font(baseFont, 9, Font.NORMAL);
+            Font footerFont = new Font(baseFont, 10, Font.NORMAL);
+            float headerY = page.getTop() - 48;
+            float lineY = headerY - 8;
+
+            ColumnText.showTextAligned(canvas, Element.ALIGN_LEFT, new Phrase(eventName, headerFont), document.left(), headerY, 0);
+            ColumnText.showTextAligned(canvas, Element.ALIGN_CENTER, new Phrase(dateRange, headerFont), page.getWidth() / 2, headerY, 0);
+            ColumnText.showTextAligned(canvas, Element.ALIGN_RIGHT, new Phrase(location, headerFont), page.getRight() - document.rightMargin(), headerY, 0);
+
+            canvas.setLineWidth(0.6f);
+            canvas.moveTo(document.left(), lineY);
+            canvas.lineTo(page.getRight() - document.rightMargin(), lineY);
+            canvas.stroke();
+
+            ColumnText.showTextAligned(canvas, Element.ALIGN_CENTER, new Phrase("- " + writer.getPageNumber() + " -", footerFont), page.getWidth() / 2, 28, 0);
+        }
+    }
+
     private static class OrderBookData {
         private final Event event;
         private final Map<String, TeamData> teams = new LinkedHashMap<>();
@@ -657,6 +1180,9 @@ public class OrderBookServiceImpl implements OrderBookService {
         private final String idCard;
         private final String phone;
         private final Set<String> projects = new LinkedHashSet<>();
+        private String taekwondoGroupName;
+        private final Set<String> kyorugiItems = new LinkedHashSet<>();
+        private final Set<String> poomsaeItems = new LinkedHashSet<>();
 
         private AthleteLine(Long athleteId, String name, String gender, String idCard, String phone) {
             this.athleteId = athleteId;
@@ -664,6 +1190,12 @@ public class OrderBookServiceImpl implements OrderBookService {
             this.gender = gender;
             this.idCard = idCard;
             this.phone = phone;
+        }
+
+        private void setTaekwondoGroupName(String groupName) {
+            if ((taekwondoGroupName == null || taekwondoGroupName.isBlank()) && groupName != null && !groupName.isBlank()) {
+                taekwondoGroupName = groupName;
+            }
         }
     }
 
@@ -673,7 +1205,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private record GroupEntry(String signupType, String contestName, String groupName, String level,
+    private record GroupEntry(String signupType, Integer projectCode, String contestName, String groupName, String level,
                               String participantName, String participantNumber, List<MemberLine> members,
                               String unitName) {
         private String displayName() {
@@ -686,8 +1218,16 @@ public class OrderBookServiceImpl implements OrderBookService {
         private String memberNames() {
             return members.stream().map(MemberLine::name).filter(s -> !s.isBlank()).collect(Collectors.joining("、"));
         }
+
+        private String participantDisplay() {
+            String membersText = memberNames();
+            return membersText.isBlank() ? displayName() : membersText;
+        }
     }
 
     private record GroupedEntries(String contestName, String groupName, String level, List<GroupEntry> entries) {
+    }
+
+    private record TaekwondoGroupBlock(String label, List<GroupEntry> entries) {
     }
 }

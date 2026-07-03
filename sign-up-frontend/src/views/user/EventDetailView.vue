@@ -3,6 +3,7 @@ import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, signupDetailApi, signupCoachApi, athleteApi, eventUnitParticipationApi } from '../../utils/api'
 import { useAuth } from '../../composables/useAuth'
+import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { getBirthdateForAgeGroup, getIdCardError } from '../../utils/idCard'
 import { buildContestDisplayGroups } from '../../utils/projectCatalog'
 
@@ -155,11 +156,7 @@ function isOpen(key) {
 }
 
 function goBack() {
-  if (window.history.length > 1) {
-    router.back();
-    return;
-  }
-  router.push('/');
+  router.replace(getRegistrationHomePath(currentUser.value));
 }
 
 function toggleGroup(key) {

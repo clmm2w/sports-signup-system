@@ -4,6 +4,7 @@ import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
+import { useBadgeExport } from '../../../composables/useBadgeExport'
 import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
@@ -14,6 +15,7 @@ const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
 const { exportGeneratedOrderBook } = useOrderBook()
+const { exportBadges } = useBadgeExport()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -126,6 +128,14 @@ function closeOrderBookFormatModal() {
 async function confirmExportOrderBook(format) {
   showOrderBookFormatModal.value = false
   await exportGeneratedOrderBook(adminEventSelectedId.value, showToast, format)
+}
+
+async function exportCurrentEventBadges() {
+  if (!adminEventSelectedId.value) {
+    showToast('请先选择赛事', 'error')
+    return
+  }
+  await exportBadges({ eventId: adminEventSelectedId.value }, showToast)
 }
 
 function adminDownloadConfigTemplate() {
@@ -673,6 +683,7 @@ onMounted(() => {
         <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
         <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
+        <button type="button" class="btn btn-outline" @click="exportCurrentEventBadges">导出全部名牌</button>
       </div>
     </section>
 

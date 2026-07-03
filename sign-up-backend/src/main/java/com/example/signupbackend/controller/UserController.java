@@ -94,6 +94,41 @@ public class UserController {
         return Response.success(data);
     }
 
+    @PostMapping("/register-unit-applicant")
+    public Response<?> registerUnitApplicant(@RequestBody Map<String, String> request) {
+        Map<String, Object> result = userService.registerUnitApplicant(request);
+        String error = (String) result.get("error");
+
+        if (error != null) {
+            switch (error) {
+                case "REAL_NAME_EMPTY":
+                    return Response.error(400, "负责人姓名不能为空");
+                case "PHONE_EMPTY":
+                    return Response.error(400, "手机号不能为空");
+                case "PASSWORD_TOO_SHORT":
+                    return Response.error(400, "密码长度不能少于6位");
+                case "UNIT_NAME_EMPTY":
+                    return Response.error(400, "单位名称不能为空");
+                case "CONTACT_PERSON_EMPTY":
+                    return Response.error(400, "联系人不能为空");
+                case "CONTACT_PHONE_EMPTY":
+                    return Response.error(400, "联系电话不能为空");
+                case "PHONE_EXISTS":
+                    return Response.error(400, "该手机号已被注册");
+                case "UNIT_EXISTS":
+                    return Response.error(400, "该单位已存在，请直接登录或联系管理员");
+                default:
+                    return Response.error(500, "单位注册申请提交失败");
+            }
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("user", result.get("user"));
+        data.put("unitCreateRequest", result.get("unitCreateRequest"));
+        data.put("status", "pending");
+        return Response.success(data);
+    }
+
     @PutMapping("/profile")
     public Response<User> updateProfile(@RequestHeader(value = "Authorization", required = false) String token,
                                         @RequestBody User user) {

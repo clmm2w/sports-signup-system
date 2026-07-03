@@ -21,6 +21,10 @@ import java.util.Objects;
 
 @Service
 public class AthleteServiceImpl implements AthleteService {
+    private static final String DEFAULT_ATHLETE_PASSWORD = "123456";
+    private static final String SOURCE_TYPE_BATCH_IMPORT = "athlete_batch_import";
+    private static final String SOURCE_TYPE_MANUAL_CREATE = "athlete_manual_create";
+
     @Autowired
     private AthleteMapper athleteMapper;
     @Autowired
@@ -65,9 +69,11 @@ public class AthleteServiceImpl implements AthleteService {
     }
 
     @Override
+    @Transactional
     public Athlete createAthlete(Athlete athlete) {
         normalizeAndValidateAthlete(athlete);
         athleteMapper.insert(athlete);
+        ensureAthleteAccount(athlete, SOURCE_TYPE_MANUAL_CREATE);
         return athleteMapper.findById(athlete.getId());
     }
 
@@ -112,7 +118,7 @@ public class AthleteServiceImpl implements AthleteService {
                 throw new IllegalArgumentException("身份证号已存在：" + athlete.getIdCard());
             }
             athleteMapper.insert(athlete);
-            ensureImportedAthleteAccount(athlete);
+            ensureAthleteAccount(athlete, SOURCE_TYPE_BATCH_IMPORT);
         }
     }
 
@@ -134,7 +140,7 @@ public class AthleteServiceImpl implements AthleteService {
         athlete.setIdCard(idCard);
     }
 
-    private void ensureImportedAthleteAccount(Athlete athlete) {
+    private void ensureAthleteAccount(Athlete athlete, String sourceType) {
         String athletePhone = blankToNull(athlete.getPhone());
         User user = userMapper.findByIdCard(athlete.getIdCard());
         if (user == null) {
@@ -155,7 +161,7 @@ public class AthleteServiceImpl implements AthleteService {
         if (user == null) {
             user = new User();
             user.setUsername(athlete.getIdCard());
-            user.setPassword("123456");
+            user.setPassword(DEFAULT_ATHLETE_PASSWORD);
             user.setNickname(athlete.getName());
             user.setRealName(athlete.getName());
             user.setPhone(athletePhone);
@@ -215,11 +221,11 @@ public class AthleteServiceImpl implements AthleteService {
             binding.setUnitId(athlete.getUnitId());
             binding.setAthleteId(athlete.getId());
             binding.setStatus("active");
-            binding.setSourceType("athlete_batch_import");
+            binding.setSourceType(sourceType);
             binding.setReviewedAt(LocalDateTime.now());
             bindingMapper.insert(binding);
         } else if (existing.getAthleteId() == null) {
-            bindingMapper.updateAthleteId(existing.getId(), athlete.getId(), "athlete_batch_import");
+            bindingMapper.updateAthleteId(existing.getId(), athlete.getId(), sourceType);
         } else if (!Objects.equals(existing.getAthleteId(), athlete.getId())) {
             throw new IllegalArgumentException("该账号已绑定本单位其他运动员档案：" + athlete.getIdCard());
         }

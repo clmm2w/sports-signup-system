@@ -2,11 +2,13 @@
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
+import { useBadgeExport } from '../../../composables/useBadgeExport'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi, athleteApi, contestGroupApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
+const { exportBadges } = useBadgeExport()
 
 const loading = ref(false)
 const signups = ref([])
@@ -405,6 +407,37 @@ function closeDetailModal() {
     athletes: []
   }
 }
+
+async function exportSignupBadges(item) {
+  if (!item || item.status !== 'approved') {
+    showToast('报名通过后才能导出名牌', 'warning')
+    return
+  }
+  await exportBadges({ eventId: item.eventId, signupIds: [item.id] }, showToast)
+}
+
+async function exportSelectedBadges() {
+  const selected = signups.value.filter(item => checkedSignupIds.value.includes(item.id))
+  const approved = selected.filter(item => item.status === 'approved')
+  if (approved.length === 0) {
+    showToast('请先勾选已通过的报名', 'warning')
+    return
+  }
+  const eventIds = [...new Set(approved.map(item => Number(item.eventId)))]
+  if (eventIds.length > 1) {
+    showToast('一次只能导出同一赛事的名牌', 'error')
+    return
+  }
+  await exportBadges({
+    eventId: eventIds[0],
+    signupIds: approved.map(item => item.id)
+  }, showToast)
+}
+
+async function exportCurrentSignupBadges() {
+  if (!currentSignup.value) return
+  await exportSignupBadges(currentSignup.value)
+}
 </script>
 
 <template>
@@ -443,6 +476,7 @@ function closeDetailModal() {
       <div class="table-head-actions split signup-audit-actions">
         <button class="btn btn-primary" type="button" @click="batchApprove">批量通过</button>
         <button class="btn btn-danger" type="button" @click="batchReject">批量驳回</button>
+        <button class="btn btn-green" type="button" @click="exportSelectedBadges">导出所选名牌</button>
       </div>
 
       <div class="table-wrap">
@@ -472,6 +506,7 @@ function closeDetailModal() {
               <td>{{ item.createdAt }}</td>
               <td class="op-col">
                 <button class="text-op" type="button" @click="viewFullDetail(item)">查看详情</button>
+                <button v-if="item.status === 'approved'" class="text-op" type="button" @click="exportSignupBadges(item)">导出名牌</button>
                 <button class="text-op" type="button" @click="viewSignupDetail(item)">审核</button>
               </td>
             </tr>
@@ -627,6 +662,7 @@ function closeDetailModal() {
         </div>
 
         <div class="modal-actions roomy-actions">
+          <button v-if="currentSignup?.status === 'approved'" class="btn btn-green" type="button" @click="exportCurrentSignupBadges">导出名牌</button>
           <button class="btn btn-outline" type="button" @click="closeDetailModal">关闭</button>
         </div>
       </section>

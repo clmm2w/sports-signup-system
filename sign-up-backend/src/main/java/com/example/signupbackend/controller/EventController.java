@@ -150,6 +150,9 @@ public class EventController {
         Event existing = requireManageableEvent(token, event == null ? null : event.getId());
         User currentUser = authUserResolver.resolve(token);
         if (!"admin".equals(currentUser.getRole())) {
+            if (!"pending".equals(existing.getAuditStatus())) {
+                return Response.error(403, "赛事已审核，编排方不可编辑");
+            }
             event.setAuditStatus(existing.getAuditStatus());
             event.setOrganizerId(existing.getOrganizerId());
         }

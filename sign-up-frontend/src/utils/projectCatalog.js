@@ -9,7 +9,11 @@ export const FALLBACK_PROJECT_CATALOG = [
   { code: 7, name: '空手道', signupTypes: ['individual'] },
   { code: 8, name: '跆拳道品势(个人)', signupTypes: ['individual'] },
   { code: 9, name: '跆拳道竞技(团体)', signupTypes: ['team'] },
-  { code: 10, name: '混双', signupTypes: ['mixed'] }
+  { code: 10, name: '混双', signupTypes: ['mixed'] },
+  { code: 11, name: '跆拳道品势(团体)', signupTypes: ['team'] },
+  { code: 12, name: '跆拳道击破', signupTypes: ['individual'] },
+  { code: 13, name: '跆拳道幼儿体适能', signupTypes: ['individual'] },
+  { code: 14, name: '跆拳道舞', signupTypes: ['team'] }
 ]
 
 export async function loadProjectCatalog(contestApi) {
@@ -116,10 +120,7 @@ export function buildContestDisplayGroups(groups, contests) {
     const contestId = String(group.contestId)
     const contestInfo = contestInfoMap.get(contestId)
     const contestName = contestMap.get(contestId) || '竞技'
-    const codePrefix = contestInfo?.projectCode !== null && contestInfo?.projectCode !== undefined
-      ? `${contestInfo.projectCode}-`
-      : ''
-    const title = `${codePrefix}${contestName}`
+    const title = contestName
 
     if (!contestGroups.has(contestId)) {
       contestGroups.set(contestId, {
@@ -321,7 +322,7 @@ export function parseEventConfigWorkbook(XLSX, workbook, { eventId, catalog, exi
       return
     }
     if (!project) {
-      errors.push(`第${lineNo}行：项目编号必须在 0-10 范围内`)
+      errors.push(`第${lineNo}行：项目编号必须在 ${getCatalogCodeRange(catalog)} 范围内`)
       return
     }
 
@@ -411,6 +412,14 @@ function getCell(row, keys) {
     }
   }
   return ''
+}
+
+function getCatalogCodeRange(catalog) {
+  const codes = (catalog || FALLBACK_PROJECT_CATALOG)
+    .map(item => Number(item.code))
+    .filter(code => Number.isFinite(code))
+  if (codes.length === 0) return '有效项目编号'
+  return `${Math.min(...codes)}-${Math.max(...codes)}`
 }
 
 function isBlankRow(row) {

@@ -3,6 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
+import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { useToast } from '../../composables/useToast'
 import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
@@ -108,11 +109,7 @@ function formatDateTime(value) {
 }
 
 function goBack() {
-  if (window.history.length > 1) {
-    router.back()
-    return
-  }
-  router.push('/')
+  router.replace(getRegistrationHomePath(currentUser.value))
 }
 
 function startEditProfile() {

@@ -3,10 +3,12 @@ package com.example.signupbackend.service.impl;
 import com.example.signupbackend.entity.Athlete;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.entity.Unit;
+import com.example.signupbackend.entity.UnitCreateRequest;
 import com.example.signupbackend.entity.UserUnitBinding;
 import com.example.signupbackend.mapper.AthleteMapper;
 import com.example.signupbackend.mapper.UserMapper;
 import com.example.signupbackend.mapper.UnitMapper;
+import com.example.signupbackend.mapper.UnitCreateRequestMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.IdCardUtils;
@@ -27,6 +29,8 @@ public class UserServiceImpl implements UserService {
     @Autowired
     private UnitMapper unitMapper;
     @Autowired
+    private UnitCreateRequestMapper unitCreateRequestMapper;
+    @Autowired
     private UserUnitBindingMapper bindingMapper;
     @Autowired
     private AthleteMapper athleteMapper;
@@ -34,7 +38,7 @@ public class UserServiceImpl implements UserService {
     @Override
     public Map<String, Object> login(String username, String password) {
         Map<String, Object> result = new HashMap<>();
-        User user = username == null || username.isBlank() ? null : userMapper.findByUsernameOrPhone(username.trim());
+        User user = findByLoginCredential(username);
 
         if (user == null) {
             result.put("error", "INVALID_CREDENTIALS");
@@ -60,6 +64,25 @@ public class UserServiceImpl implements UserService {
 
         result.put("error", null);
         return result;
+    }
+
+    private User findByLoginCredential(String credential) {
+        String normalizedCredential = blankToNull(credential);
+        if (normalizedCredential == null) {
+            return null;
+        }
+
+        User user = userMapper.findByUsername(normalizedCredential);
+        if (user != null) {
+            return user;
+        }
+
+        user = userMapper.findByPhone(normalizedCredential);
+        if (user != null) {
+            return user;
+        }
+
+        return userMapper.findByIdCard(IdCardUtils.normalize(normalizedCredential));
     }
 
     @Override
@@ -118,6 +141,82 @@ public class UserServiceImpl implements UserService {
 
         userMapper.insert(user);
         result.put("user", user);
+        result.put("error", null);
+        return result;
+    }
+
+    @Override
+    @Transactional
+    public Map<String, Object> registerUnitApplicant(Map<String, String> request) {
+        Map<String, Object> result = new HashMap<>();
+
+        String realName = blankToNull(request == null ? null : request.get("realName"));
+        String phone = blankToNull(request == null ? null : request.get("phone"));
+        String password = request == null ? null : request.get("password");
+        String unitName = blankToNull(request == null ? null : request.get("unitName"));
+        String unitType = blankToDefault(request == null ? null : request.get("unitType"), "学校");
+        String area = blankToNull(request == null ? null : request.get("area"));
+        String address = blankToNull(request == null ? null : request.get("address"));
+        String contactPerson = blankToDefault(request == null ? null : request.get("contactPerson"), realName);
+        String contactPhone = blankToDefault(request == null ? null : request.get("contactPhone"), phone);
+
+        if (realName == null) {
+            result.put("error", "REAL_NAME_EMPTY");
+            return result;
+        }
+        if (phone == null) {
+            result.put("error", "PHONE_EMPTY");
+            return result;
+        }
+        if (password == null || password.length() < 6) {
+            result.put("error", "PASSWORD_TOO_SHORT");
+            return result;
+        }
+        if (unitName == null) {
+            result.put("error", "UNIT_NAME_EMPTY");
+            return result;
+        }
+        if (contactPerson == null) {
+            result.put("error", "CONTACT_PERSON_EMPTY");
+            return result;
+        }
+        if (contactPhone == null) {
+            result.put("error", "CONTACT_PHONE_EMPTY");
+            return result;
+        }
+        if (userMapper.findByPhone(phone) != null || userMapper.findByUsername(phone) != null) {
+            result.put("error", "PHONE_EXISTS");
+            return result;
+        }
+        if (unitMapper.findByName(unitName) != null) {
+            result.put("error", "UNIT_EXISTS");
+            return result;
+        }
+
+        User user = new User();
+        user.setUsername(phone);
+        user.setPhone(phone);
+        user.setPassword(password);
+        user.setNickname(realName);
+        user.setRealName(realName);
+        user.setRole("user");
+        user.setUserType("unit_applicant");
+        user.setEnabled(1);
+        userMapper.insert(user);
+
+        UnitCreateRequest unitRequest = new UnitCreateRequest();
+        unitRequest.setUserId(user.getId());
+        unitRequest.setName(unitName);
+        unitRequest.setType(unitType);
+        unitRequest.setContactPerson(contactPerson);
+        unitRequest.setContactPhone(contactPhone);
+        unitRequest.setArea(area);
+        unitRequest.setAddress(address);
+        unitRequest.setStatus("pending");
+        unitCreateRequestMapper.insert(unitRequest);
+
+        result.put("user", user);
+        result.put("unitCreateRequest", unitRequest);
         result.put("error", null);
         return result;
     }

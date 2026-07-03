@@ -3,16 +3,21 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuth } from '../../composables/useAuth'
 import { userApi } from '../../utils/api'
-import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
+import {
+  getRegistrationHomePath,
+  getSafePostLoginRedirect,
+  isUnitAdminUser,
+} from '../../utils/authNavigation'
 
 const route = useRoute()
 const router = useRouter()
 
-const { loginWithTestAccount } = useAuth()
+const { currentUser, loginWithTestAccount, logout } = useAuth()
 
 const authMode = ref('login')
 const role = ref('user')
 const errorText = ref('')
+const successText = ref('')
 const roleOptions = [
   { id: 'user', label: '报名方' },
   { id: 'organizer', label: '编排方' },
@@ -27,43 +32,38 @@ const loginForm = ref({
 
 const registerForm = ref({
   realName: '',
-  nickname: '',
-  idCard: '',
   phone: '',
   password: '',
   confirmPassword: '',
+  unitName: '',
+  unitType: '学校',
+  area: '',
+  address: '',
+  contactPerson: '',
+  contactPhone: '',
 })
 
 const roleLabel = computed(() => roleOptions.find((item) => item.id === role.value)?.label || '用户')
-const registerIdCard = computed(() => normalizeIdCard(registerForm.value.idCard))
-const registerBirthdate = computed(() => getIdCardBirthdate(registerIdCard.value))
-const registerGender = computed(() => {
-  const card = registerIdCard.value
-  if (/^\d{17}[\dX]$/.test(card)) return Number(card.charAt(16)) % 2 === 1 ? '男' : '女'
-  if (/^\d{15}$/.test(card)) return Number(card.charAt(14)) % 2 === 1 ? '男' : '女'
-  return ''
-})
 
 function switchAuthMode(mode) {
   authMode.value = mode
   errorText.value = ''
+  successText.value = ''
 }
 
 function switchRole(nextRole) {
   role.value = nextRole
   errorText.value = ''
+  successText.value = ''
 }
 
 function goBack() {
-  if (window.history.length > 1) {
-    router.back()
-    return
-  }
-  router.push('/')
+  router.replace(getRegistrationHomePath(currentUser.value))
 }
 
 async function handleLogin() {
   errorText.value = ''
+  successText.value = ''
 
   const result = await loginWithTestAccount({
     account: loginForm.value.account,
@@ -76,40 +76,75 @@ async function handleLogin() {
     return
   }
 
-  const defaultRedirect = result.user.role === 'user' ? '/' : '/admin'
-  const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : defaultRedirect
-  router.push(redirect)
+  const roleError = getWebLoginRoleError(result.user, role.value)
+  if (roleError) {
+    logout()
+    errorText.value = roleError
+    return
+  }
+
+  const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+  const redirect = getSafePostLoginRedirect(rawRedirect, result.user)
+  router.replace(redirect)
 }
 
 async function handleRegister() {
   errorText.value = ''
+  successText.value = ''
   
-  const { realName, nickname, phone, password, confirmPassword } = registerForm.value
-  const idCard = registerIdCard.value
+  const {
+    realName,
+    phone,
+    password,
+    confirmPassword,
+    unitName,
+    unitType,
+    area,
+    address,
+    contactPerson,
+    contactPhone,
+  } = registerForm.value
 
   if (!realName.trim()) {
-    errorText.value = '请输入真实姓名'
-    return
-  }
-
-  const idCardError = getIdCardError(idCard)
-  if (idCardError) {
-    errorText.value = idCardError
+    errorText.value = '请输入负责人姓名'
     return
   }
   
-  if (!phone) {
+  if (!phone.trim()) {
     errorText.value = '请输入手机号'
     return
   }
   
-  if (!/^1[3-9]\d{9}$/.test(phone)) {
+  if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
     errorText.value = '请输入正确的手机号格式'
     return
   }
-  
-  if (!nickname) {
-    errorText.value = '请输入昵称'
+
+  if (!unitName.trim()) {
+    errorText.value = '请输入单位名称'
+    return
+  }
+
+  if (!unitType.trim()) {
+    errorText.value = '请选择单位类型'
+    return
+  }
+
+  if (!area.trim()) {
+    errorText.value = '请输入地区'
+    return
+  }
+
+  if (!address.trim()) {
+    errorText.value = '请输入详细地址'
+    return
+  }
+
+  const finalContactPerson = contactPerson.trim() || realName.trim()
+  const finalContactPhone = contactPhone.trim() || phone.trim()
+
+  if (!/^1[3-9]\d{9}$/.test(finalContactPhone)) {
+    errorText.value = '请输入正确的联系电话'
     return
   }
   
@@ -129,16 +164,52 @@ async function handleRegister() {
   }
 
   try {
-    const res = await userApi.register({ realName: realName.trim(), nickname: nickname.trim(), idCard, phone: phone.trim(), password })
-    localStorage.setItem('token', res.data.token)
-    localStorage.setItem('user', JSON.stringify(res.data.user))
-    
-    router.push('/')
+    await userApi.registerUnitApplicant({
+      realName: realName.trim(),
+      phone: phone.trim(),
+      password,
+      unitName: unitName.trim(),
+      unitType: unitType.trim(),
+      area: area.trim(),
+      address: address.trim(),
+      contactPerson: finalContactPerson,
+      contactPhone: finalContactPhone,
+    })
+
+    successText.value = '单位申请已提交，审核通过后可登录管理报名'
+    loginForm.value.account = phone.trim()
+    authMode.value = 'login'
   } catch (error) {
-    console.error('注册失败:', error)
-    errorText.value = error.message || '注册失败，请稍后重试'
+    console.error('单位注册申请失败:', error)
+    errorText.value = error.message || '单位注册申请失败，请稍后重试'
   }
 }
+
+function isWebUnitAdmin(user) {
+  return isUnitAdminUser(user)
+}
+
+function getWebLoginRoleError(user, selectedRole) {
+  if (user?.userType === 'athlete') {
+    return '运动员账号请在小程序登录'
+  }
+  if (selectedRole === 'user') {
+    if (isWebUnitAdmin(user)) return ''
+    if (user?.userType === 'unit_applicant') return '单位账号正在审核，请等待管理员审核通过后再登录'
+    return '当前账号不是报名方账号，请切换正确角色登录'
+  }
+  if (selectedRole === 'organizer' && user?.role !== 'organizer') {
+    return '当前账号不是编排方账号，请切换正确角色登录'
+  }
+  if (selectedRole === 'admin' && user?.role !== 'admin') {
+    return '当前账号不是管理员账号，请切换正确角色登录'
+  }
+  if (!['admin', 'organizer'].includes(user?.role) && !isWebUnitAdmin(user)) {
+    return '当前账号暂不允许登录 Web 端'
+  }
+  return ''
+}
+
 </script>
 
 <template>
@@ -149,17 +220,10 @@ async function handleRegister() {
 
     <section class="shell">
       <aside class="brand-panel glass">
-        <p class="brand-kicker">Boyue Sports</p>
-        <h1>博樾赛事管理系统</h1>
-        <p class="brand-copy">
-          当前已开放调试特判账号，便于前端联调。后续接入正式用户体系后将移除该特判。
-        </p>
-
-        <div class="test-account">
-          <p>报名方测试账号：<strong>test</strong> 或 <strong>18555555555</strong></p>
-          <p>编排方测试账号：<strong>organizer</strong> 或 <strong>organizer001</strong></p>
-          <p>管理员测试账号：<strong>admin</strong> 或 <strong>admin001</strong></p>
-          <p>测试密码：<strong>123456</strong></p>
+        <div class="brand-content">
+          <p class="brand-kicker">Boyue Sports</p>
+          <h1>博樾赛事管理系统</h1>
+          <span class="brand-line" aria-hidden="true"></span>
         </div>
       </aside>
 
@@ -185,7 +249,7 @@ async function handleRegister() {
           </div>
 
           <p class="auth-note" v-if="authMode === 'login'">当前：{{ roleLabel }}登录</p>
-          <p class="auth-note" v-else>创建新账号后可用于赛事报名与管理。</p>
+          <p class="auth-note" v-else>注册单位账号并提交审核，审核通过后可登录管理报名。</p>
         </div>
 
         <form v-if="authMode === 'login'" class="form" @submit.prevent="handleLogin">
@@ -204,7 +268,7 @@ async function handleRegister() {
 
           <label class="field">
             <span>账号</span>
-            <input v-model="loginForm.account" type="text" placeholder="请输入手机号 / 用户名" autocomplete="username" />
+            <input v-model="loginForm.account" type="text" placeholder="请输入身份证号 / 手机号 / 用户名" autocomplete="username" />
           </label>
 
           <label class="field">
@@ -225,34 +289,55 @@ async function handleRegister() {
             <span class="help-text">忘记密码请联系管理员或单位管理员重置</span>
           </div>
 
+          <p class="success-text" v-if="successText">{{ successText }}</p>
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
           <button type="submit" class="primary-btn">{{ roleLabel }}登录</button>
         </form>
 
         <form v-else class="form" @submit.prevent="handleRegister">
           <label class="field">
-            <span>真实姓名</span>
-            <input v-model="registerForm.realName" type="text" placeholder="请输入真实姓名" autocomplete="name" />
+            <span>负责人姓名</span>
+            <input v-model="registerForm.realName" type="text" placeholder="请输入负责人姓名" autocomplete="name" />
           </label>
-
-          <label class="field">
-            <span>昵称</span>
-            <input v-model="registerForm.nickname" type="text" placeholder="请输入昵称" autocomplete="name" />
-          </label>
-
-          <label class="field">
-            <span>身份证号</span>
-            <input v-model="registerForm.idCard" type="text" placeholder="请输入身份证号" autocomplete="off" />
-          </label>
-
-          <div class="derived-row" v-if="registerBirthdate && registerGender">
-            <span>性别：{{ registerGender }}</span>
-            <span>出生日期：{{ registerBirthdate }}</span>
-          </div>
 
           <label class="field">
             <span>手机号</span>
-            <input v-model="registerForm.phone" type="tel" placeholder="请输入手机号" autocomplete="tel" />
+            <input v-model="registerForm.phone" type="tel" placeholder="请输入负责人手机号" autocomplete="tel" />
+          </label>
+
+          <label class="field">
+            <span>单位名称</span>
+            <input v-model="registerForm.unitName" type="text" placeholder="请输入单位名称" autocomplete="organization" />
+          </label>
+
+          <label class="field">
+            <span>单位类型</span>
+            <select v-model="registerForm.unitType">
+              <option value="学校">学校</option>
+              <option value="俱乐部">俱乐部</option>
+              <option value="机构">机构</option>
+              <option value="其他">其他</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>地区</span>
+            <input v-model="registerForm.area" type="text" placeholder="请输入地区" autocomplete="address-level2" />
+          </label>
+
+          <label class="field">
+            <span>详细地址</span>
+            <input v-model="registerForm.address" type="text" placeholder="请输入详细地址" autocomplete="street-address" />
+          </label>
+
+          <label class="field">
+            <span>联系人</span>
+            <input v-model="registerForm.contactPerson" type="text" placeholder="默认使用负责人姓名" autocomplete="name" />
+          </label>
+
+          <label class="field">
+            <span>联系电话</span>
+            <input v-model="registerForm.contactPhone" type="tel" placeholder="默认使用负责人手机号" autocomplete="tel" />
           </label>
 
           <label class="field">
@@ -276,7 +361,7 @@ async function handleRegister() {
           </label>
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
-          <button type="submit" class="primary-btn">提交注册</button>
+          <button type="submit" class="primary-btn">提交单位申请</button>
         </form>
       </section>
     </section>
@@ -379,14 +464,36 @@ async function handleRegister() {
 }
 
 .brand-panel {
+  position: relative;
+  overflow: hidden;
   padding: 2rem;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  align-items: center;
+  justify-content: center;
   min-height: 640px;
+  text-align: center;
+}
+
+.brand-panel::before {
+  content: '';
+  position: absolute;
+  inset: 1.2rem;
+  border: 1px solid rgba(255, 106, 0, 0.08);
+  border-radius: 18px;
+  pointer-events: none;
+}
+
+.brand-content {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1.05rem;
+  transform: translateY(-0.5rem);
 }
 
 .brand-kicker {
+  margin: 0;
   font-size: 0.78rem;
   color: #9a3412;
   letter-spacing: 0.18em;
@@ -395,28 +502,19 @@ async function handleRegister() {
 }
 
 .brand-panel h1 {
-  margin-top: 1rem;
+  margin: 0;
   font-family: 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  font-size: clamp(2rem, 4vw, 2.9rem);
-  line-height: 1.2;
+  font-size: clamp(2.35rem, 4vw, 3.4rem);
+  line-height: 1.12;
   font-weight: 700;
   color: #0f172a;
 }
 
-.brand-copy {
-  margin-top: 1rem;
-  color: #475569;
-  line-height: 1.8;
-  max-width: 34ch;
-}
-
-.test-account {
-  margin-top: 1rem;
-  border: 1px dashed rgba(255, 106, 0, 0.4);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.9);
-  padding: 0.9rem;
-  color: #7c2d12;
+.brand-line {
+  width: 120px;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(255, 106, 0, 0.9), rgba(255, 59, 48, 0.78), transparent);
 }
 
 .auth-panel {
@@ -469,7 +567,7 @@ async function handleRegister() {
 
 .role-switch {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.5rem;
   margin-bottom: 0.2rem;
 }
@@ -499,7 +597,8 @@ async function handleRegister() {
   font-size: 0.9rem;
 }
 
-.field input {
+.field input,
+.field select {
   border: 1px solid rgba(255, 106, 0, 0.2);
   background: rgba(255, 255, 255, 0.9);
   border-radius: 14px;
@@ -508,7 +607,8 @@ async function handleRegister() {
   outline: none;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: rgba(255, 106, 0, 0.6);
   box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.14);
 }
@@ -566,6 +666,17 @@ async function handleRegister() {
   font-size: 0.88rem;
 }
 
+.success-text {
+  color: #15803d;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 520px) {
+  .role-switch {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 980px) {
   .shell {
     grid-template-columns: 1fr;
@@ -574,6 +685,10 @@ async function handleRegister() {
   .brand-panel,
   .auth-panel {
     min-height: auto;
+  }
+
+  .brand-panel {
+    min-height: 240px;
   }
 }
 

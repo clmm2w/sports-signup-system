@@ -61,7 +61,7 @@ public class FileController {
                                                    @RequestParam(value = "scope", defaultValue = "events") String scope) {
         requireLogin(token);
         if (!isConfigured()) {
-            return Response.error("OSS配置不完整，请检查环境变量");
+            return Response.error("OSS配置不完整，请检查环境变量或本地.env/.env.local配置");
         }
         if (file == null || file.isEmpty()) {
             return Response.error("请选择图片文件");

@@ -1,0 +1,81 @@
+const ORGANIZER_ROUTE_NAMES = new Set([
+  'organizer-dashboard',
+  'organizer-event',
+  'organizer-event-home',
+  'organizer-signup',
+  'organizer-single-signup',
+  'organizer-config',
+  'organizer-group',
+  'organizer-level',
+  'organizer-notice',
+  'admin-personal-info',
+])
+
+const REGISTRATION_ROUTE_NAMES = new Set([
+  'home',
+  'event-detail',
+  'profile',
+  'unit-detail',
+])
+
+export function isUnitAdminUser(user) {
+  return user?.role === 'user'
+    && !!user?.unitId
+    && (user.userType === 'unit_admin' || !user.userType)
+}
+
+export function isBackofficeUser(user) {
+  return user?.role === 'admin' || user?.role === 'organizer'
+}
+
+export function isAllowedWebUser(user) {
+  return isBackofficeUser(user) || isUnitAdminUser(user)
+}
+
+export function getRoleHomePath(user) {
+  if (user?.role === 'organizer') return '/admin/org-dashboard'
+  if (user?.role === 'admin') return '/admin/dashboard'
+  if (isUnitAdminUser(user)) return '/unit-detail'
+  return '/login'
+}
+
+export function getRegistrationHomePath(user) {
+  if (isBackofficeUser(user)) return getRoleHomePath(user)
+  return '/'
+}
+
+export function isOrganizerRoute(route) {
+  return ORGANIZER_ROUTE_NAMES.has(route?.name)
+}
+
+export function isRegistrationRoute(route) {
+  return REGISTRATION_ROUTE_NAMES.has(route?.name)
+}
+
+export function getSafePostLoginRedirect(rawRedirect, user) {
+  const defaultPath = getRoleHomePath(user)
+  if (!rawRedirect || !rawRedirect.startsWith('/') || rawRedirect.startsWith('//')) {
+    return defaultPath
+  }
+  if (rawRedirect === '/login') return defaultPath
+
+  if (isUnitAdminUser(user)) {
+    const allowed = rawRedirect === '/'
+      || rawRedirect.startsWith('/events/')
+      || rawRedirect.startsWith('/profile')
+      || rawRedirect.startsWith('/unit-detail')
+    return allowed ? rawRedirect : defaultPath
+  }
+
+  if (user?.role === 'organizer') {
+    const allowed = rawRedirect.startsWith('/admin/org-') || rawRedirect.startsWith('/admin/personal-info')
+    return allowed ? rawRedirect : defaultPath
+  }
+
+  if (user?.role === 'admin') {
+    const allowed = rawRedirect.startsWith('/admin') && !rawRedirect.startsWith('/admin/org-')
+    return allowed ? rawRedirect : defaultPath
+  }
+
+  return defaultPath
+}

@@ -3,7 +3,9 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
+import { useBadgeExport } from '../../composables/useBadgeExport'
 import { useToast } from '../../composables/useToast'
+import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestGroupApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 import * as XLSX from 'xlsx'
@@ -11,6 +13,7 @@ import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.x
 
 const router = useRouter()
 const { currentUser, updateUnit } = useAuth()
+const { exportBadges } = useBadgeExport()
 const { showToast } = useToast()
 
 const activeTab = ref('athlete')
@@ -65,6 +68,11 @@ const joinAuditForm = reactive({
 
 const athleteFilter = reactive({ gender: '', keyword: '' })
 const teamFilter = reactive({ role: '', keyword: '' })
+const participationFilter = reactive({
+  signupState: 'notEnded',
+  status: '',
+  keyword: ''
+})
 
 const loading = ref(false)
 const athletes = ref([])
@@ -241,6 +249,27 @@ function getParticipationStatusLabel(status) {
   return '未确认'
 }
 
+function getParticipationSignupState(item) {
+  const now = Date.now()
+  const start = item.signupStart ? new Date(item.signupStart).getTime() : null
+  const end = item.signupEnd ? new Date(item.signupEnd).getTime() : null
+
+  if (Number.isFinite(end) && now > end) return 'ended'
+  if (Number.isFinite(start) && now < start) return 'upcoming'
+  return 'active'
+}
+
+function getParticipationSignupStateLabel(item) {
+  const state = getParticipationSignupState(item)
+  if (state === 'ended') return '报名已截止'
+  if (state === 'upcoming') return '即将开始'
+  return '报名中'
+}
+
+function formatEventDateTime(value) {
+  return value ? new Date(value).toLocaleString('zh-CN') : '-'
+}
+
 async function withdrawSignup(item) {
   if (!confirm(`确定要撤回「${item.eventName}」的报名吗？此操作不可恢复。`)) return
 
@@ -335,6 +364,19 @@ function closeDetailModal() {
   detailData.value = { coaches: [], athletes: [] }
 }
 
+async function exportSignupBadges(item) {
+  if (!item || item.status !== 'approved') {
+    showToast('报名通过后才能导出名牌', 'warning')
+    return
+  }
+  await exportBadges({ eventId: item.eventId, signupIds: [item.id] }, showToast)
+}
+
+async function exportCurrentSignupBadges() {
+  if (!currentSignup.value) return
+  await exportSignupBadges(currentSignup.value)
+}
+
 onMounted(() => {
   if (unit.value) {
     loadAthletes()
@@ -347,11 +389,7 @@ onMounted(() => {
 })
 
 function goBack() {
-  if (window.history.length > 1) {
-    router.back()
-    return
-  }
-  router.push('/profile')
+  router.replace(getRegistrationHomePath(currentUser.value))
 }
 
 function openUnitModal() {
@@ -437,6 +475,20 @@ const filteredTeam = computed(() => {
   })
 })
 
+const filteredParticipationEvents = computed(() => {
+  const keyword = participationFilter.keyword.trim().toLowerCase()
+  return participationEvents.value.filter((item) => {
+    const signupState = getParticipationSignupState(item)
+    const stateMatch = participationFilter.signupState === 'all'
+      || (participationFilter.signupState === 'notEnded' && signupState !== 'ended')
+      || signupState === participationFilter.signupState
+    const statusMatch = !participationFilter.status || item.participationStatus === participationFilter.status
+    const keywordText = `${item.name || ''} ${item.location || ''}`.toLowerCase()
+    const keywordMatch = !keyword || keywordText.includes(keyword)
+    return stateMatch && statusMatch && keywordMatch
+  })
+})
+
 function resetAthleteFilter() {
   athleteFilter.gender = ''
   athleteFilter.keyword = ''
@@ -445,6 +497,12 @@ function resetAthleteFilter() {
 function resetTeamFilter() {
   teamFilter.role = ''
   teamFilter.keyword = ''
+}
+
+function resetParticipationFilter() {
+  participationFilter.signupState = 'notEnded'
+  participationFilter.status = ''
+  participationFilter.keyword = ''
 }
 
 function openAthleteModal(mode, item = null) {
@@ -554,6 +612,7 @@ async function handleAthleteImportChange(event) {
 
     const errors = []
     const records = []
+    const phoneRows = new Map()
 
     dataRows.forEach((row, rowIndex) => {
       const lineNo = rowIndex + 2
@@ -571,6 +630,13 @@ async function handleAthleteImportChange(event) {
       if (!idNumber) errors.push(`第${lineNo}行：身份证号不能为空`)
       if (idNumber && idCardError) errors.push(`第${lineNo}行：${idCardError}`)
       if (birthDate && idBirthdate && birthDate !== idBirthdate) errors.push(`第${lineNo}行：出生日期与身份证号不一致`)
+      if (phone) {
+        if (phoneRows.has(phone)) {
+          errors.push(`第${lineNo}行：联系电话与第${phoneRows.get(phone)}行重复，多个运动员不能共用同一手机号`)
+        } else {
+          phoneRows.set(phone, lineNo)
+        }
+      }
 
       if (name && gender && birthDate && idNumber && !idCardError && (!idBirthdate || birthDate === idBirthdate)) {
         records.push({
@@ -596,7 +662,7 @@ async function handleAthleteImportChange(event) {
       showToast(`导入完成：共${records.length}条数据`, 'success')
     } catch (apiError) {
       console.error('批量导入失败:', apiError)
-      showToast('导入失败：保存到数据库时出错', 'error')
+      showToast(`导入失败：${apiError?.message || '保存到数据库时出错'}`, 'error')
     } finally {
       loading.value = false
     }
@@ -1041,6 +1107,7 @@ async function auditIntention(item, status) {
               <td>{{ item.createdAt }}</td>
               <td>
                 <button class="row-btn edit" type="button" @click="viewFullDetail(item)">查看详情</button>
+                <button v-if="item.status === 'approved'" class="row-btn edit" type="button" @click="exportSignupBadges(item)">导出名牌</button>
                 <button class="row-btn delete" type="button" @click="withdrawSignup(item)">撤回</button>
               </td>
             </tr>
@@ -1050,15 +1117,31 @@ async function auditIntention(item, status) {
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'participation' && isUnitAdmin">
-        <div class="table-tools">
-          <p>可确认参赛 {{ participationEvents.length }} 场</p>
+        <div class="table-tools participation-tools">
+          <select v-model="participationFilter.signupState">
+            <option value="notEnded">未截止报名</option>
+            <option value="active">报名中</option>
+            <option value="upcoming">即将开始</option>
+            <option value="ended">报名已截止</option>
+            <option value="all">全部赛事</option>
+          </select>
+          <select v-model="participationFilter.status">
+            <option value="">全部确认状态</option>
+            <option value="none">未确认</option>
+            <option value="confirmed">已确认参加</option>
+            <option value="cancelled">已取消</option>
+          </select>
+          <input v-model="participationFilter.keyword" type="text" placeholder="输入赛事名称、地点搜索" />
+          <button class="tool-btn" type="button" @click="resetParticipationFilter">重置</button>
+          <p>筛选后 {{ filteredParticipationEvents.length }} / {{ participationEvents.length }} 场</p>
           <button class="tool-btn" type="button" @click="loadParticipationEvents">刷新</button>
         </div>
 
-        <table class="data-table" v-if="participationEvents.length > 0">
+        <table class="data-table" v-if="filteredParticipationEvents.length > 0">
           <thead>
             <tr>
               <th>赛事名称</th>
+              <th>报名阶段</th>
               <th>报名时间</th>
               <th>比赛地点</th>
               <th>确认状态</th>
@@ -1066,9 +1149,14 @@ async function auditIntention(item, status) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in participationEvents" :key="item.id">
+            <tr v-for="item in filteredParticipationEvents" :key="item.id">
               <td>{{ item.name }}</td>
-              <td>{{ item.signupStart ? new Date(item.signupStart).toLocaleString('zh-CN') : '-' }} 至 {{ item.signupEnd ? new Date(item.signupEnd).toLocaleString('zh-CN') : '-' }}</td>
+              <td>
+                <span :class="['tag', getParticipationSignupState(item) === 'ended' ? 'red' : getParticipationSignupState(item) === 'upcoming' ? 'blue' : 'green']">
+                  {{ getParticipationSignupStateLabel(item) }}
+                </span>
+              </td>
+              <td>{{ formatEventDateTime(item.signupStart) }} 至 {{ formatEventDateTime(item.signupEnd) }}</td>
               <td>{{ item.location || '-' }}</td>
               <td>
                 <span :class="['tag', item.participationStatus === 'confirmed' ? 'green' : item.participationStatus === 'cancelled' ? 'red' : 'blue']">
@@ -1082,7 +1170,7 @@ async function auditIntention(item, status) {
             </tr>
           </tbody>
         </table>
-        <div v-else class="empty-tip">暂无可确认参赛的赛事</div>
+        <div v-else class="empty-tip">暂无符合筛选条件的赛事</div>
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'joinAudit' && isUnitAdmin">
@@ -1236,6 +1324,7 @@ async function auditIntention(item, status) {
         </div>
 
         <div class="modal-actions roomy-actions">
+          <button v-if="currentSignup?.status === 'approved'" class="btn btn-green" type="button" @click="exportCurrentSignupBadges">导出名牌</button>
           <button class="btn btn-outline" type="button" @click="closeDetailModal">关闭</button>
         </div>
       </section>
@@ -1561,6 +1650,10 @@ async function auditIntention(item, status) {
   gap: 0.62rem;
   align-items: center;
   margin-bottom: 0.9rem;
+}
+
+.participation-tools {
+  grid-template-columns: 160px 170px minmax(220px, 1fr) auto auto auto;
 }
 
 .table-tools select,

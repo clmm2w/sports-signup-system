@@ -1,5 +1,10 @@
 let xlsxModule = null
-import { FALLBACK_PROJECT_CATALOG, getProjectCodeForExport } from '../utils/projectCatalog'
+import { FALLBACK_PROJECT_CATALOG, getCatalogItem, getProjectCodeForExport, normalizeProjectCode } from '../utils/projectCatalog'
+
+const TAEKWONDO_PROJECT_CODES = new Set([0, 1, 8, 9, 10, 11, 12, 13, 14])
+const TAEKWONDO_POOMSAE_CODES = new Set([0, 8, 10, 11])
+const TAEKWONDO_KYORUGI_CODES = new Set([1, 9])
+const TAEKWONDO_HEADERS = ['项目', '组别', '级别', '队员', '性别', '证件号']
 
 const DETAIL_HEADERS = [
   '序号',
@@ -91,6 +96,102 @@ function buildWorkbook(XLSX, event, signups) {
   return wb
 }
 
+function buildSignupWorkbook(XLSX, event, signups) {
+  if (isTaekwondoExport(event, signups)) {
+    return buildTaekwondoWorkbook(XLSX, event, signups)
+  }
+  return buildWorkbook(XLSX, event, signups)
+}
+
+function buildTaekwondoWorkbook(XLSX, event, signups) {
+  const wb = XLSX.utils.book_new()
+  const eventName = event?.name || signups.find(signup => signup.eventName)?.eventName || '未知赛事'
+  const usedSheetNames = new Set()
+
+  signups.forEach((signup, index) => {
+    const teamName = signup.unitName || `参赛单位${index + 1}`
+    const sheetName = uniqueSheetName(teamName, usedSheetNames)
+    const sheet = createTaekwondoTeamSheet(XLSX, eventName, teamName, signup)
+    XLSX.utils.book_append_sheet(wb, sheet, sheetName)
+  })
+
+  wb.Props = {
+    Title: `${eventName} 报名信息`,
+    Subject: '跆拳道赛事报名信息导出',
+    Author: 'Sports Registration System',
+    CreatedDate: new Date()
+  }
+
+  return wb
+}
+
+function createTaekwondoTeamSheet(XLSX, eventName, teamName, signup) {
+  const peopleRows = buildTaekwondoPeopleRows(signup)
+  const athleteRows = buildTaekwondoAthleteRows(signup)
+  const dividerRowIndex = 3 + peopleRows.length
+  const headerRowIndex = dividerRowIndex + 1
+  const data = [
+    [eventName],
+    [`队伍名称：${teamName}`],
+    ['姓名', '身份', '联系电话'],
+    ...peopleRows,
+    ['参赛队员信息'],
+    TAEKWONDO_HEADERS,
+    ...(athleteRows.length ? athleteRows : [['', '', '', '', '', '']])
+  ]
+  const ws = XLSX.utils.aoa_to_sheet(data)
+  ws['!cols'] = [9.17, 9.17, 14.17, 9.17, 9.17, 19.17].map(width => ({ wch: width }))
+  ws['!rows'] = data.map((_, index) => {
+    if (index === 0 || index === 1 || index === dividerRowIndex) return { hpt: 22 }
+    return { hpt: 20 }
+  })
+  ws['!merges'] = [
+    range(0, 0, 0, 5),
+    range(1, 0, 1, 5),
+    range(2, 2, 2, 5),
+    ...peopleRows.map((_, index) => range(3 + index, 2, 3 + index, 5)),
+    range(dividerRowIndex, 0, dividerRowIndex, 5)
+  ]
+
+  applyTaekwondoSheetStyle(XLSX, ws, data.length, dividerRowIndex, headerRowIndex)
+  return ws
+}
+
+function applyTaekwondoSheetStyle(XLSX, ws, rowCount, dividerRowIndex, headerRowIndex) {
+  const grayFill = { fgColor: { rgb: 'D3D3D3' } }
+  const border = thinBorder('000000')
+  const baseStyle = {
+    alignment: { horizontal: 'center', vertical: 'center', wrapText: true },
+    border
+  }
+  const grayStyle = {
+    ...baseStyle,
+    fill: grayFill
+  }
+
+  for (let row = 0; row < rowCount; row++) {
+    for (let col = 0; col < 6; col++) {
+      const cellRef = XLSX.utils.encode_cell({ r: row, c: col })
+      if (!ws[cellRef]) {
+        ws[cellRef] = { t: 's', v: '' }
+      }
+      ws[cellRef].s = { ...baseStyle }
+    }
+  }
+
+  ;[0, 1, dividerRowIndex].forEach(row => {
+    for (let col = 0; col < 6; col++) {
+      const cellRef = XLSX.utils.encode_cell({ r: row, c: col })
+      ws[cellRef].s = { ...grayStyle }
+    }
+  })
+
+  for (let col = 0; col < 6; col++) {
+    const cellRef = XLSX.utils.encode_cell({ r: headerRowIndex, c: col })
+    ws[cellRef].s = { ...baseStyle }
+  }
+}
+
 function createSheet(XLSX, { title, subtitle, headers, rows, columnWidths, filterRow, merges }) {
   const data = [
     [title],
@@ -172,6 +273,143 @@ function thinBorder(color) {
     bottom: { style: 'thin', color: { rgb: color } },
     left: { style: 'thin', color: { rgb: color } }
   }
+}
+
+function range(startRow, startCol, endRow, endCol) {
+  return {
+    s: { r: startRow, c: startCol },
+    e: { r: endRow, c: endCol }
+  }
+}
+
+function isTaekwondoExport(event, signups) {
+  if (containsTaekwondo(event?.name)) return true
+  return signups.some(signup => {
+    if (containsTaekwondo(signup.eventName)) return true
+    return (signup.athletes || []).some(isTaekwondoProject)
+  })
+}
+
+function isTaekwondoProject(athlete) {
+  const code = normalizeProjectCode(athlete?.projectCode)
+  if (code !== null && TAEKWONDO_PROJECT_CODES.has(code)) return true
+  return containsTaekwondo(athlete?.contestName)
+}
+
+function isTaekwondoPoomsae(athlete) {
+  const code = normalizeProjectCode(athlete?.projectCode)
+  if (TAEKWONDO_POOMSAE_CODES.has(code)) return true
+  return String(athlete?.contestName || '').includes('品势')
+}
+
+function isTaekwondoKyorugi(athlete) {
+  const code = normalizeProjectCode(athlete?.projectCode)
+  if (TAEKWONDO_KYORUGI_CODES.has(code)) return true
+  return String(athlete?.contestName || '').includes('竞技')
+}
+
+function containsTaekwondo(value) {
+  return String(value || '').includes('跆拳道')
+}
+
+function uniqueSheetName(rawName, usedNames) {
+  const base = sanitizeSheetName(rawName) || '参赛单位'
+  let name = base.slice(0, 31)
+  let index = 2
+  while (usedNames.has(name)) {
+    const suffix = `_${index++}`
+    name = `${base.slice(0, 31 - suffix.length)}${suffix}`
+  }
+  usedNames.add(name)
+  return name
+}
+
+function sanitizeSheetName(name) {
+  return String(name || '')
+    .replace(/[\\/?*:[\]]/g, '_')
+    .trim()
+}
+
+function buildTaekwondoPeopleRows(signup) {
+  const rows = [
+    buildPeopleRow(signup.leaders, '领队'),
+    buildPeopleRow(signup.headCoaches, '主教练')
+  ]
+  if (hasPeople(signup.staff)) {
+    rows.push(buildPeopleRow(signup.staff, '工作人员'))
+  }
+  return rows
+}
+
+function hasPeople(list) {
+  return Array.isArray(list) && list.some(item => item?.name || item?.phone)
+}
+
+function buildPeopleRow(list, role) {
+  const people = list || []
+  return [
+    people.map(item => item.name || '').filter(Boolean).join('、'),
+    role,
+    people.map(item => item.phone || '').filter(Boolean).join('、')
+  ]
+}
+
+function buildTaekwondoAthleteRows(signup) {
+  return (signup.athletes || [])
+    .filter(isTaekwondoProject)
+    .map(athlete => [
+      getTaekwondoProjectLabel(athlete),
+      athlete.groupName || '',
+      normalizeTaekwondoLevel(athlete.level),
+      getTaekwondoParticipantNames(athlete),
+      getTaekwondoParticipantGenders(athlete),
+      getTaekwondoParticipantIdCards(athlete)
+    ])
+}
+
+function getTaekwondoProjectLabel(athlete) {
+  const code = normalizeProjectCode(athlete?.projectCode)
+  if (code === 10) return '混双品势'
+  if (code === 11) return '团体品势'
+  if (isTaekwondoPoomsae(athlete)) return '个人品势'
+  if (code === 12) return '击破'
+  if (code === 13) return '幼儿体适能'
+  if (code === 14) return '跆拳道舞'
+  if (isTaekwondoKyorugi(athlete)) {
+    return normalizeSignupType(athlete.signupType) === 'team' ? '团体竞技' : '个人竞技'
+  }
+  const catalogItem = getCatalogItem(FALLBACK_PROJECT_CATALOG, code)
+  if (catalogItem?.name) return catalogItem.name.replace(/^跆拳道/, '')
+  if (athlete?.contestName) return athlete.contestName
+  if (normalizeSignupType(athlete.signupType) === 'team') return '团体竞技'
+  return '个人竞技'
+}
+
+function normalizeTaekwondoLevel(level) {
+  return String(level || '').replace(/KG/g, 'kg').replace(/Kg/g, 'kg')
+}
+
+function getTaekwondoParticipantNames(athlete) {
+  const memberNames = getMemberNames(athlete.members)
+  if (memberNames) return memberNames
+  return athlete.name || athlete.participantName || ''
+}
+
+function getTaekwondoParticipantGenders(athlete) {
+  const memberGenders = joinMemberField(athlete.members, 'gender')
+  if (memberGenders) return memberGenders
+  return athlete.gender || ''
+}
+
+function getTaekwondoParticipantIdCards(athlete) {
+  const memberIdCards = joinMemberField(athlete.members, 'idCard')
+  if (memberIdCards) return memberIdCards
+  return athlete.idCard || ''
+}
+
+function joinMemberField(members, field) {
+  if (!members || members.length === 0) return ''
+  return members.map(member => member[field] || '').filter(Boolean).join('、')
 }
 
 function buildSubtitle(event, signups) {
@@ -358,7 +596,7 @@ export function useSignupExport() {
 
       const XLSX = await loadXlsx()
       const eventName = selectedEvent?.name || '未知赛事'
-      const workbook = buildWorkbook(XLSX, selectedEvent, approvedSignups)
+      const workbook = buildSignupWorkbook(XLSX, selectedEvent, approvedSignups)
 
       downloadWorkbook(XLSX, workbook, eventName)
       showToast(`成功导出 ${approvedSignups.length} 个单位的报名信息`, 'success')
@@ -393,7 +631,7 @@ export function useSignupExport() {
 
         const XLSX = await loadXlsx()
         const eventName = selectedEvent?.name || '未知赛事'
-        const workbook = buildWorkbook(XLSX, selectedEvent, approvedSignups)
+        const workbook = buildSignupWorkbook(XLSX, selectedEvent, approvedSignups)
 
         downloadWorkbook(XLSX, workbook, eventName)
         exportedCount++

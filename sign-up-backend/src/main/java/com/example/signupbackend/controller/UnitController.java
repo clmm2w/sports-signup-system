@@ -101,7 +101,7 @@ public class UnitController {
             return currentUser;
         }
         if ("user".equals(currentUser.getRole())
-                && "unit_admin".equals(currentUser.getUserType())
+                && (currentUser.getUserType() == null || "unit_admin".equals(currentUser.getUserType()))
                 && currentUser.getUnitId() != null
                 && currentUser.getUnitId().equals(unitId)) {
             return currentUser;

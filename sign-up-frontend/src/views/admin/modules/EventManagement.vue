@@ -3,11 +3,13 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
+import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi, fileApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportMultipleEvents } = useSignupExport()
+const { exportGeneratedOrderBook } = useOrderBook()
 
 const loading = ref(false)
 const events = ref([])
@@ -15,7 +17,10 @@ const eventCoverInput = ref(null)
 const showParticipationModal = ref(false)
 const currentParticipationEvent = ref(null)
 const participationUnits = ref([])
+const showOrderBookFormatModal = ref(false)
+const orderBookEventId = ref(null)
 
+const isAdmin = computed(() => currentUser.value?.role === 'admin')
 const isOrganizer = computed(() => currentUser.value?.role === 'organizer')
 
 async function loadEvents() {
@@ -223,7 +228,7 @@ function closeEventModal() {
 }
 
 const canEditEvent = computed(() => {
-  return eventModalMode.value === 'add' || eventForm.auditStatus === 'pending'
+  return isAdmin.value || eventModalMode.value === 'add' || eventForm.auditStatus === 'pending'
 })
 
 function handleSaveEvent() {
@@ -286,7 +291,7 @@ async function saveEvent() {
         gameStart: eventForm.eventStartDate ? eventForm.eventStartDate + ' 08:00:00' : null,
         gameEnd: eventForm.eventEndDate ? eventForm.eventEndDate + ' 18:00:00' : null,
         status: 'open',
-        auditStatus: 'pending',
+        auditStatus: eventForm.auditStatus || 'pending',
       }
       await eventApi.create(eventData)
       showToast('赛事添加成功', 'success')
@@ -346,21 +351,26 @@ function newEvent() {
   openNewEventModal()
 }
 
-function exportEventNames() {
-  // 下载参赛证PDF
-  const link = document.createElement('a')
-  link.href = '/files/小明_正式参赛证.pdf'
-  link.download = '小明_正式参赛证.pdf'
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  showToast('名牌导出功能已触发', 'success')
+function handleExportOrderBook() {
+  if (checkedEventIds.value.length === 0) {
+    showToast('请先选择一个赛事', 'error')
+    return
+  }
+  if (checkedEventIds.value.length > 1) {
+    showToast('一次只能导出一个赛事的秩序册', 'error')
+    return
+  }
+  orderBookEventId.value = checkedEventIds.value[0]
+  showOrderBookFormatModal.value = true
 }
 
-function downloadOrder() {
-  // 下载秩序册模板
-  window.open('/files/赛事秩序册模板.doc', '_blank')
-  showToast('秩序册下载功能已触发', 'success')
+function closeOrderBookFormatModal() {
+  showOrderBookFormatModal.value = false
+}
+
+async function confirmExportOrderBook(format) {
+  showOrderBookFormatModal.value = false
+  await exportGeneratedOrderBook(orderBookEventId.value, showToast, format)
 }
 
 async function exportSignupInfo() {
@@ -371,10 +381,6 @@ async function exportSignupInfo() {
     (id) => signupApi.getFullInfoByEventId(id),
     showToast
   )
-}
-
-function syncToRegistrationSystem() {
-  showToast('同步数据至报名系统功能已触发', 'success')
 }
 
 function importEventTemplate() {
@@ -462,10 +468,8 @@ function closeParticipationModal() {
           <button class="btn btn-primary" type="button" @click="newEvent">新增</button>
         </div>
         <div class="event-actions-right">
-          <button class="btn btn-green" type="button" @click="exportEventNames">名牌导出</button>
-          <button class="btn btn-green" type="button" @click="downloadOrder">秩序册下载</button>
+          <button class="btn btn-green" type="button" @click="handleExportOrderBook">导出秩序册</button>
           <button class="btn btn-outline" type="button" @click="exportSignupInfo">报名信息导出</button>
-          <button class="btn btn-orange" type="button" @click="syncToRegistrationSystem">同步数据至报名系统</button>
         </div>
       </div>
 
@@ -523,6 +527,25 @@ function closeParticipationModal() {
         </div>
       </div>
     </section>
+
+    <div class="modal-mask" v-if="showOrderBookFormatModal" @click.self="closeOrderBookFormatModal">
+      <div class="order-book-format-modal" role="dialog" aria-modal="true" aria-labelledby="order-book-format-title">
+        <div class="order-book-format-header">
+          <h2 id="order-book-format-title">导出秩序册</h2>
+          <button type="button" class="modal-close" @click="closeOrderBookFormatModal">×</button>
+        </div>
+        <div class="order-book-format-body">
+          <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('docx')">
+            <span class="order-book-format-name">Word</span>
+            <span class="order-book-format-ext">.docx</span>
+          </button>
+          <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('pdf')">
+            <span class="order-book-format-name">PDF</span>
+            <span class="order-book-format-ext">.pdf</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="modal-mask" v-if="showEventModal" @click.self="closeEventModal">
       <section class="event-modal">
@@ -719,6 +742,14 @@ function closeParticipationModal() {
 .event-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .event-modal-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }
 .modal-close { border: none; background: transparent; font-size: 1.8rem; line-height: 1; color: #6b7280; cursor: pointer; }
+.order-book-format-modal { width: min(420px, 100%); border-radius: 16px; background: #fff; border: 1px solid rgba(148, 163, 184, 0.24); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18); overflow: hidden; }
+.order-book-format-header { padding: 1rem 1.15rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
+.order-book-format-header h2 { margin: 0; color: #0f172a; font-size: 1.15rem; }
+.order-book-format-body { padding: 1.15rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+.order-book-format-btn { min-height: 84px; border: 1px solid rgba(37, 99, 235, 0.28); border-radius: 10px; background: #fff; color: #1e40af; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.25rem; font-weight: 700; }
+.order-book-format-btn:hover { border-color: #2563eb; background: #eff6ff; }
+.order-book-format-name { font-size: 1.05rem; }
+.order-book-format-ext { color: #64748b; font-size: 0.86rem; font-weight: 600; }
 .event-modal-content { padding: 1.2rem; }
 .event-form-grid { display: grid; gap: 1.2rem; margin-bottom: 1rem; }
 .event-form-grid.two-col { grid-template-columns: 1fr 1fr; }

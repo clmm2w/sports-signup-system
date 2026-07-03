@@ -134,7 +134,7 @@ function selectItem(item) {
 
 function handleLogout() {
   logout()
-  router.push('/login')
+  router.replace('/login')
 }
 
 function openProfile() {
