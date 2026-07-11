@@ -15,7 +15,7 @@ import com.example.signupbackend.mapper.ContestGroupItemMapper;
 import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.service.SignupCoachService;
 import com.example.signupbackend.service.SignupParticipantService;
-import com.example.signupbackend.utils.ProjectCatalog;
+import com.example.signupbackend.service.ProjectCatalogService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -69,6 +69,9 @@ public class SignupServiceImpl implements SignupService {
     
     @Autowired
     private SignupParticipantService signupParticipantService;
+    
+    @Autowired
+    private ProjectCatalogService projectCatalogService;
 
     @Autowired
     private SignupIntentionMapper signupIntentionMapper;
@@ -628,7 +631,7 @@ public class SignupServiceImpl implements SignupService {
             throw new IllegalArgumentException("项目组别不属于当前赛事");
         }
         Contest contest = contestMapper.findById(contestGroup.getContestId());
-        if (contest != null && contest.getProjectCode() != null && !ProjectCatalog.supportsSignupType(contest.getProjectCode(), signupType)) {
+        if (contest != null && contest.getProjectCode() != null && !projectCatalogService.supportsSignupType(contest.getProjectCode(), signupType)) {
             throw new IllegalArgumentException("所选项目不支持当前报名类型");
         }
 

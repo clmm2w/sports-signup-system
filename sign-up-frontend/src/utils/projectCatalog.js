@@ -63,6 +63,7 @@ export function getCatalogItemByName(catalog, name) {
 export function getProjectCodeForExport(projectCode, contestName, catalog = FALLBACK_PROJECT_CATALOG) {
   const normalizedCode = normalizeProjectCode(projectCode)
   if (getCatalogItem(catalog, normalizedCode)) return normalizedCode
+  if (normalizedCode !== null) return normalizedCode
   const item = getCatalogItemByName(catalog, contestName)
   return item ? item.code : ''
 }

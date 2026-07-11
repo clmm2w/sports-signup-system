@@ -88,6 +88,11 @@ export const eventApi = {
   audit: (id, auditStatus) => api.put(`/event/audit/${id}`, { auditStatus }),
   delete: (id) => api.delete(`/event/delete/${id}`),
   deleteBatch: (ids) => api.delete('/event/delete-batch', { data: ids }),
+  uploadRegulation: (id, formData) => api.post(`/event/${id}/regulation`, formData),
+  previewRegulation: (id) => api.get(`/event/${id}/regulation`, {
+    responseType: 'blob'
+  }),
+  deleteRegulation: (id) => api.delete(`/event/${id}/regulation`),
   uploadOrderBook: (id, formData) => api.post(`/event/${id}/order-book`, formData),
   downloadOrderBook: (id) => api.get(`/event/${id}/order-book`, {
     responseType: 'blob'
@@ -97,6 +102,10 @@ export const eventApi = {
     responseType: 'blob'
   }),
   deleteOrderBook: (id) => api.delete(`/event/${id}/order-book`)
+}
+
+export const dashboardApi = {
+  getOverview: () => api.get('/dashboard/overview')
 }
 
 export const fileApi = {
@@ -224,6 +233,12 @@ export const contestApi = {
   update: (data) => api.put('/contest/update', data),
   delete: (id) => api.delete(`/contest/delete/${id}`),
   deleteBatch: (ids) => api.delete('/contest/delete-batch', { data: ids })
+}
+
+export const projectCatalogApi = {
+  getList: () => api.get('/project-catalog/list'),
+  create: (data) => api.post('/project-catalog/create', data),
+  update: (data) => api.put('/project-catalog/update', data)
 }
 
 export const contestGroupApi = {

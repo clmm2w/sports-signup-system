@@ -145,6 +145,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicOrderBookPath(String path) {
-        return path.matches("^/api/event/\\d+/order-book(/export)?$");
+        return path.matches("^/api/event/\\d+/(order-book(/export)?|regulation)$");
     }
 }

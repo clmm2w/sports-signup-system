@@ -6,6 +6,7 @@ import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.service.EventRegulationStorageService;
 import org.springframework.stereotype.Service;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -23,6 +24,9 @@ public class EventServiceImpl implements EventService {
     
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private EventRegulationStorageService eventRegulationStorageService;
 
     @Override
     public List<Event> findAll() {
@@ -133,8 +137,9 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
-    public void createEvent(Event event) {
+    public Long createEvent(Event event) {
         eventMapper.insert(event);
+        return event.getId();
     }
 
     @Override
@@ -158,13 +163,34 @@ public class EventServiceImpl implements EventService {
     }
 
     @Override
+    public void updateRegulation(Long id, String objectKey, String fileName, Long fileSize) {
+        eventMapper.updateRegulation(id, objectKey, fileName, fileSize);
+    }
+
+    @Override
+    public void clearRegulation(Long id) {
+        eventMapper.clearRegulation(id);
+    }
+
+    @Override
     public void deleteEvent(Long id) {
+        Event event = eventMapper.findById(id);
         eventMapper.delete(id);
+        if (event != null) {
+            eventRegulationStorageService.deleteQuietly(event.getRegulationObjectKey());
+        }
     }
 
     @Override
     public void deleteBatch(List<Long> ids) {
+        List<String> objectKeys = ids == null ? List.of() : ids.stream()
+                .map(eventMapper::findById)
+                .filter(java.util.Objects::nonNull)
+                .map(Event::getRegulationObjectKey)
+                .filter(key -> key != null && !key.isBlank())
+                .toList();
         eventMapper.deleteBatch(ids);
+        objectKeys.forEach(eventRegulationStorageService::deleteQuietly);
     }
 
     private void calculateSignupStatus(Event event) {

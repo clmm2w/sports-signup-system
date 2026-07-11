@@ -5,7 +5,7 @@ import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.service.ContestService;
-import com.example.signupbackend.utils.ProjectCatalog;
+import com.example.signupbackend.service.ProjectCatalogService;
 import com.example.signupbackend.entity.ProjectCatalogItem;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -25,6 +25,8 @@ public class ContestServiceImpl implements ContestService {
     private ContestGroupMapper contestGroupMapper;
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+    @Autowired
+    private ProjectCatalogService projectCatalogService;
 
     @Override
     public List<Contest> findByEventId(Long eventId) {
@@ -141,7 +143,7 @@ public class ContestServiceImpl implements ContestService {
         if (contest.getProjectCode() == null) {
             throw new IllegalArgumentException("项目编号不能为空");
         }
-        ProjectCatalogItem catalogItem = ProjectCatalog.requireByCode(contest.getProjectCode());
+        ProjectCatalogItem catalogItem = projectCatalogService.requireByCode(contest.getProjectCode());
         String inputName = contest.getName() == null ? "" : contest.getName().trim();
         if (!inputName.isBlank() && !catalogItem.getName().equals(inputName)) {
             throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 对应的项目名称应为：" + catalogItem.getName());

@@ -4,6 +4,7 @@ import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.EventBriefInfoVO;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.EventService;
+import com.example.signupbackend.service.EventRegulationStorageService;
 import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.AuthUserResolver;
@@ -61,6 +62,9 @@ public class EventController {
 
     @Autowired
     private OrderBookService orderBookService;
+
+    @Autowired
+    private EventRegulationStorageService eventRegulationStorageService;
 
     @Value("${app.upload.path}")
     private String uploadPath;
@@ -140,8 +144,8 @@ public class EventController {
         if ("organizer".equals(currentUser.getRole())) {
             event.setOrganizerId(currentUser.getId());
         }
-        eventService.createEvent(event);
-        return Response.success("创建成功");
+        Long eventId = eventService.createEvent(event);
+        return Response.success(Map.of("id", eventId));
     }
 
     @PutMapping("/update")
@@ -326,6 +330,73 @@ public class EventController {
         }
     }
 
+    @PostMapping("/{id}/regulation")
+    public Response<Event> uploadRegulation(@RequestHeader(value = "Authorization", required = false) String token,
+                                            @PathVariable Long id,
+                                            @RequestParam("file") MultipartFile file) {
+        Event existing = requireManageableEvent(token, id);
+        EventRegulationStorageService.StoredRegulation stored = eventRegulationStorageService.upload(id, file);
+        try {
+            eventService.updateRegulation(id, stored.objectKey(), stored.fileName(), stored.fileSize());
+        } catch (RuntimeException e) {
+            eventRegulationStorageService.deleteQuietly(stored.objectKey());
+            throw e;
+        }
+        eventRegulationStorageService.deleteQuietly(existing.getRegulationObjectKey());
+        return Response.success(eventService.findById(id));
+    }
+
+    @GetMapping("/{id}/regulation")
+    public void previewRegulation(@RequestHeader(value = "Authorization", required = false) String token,
+                                  @PathVariable Long id,
+                                  HttpServletResponse response) {
+        Event event = eventService.findById(id);
+        if (event == null || !event.hasRegulation()) {
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return;
+        }
+
+        if (!"approved".equals(event.getAuditStatus())) {
+            User currentUser = authUserResolver.resolve(token);
+            if (!canManageEvent(currentUser, event)) {
+                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
+        }
+
+        String fileName = event.getRegulationFileName() == null ? "event-regulation.pdf" : event.getRegulationFileName();
+        String extension = eventRegulationStorageService.extensionForFileName(fileName);
+        response.setContentType(eventRegulationStorageService.contentTypeForFileName(fileName));
+        if (event.getRegulationFileSize() != null) {
+            response.setContentLengthLong(event.getRegulationFileSize());
+        }
+        String encodedFileName = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+        response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                "inline; filename=\"event-regulation" + extension + "\"; filename*=UTF-8''" + encodedFileName);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        try {
+            eventRegulationStorageService.writeTo(event.getRegulationObjectKey(), response.getOutputStream());
+            response.flushBuffer();
+        } catch (Exception e) {
+            if (!response.isCommitted()) {
+                response.reset();
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+            }
+        }
+    }
+
+    @DeleteMapping("/{id}/regulation")
+    public Response<?> deleteRegulation(@RequestHeader(value = "Authorization", required = false) String token,
+                                        @PathVariable Long id) {
+        Event event = requireManageableEvent(token, id);
+        if (!event.hasRegulation()) {
+            return Response.error(404, "该赛事暂无赛事规程");
+        }
+        eventService.clearRegulation(id);
+        eventRegulationStorageService.deleteQuietly(event.getRegulationObjectKey());
+        return Response.success("赛事规程已删除");
+    }
+
     private boolean isValidExternalApiToken(String apiToken) {
         return externalApiToken != null && externalApiToken.equals(apiToken);
     }
@@ -363,13 +434,21 @@ public class EventController {
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
-        if ("admin".equals(currentUser.getRole())) {
-            return event;
-        }
-        if (Objects.equals(event.getOrganizerId(), currentUser.getId())
-                || Objects.equals(event.getCreatorId(), currentUser.getId())) {
+        if (canManageEvent(currentUser, event)) {
             return event;
         }
         throw new SecurityException("无权操作该赛事");
+    }
+
+    private boolean canManageEvent(User currentUser, Event event) {
+        if (currentUser == null || event == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            return false;
+        }
+        if ("admin".equals(currentUser.getRole())) {
+            return true;
+        }
+        return "organizer".equals(currentUser.getRole())
+                && (Objects.equals(event.getOrganizerId(), currentUser.getId())
+                || Objects.equals(event.getCreatorId(), currentUser.getId()));
     }
 }

@@ -72,6 +72,9 @@ public class AthleteServiceImpl implements AthleteService {
     @Transactional
     public Athlete createAthlete(Athlete athlete) {
         normalizeAndValidateAthlete(athlete);
+        if (athleteMapper.findByIdCard(athlete.getIdCard()) != null) {
+            throw new IllegalArgumentException("身份证号已存在：" + athlete.getIdCard());
+        }
         athleteMapper.insert(athlete);
         ensureAthleteAccount(athlete, SOURCE_TYPE_MANUAL_CREATE);
         return athleteMapper.findById(athlete.getId());

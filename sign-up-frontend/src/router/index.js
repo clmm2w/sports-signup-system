@@ -39,6 +39,7 @@ const router = createRouter({
         { path: 'event-home', name: 'admin-event-home', component: () => import('../views/admin/modules/EventHome.vue') },
         { path: 'group', name: 'admin-group', component: () => import('../views/admin/modules/GroupManagement.vue') },
         { path: 'level', name: 'admin-level', component: () => import('../views/admin/modules/LevelManagement.vue') },
+        { path: 'project-catalog', name: 'admin-project-catalog', component: () => import('../views/admin/modules/ProjectCatalogManagement.vue') },
         { path: 'account', name: 'admin-account', component: () => import('../views/admin/modules/AccountManagement.vue') },
         { path: 'system-config', name: 'admin-system-config', component: () => import('../views/admin/modules/SystemConfig.vue') },
         { path: 'single-signup', name: 'admin-signup', component: () => import('../views/admin/modules/SingleSignup.vue') },
@@ -54,7 +55,7 @@ const router = createRouter({
         { path: 'org-config', name: 'organizer-config', component: () => import('../views/admin/organizer/OrganizerEventConfig.vue'), meta: { role: 'organizer' } },
         { path: 'org-group', name: 'organizer-group', component: () => import('../views/admin/modules/GroupManagement.vue'), meta: { role: 'organizer' } },
         { path: 'org-level', name: 'organizer-level', component: () => import('../views/admin/modules/LevelManagement.vue'), meta: { role: 'organizer' } },
-        { path: 'org-notice', name: 'organizer-notice', component: () => import('../views/admin/organizer/OrganizerNoticeManagement.vue'), meta: { role: 'organizer' } },
+        { path: 'org-notice', redirect: '/admin/org-event', meta: { role: 'organizer' } },
       ]
     },
   ],

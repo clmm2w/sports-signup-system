@@ -7,6 +7,7 @@ import com.example.signupbackend.mapper.ContestGroupItemMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
 import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
+import com.example.signupbackend.service.ProjectCatalogService;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.ProjectCatalog;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -28,6 +29,8 @@ public class ContestGroupItemController {
     private ContestMapper contestMapper;
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+    @Autowired
+    private ProjectCatalogService projectCatalogService;
 
     @GetMapping("/list")
     public Response<List<ContestGroupItem>> getList(@RequestParam(required = false) Long eventId,
@@ -79,7 +82,7 @@ public class ContestGroupItemController {
             throw new IllegalArgumentException("请先为竞赛项目维护项目编号");
         }
         String signupType = ProjectCatalog.normalizeSignupType(item.getSignupType());
-        if (!ProjectCatalog.supportsSignupType(contest.getProjectCode(), signupType)) {
+        if (!projectCatalogService.supportsSignupType(contest.getProjectCode(), signupType)) {
             throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 不支持报名类型：" + item.getSignupType());
         }
         item.setSignupType(signupType);

@@ -1,9 +1,12 @@
 <script setup>
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { eventApi } from '../../../utils/api'
 
 const { showToast } = useToast()
+const route = useRoute()
+const router = useRouter()
 
 const auditFilter = reactive({
   eventName: '',
@@ -46,6 +49,7 @@ async function loadAuditEvents() {
   try {
     const res = await eventApi.getAllList()
     auditEvents.value = res.data || []
+    applyRouteFilters()
   } catch (error) {
     console.error('加载赛事列表失败:', error)
     showToast('加载失败', 'error')
@@ -59,11 +63,36 @@ function queryAuditEvents() {
   checkedAuditIds.value = []
 }
 
+function queryValue(value) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function applyRouteFilters() {
+  const auditStatus = queryValue(route.query.auditStatus)
+  const eventId = queryValue(route.query.eventId)
+  const hasRouteFilter = auditStatus !== undefined || eventId !== undefined
+
+  if (!hasRouteFilter) return
+
+  auditFilter.eventName = ''
+  auditFilter.auditStatus = ['pending', 'approved', 'rejected'].includes(auditStatus) ? auditStatus : ''
+
+  if (eventId) {
+    const event = auditEvents.value.find((item) => Number(item.id) === Number(eventId))
+    if (event) auditFilter.eventName = event.name
+  }
+
+  queryAuditEvents()
+}
+
 function resetAuditEvents() {
   auditFilter.eventName = ''
   auditFilter.auditStatus = ''
   auditCurrentPage.value = 1
   checkedAuditIds.value = []
+  if (route.query.auditStatus !== undefined || route.query.eventId !== undefined) {
+    router.replace({ path: route.path })
+  }
 }
 
 function showAllAuditEvents() {
@@ -164,6 +193,10 @@ function auditStatusLabel(status) {
 
 onMounted(() => {
   loadAuditEvents()
+})
+
+watch(() => [route.query.auditStatus, route.query.eventId], () => {
+  applyRouteFilters()
 })
 </script>
 

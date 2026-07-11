@@ -7,7 +7,6 @@ const ORGANIZER_ROUTE_NAMES = new Set([
   'organizer-config',
   'organizer-group',
   'organizer-level',
-  'organizer-notice',
   'admin-personal-info',
 ])
 

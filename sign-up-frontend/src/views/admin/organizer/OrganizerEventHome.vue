@@ -8,6 +8,7 @@ import { useBadgeExport } from '../../../composables/useBadgeExport'
 import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, signupApi } from '../../../utils/api'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
+import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
 import * as XLSX from 'xlsx'
 
@@ -84,6 +85,11 @@ async function chooseAdminEvent() {
     setBackofficeSelectedEvent(adminSelectedEvent.value, currentUser.value)
     await loadContestGroups(adminEventSelectedId.value)
   }
+}
+
+async function handleRegulationUpdated() {
+  setBackofficeSelectedEvent(adminSelectedEvent.value, currentUser.value)
+  await loadEvents()
 }
 
 async function searchAdminEvent() {
@@ -305,6 +311,12 @@ onMounted(() => {
         </div>
       </article>
     </section>
+
+    <EventRegulationPanel
+      v-if="adminSelectedEvent"
+      :event="adminSelectedEvent"
+      @updated="handleRegulationUpdated"
+    />
 
     <section v-if="adminSelectedEvent" class="admin-contest-section">
       <div class="admin-section-head">

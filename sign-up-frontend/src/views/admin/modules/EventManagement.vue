@@ -1,19 +1,27 @@
 <script setup>
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi, fileApi } from '../../../utils/api'
+import { useEventRegulation } from '../../../composables/useEventRegulation'
+import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
+const route = useRoute()
+const router = useRouter()
 const { exportMultipleEvents } = useSignupExport()
 const { exportGeneratedOrderBook } = useOrderBook()
+const { validateRegulationFile, uploadRegulation } = useEventRegulation()
 
 const loading = ref(false)
 const events = ref([])
 const eventCoverInput = ref(null)
+const eventRegulationInput = ref(null)
+const pendingRegulationFile = ref(null)
 const showParticipationModal = ref(false)
 const currentParticipationEvent = ref(null)
 const participationUnits = ref([])
@@ -37,6 +45,8 @@ async function loadEvents() {
       name: event.name,
       date: event.date,
       // 从 gameStart 和 gameEnd 提取日期部分
+      gameStart: event.gameStart,
+      gameEnd: event.gameEnd,
       eventStartDate: event.gameStart ? event.gameStart.substring(0, 10) : event.date,
       eventEndDate: event.gameEnd ? event.gameEnd.substring(0, 10) : event.date,
       signupStart: event.signupStart,
@@ -52,6 +62,10 @@ async function loadEvents() {
       auditStatus: event.auditStatus || 'pending',
       status: event.status || 'open',
       coverUrl: event.coverUrl || '',
+      hasRegulation: Boolean(event.hasRegulation),
+      regulationFileName: event.regulationFileName || null,
+      regulationFileSize: event.regulationFileSize || null,
+      regulationUploadedAt: event.regulationUploadedAt || null,
     }))
   } catch (error) {
     console.error('加载赛事列表失败:', error)
@@ -63,6 +77,8 @@ async function loadEvents() {
 
 const eventFilter = reactive({
   name: '',
+  auditStatus: '',
+  stage: '',
 })
 const eventPageSize = ref(20)
 const eventCurrentPage = ref(1)
@@ -85,6 +101,10 @@ const eventForm = reactive({
   organizerContact: '',
   auditStatus: 'pending',
   coverUrl: '',
+  hasRegulation: false,
+  regulationFileName: null,
+  regulationFileSize: null,
+  regulationUploadedAt: null,
 })
 
 const organizerList = ref([])
@@ -92,6 +112,11 @@ const organizerList = ref([])
 onMounted(async () => {
   await loadEvents()
   await loadOrganizers()
+  applyRouteFilters()
+})
+
+watch(() => [route.query.auditStatus, route.query.stage, route.query.eventId], () => {
+  applyRouteFilters()
 })
 
 async function loadOrganizers() {
@@ -111,7 +136,15 @@ function onOrganizerChange() {
 
 const filteredEvents = computed(() => {
   const name = eventFilter.name.trim().toLowerCase()
-  return events.value.filter((item) => !name || item.name.toLowerCase().includes(name))
+  const auditStatus = eventFilter.auditStatus
+  const stage = eventFilter.stage
+
+  return events.value.filter((item) => {
+    const nameMatched = !name || item.name.toLowerCase().includes(name)
+    const auditMatched = !auditStatus || item.auditStatus === auditStatus
+    const stageMatched = !stage || eventMatchesStage(item, stage)
+    return nameMatched && auditMatched && stageMatched
+  })
 })
 
 const eventTotal = computed(() => filteredEvents.value.length)
@@ -134,16 +167,54 @@ function queryEvents() {
   checkedEventIds.value = []
 }
 
+function queryValue(value) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function normalizeEventId(id) {
+  return String(id || '').replace('em-', '')
+}
+
+function applyRouteFilters() {
+  const auditStatus = queryValue(route.query.auditStatus)
+  const stage = queryValue(route.query.stage)
+  const eventId = queryValue(route.query.eventId)
+  const hasRouteFilter = auditStatus !== undefined || stage !== undefined || eventId !== undefined
+
+  if (!hasRouteFilter) return
+
+  eventFilter.name = ''
+  eventFilter.auditStatus = ['pending', 'approved', 'rejected'].includes(auditStatus) ? auditStatus : ''
+  eventFilter.stage = ['closing-soon', 'open', 'upcoming', 'running', 'ended'].includes(stage) ? stage : ''
+
+  if (eventId) {
+    const event = events.value.find((item) => Number(normalizeEventId(item.id)) === Number(eventId))
+    if (event) eventFilter.name = event.name
+  }
+
+  queryEvents()
+}
+
 function resetEvents() {
   eventFilter.name = ''
+  eventFilter.auditStatus = ''
+  eventFilter.stage = ''
   eventCurrentPage.value = 1
   checkedEventIds.value = []
+  if (route.query.auditStatus !== undefined || route.query.stage !== undefined || route.query.eventId !== undefined) {
+    router.replace({ path: route.path })
+  }
 }
 
 function showAllEvents() {
   eventFilter.name = ''
+  eventFilter.auditStatus = ''
+  eventFilter.stage = ''
   eventCurrentPage.value = 1
   checkedEventIds.value = []
+  if (route.query.auditStatus !== undefined || route.query.stage !== undefined || route.query.eventId !== undefined) {
+    router.replace({ path: route.path })
+  }
 }
 
 function toggleCheckAllEvents() {
@@ -191,6 +262,11 @@ function openNewEventModal() {
   eventForm.organizer = ''
   eventForm.organizerContact = ''
   eventForm.coverUrl = ''
+  eventForm.hasRegulation = false
+  eventForm.regulationFileName = null
+  eventForm.regulationFileSize = null
+  eventForm.regulationUploadedAt = null
+  pendingRegulationFile.value = null
   showEventModal.value = true
 }
 
@@ -220,6 +296,11 @@ function openEditEventModal(event) {
   eventForm.organizerContact = event.contact || event.organizerContact || ''
   eventForm.auditStatus = event.auditStatus || 'pending'
   eventForm.coverUrl = event.coverUrl || ''
+  eventForm.hasRegulation = Boolean(event.hasRegulation)
+  eventForm.regulationFileName = event.regulationFileName || null
+  eventForm.regulationFileSize = event.regulationFileSize || null
+  eventForm.regulationUploadedAt = event.regulationUploadedAt || null
+  pendingRegulationFile.value = null
   showEventModal.value = true
 }
 
@@ -293,8 +374,24 @@ async function saveEvent() {
         status: 'open',
         auditStatus: eventForm.auditStatus || 'pending',
       }
-      await eventApi.create(eventData)
-      showToast('赛事添加成功', 'success')
+      const createResponse = await eventApi.create(eventData)
+      const createdId = createResponse.data?.id
+      if (!createdId) throw new Error('赛事创建成功但未返回赛事ID')
+
+      eventForm.id = `em-${createdId}`
+      eventForm.auditStatus = 'pending'
+      if (pendingRegulationFile.value) {
+        try {
+          const updated = await uploadRegulation(createdId, pendingRegulationFile.value)
+          applyRegulationUpdate(updated)
+        } catch (error) {
+          eventModalMode.value = 'edit'
+          await loadEvents()
+          showToast(`赛事已创建，规程上传失败：${error.message || '请重新上传'}`, 'warning')
+          return
+        }
+      }
+      showToast(pendingRegulationFile.value ? '赛事及规程添加成功' : '赛事添加成功', 'success')
     } else {
       const eventData = {
         id: parseInt(eventForm.id.replace('em-', '')),
@@ -316,10 +413,46 @@ async function saveEvent() {
       showToast('赛事信息更新成功', 'success')
     }
     showEventModal.value = false
+    pendingRegulationFile.value = null
     loadEvents()
   } catch (error) {
     console.error('保存赛事失败:', error)
     showToast('保存失败：' + (error.message || '未知错误'), 'error')
+  }
+}
+
+function openPendingRegulationUpload() {
+  eventRegulationInput.value?.click()
+}
+
+function handlePendingRegulationChange(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const error = validateRegulationFile(file)
+  if (error) {
+    showToast(error, 'error')
+    return
+  }
+  pendingRegulationFile.value = file
+}
+
+function clearPendingRegulation() {
+  pendingRegulationFile.value = null
+}
+
+function applyRegulationUpdate(updated) {
+  if (!updated) return
+  eventForm.hasRegulation = Boolean(updated.hasRegulation)
+  eventForm.regulationFileName = updated.regulationFileName || null
+  eventForm.regulationFileSize = updated.regulationFileSize || null
+  eventForm.regulationUploadedAt = updated.regulationUploadedAt || null
+  const listItem = events.value.find(item => String(item.id).replace('em-', '') === String(updated.id))
+  if (listItem) {
+    listItem.hasRegulation = eventForm.hasRegulation
+    listItem.regulationFileName = eventForm.regulationFileName
+    listItem.regulationFileSize = eventForm.regulationFileSize
+    listItem.regulationUploadedAt = eventForm.regulationUploadedAt
   }
 }
 
@@ -414,6 +547,31 @@ function auditStatusLabel(status) {
   return '未审核'
 }
 
+function parseDate(value) {
+  if (!value) return null
+  const parsed = new Date(String(value).replace(' ', 'T'))
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function eventMatchesStage(event, stage) {
+  if (event.auditStatus !== 'approved') return false
+
+  const now = Date.now()
+  const signupStart = parseDate(event.signupStart)?.getTime()
+  const signupEnd = parseDate(event.signupEnd)?.getTime()
+  const gameStart = parseDate(event.gameStart || event.eventStartDate)?.getTime()
+  const gameEnd = parseDate(event.gameEnd || event.eventEndDate)?.getTime()
+
+  if (stage === 'closing-soon') {
+    return Boolean(signupEnd && signupEnd >= now && signupEnd <= now + 7 * 24 * 60 * 60 * 1000)
+  }
+  if (stage === 'open') return Boolean(signupStart && signupEnd && now >= signupStart && now <= signupEnd)
+  if (stage === 'upcoming') return Boolean(signupEnd && gameStart && signupEnd < now && gameStart > now)
+  if (stage === 'running') return Boolean(signupEnd && gameStart && gameEnd && signupEnd < now && now >= gameStart && now <= gameEnd)
+  if (stage === 'ended') return Boolean(signupEnd && gameEnd && signupEnd < now && gameEnd < now)
+  return true
+}
+
 function participationStatusLabel(status) {
   if (status === 'confirmed') return '已确认'
   if (status === 'cancelled') return '已取消'
@@ -451,6 +609,26 @@ function closeParticipationModal() {
         <label>
           <span>赛事名称</span>
           <input v-model="eventFilter.name" type="text" placeholder="请输入赛事名称" />
+        </label>
+        <label>
+          <span>审核状态</span>
+          <select v-model="eventFilter.auditStatus">
+            <option value="">全部</option>
+            <option value="pending">未审核</option>
+            <option value="approved">已通过</option>
+            <option value="rejected">已驳回</option>
+          </select>
+        </label>
+        <label>
+          <span>赛事阶段</span>
+          <select v-model="eventFilter.stage">
+            <option value="">全部</option>
+            <option value="closing-soon">7日内截止报名</option>
+            <option value="open">报名开放</option>
+            <option value="upcoming">等待开赛</option>
+            <option value="running">比赛进行</option>
+            <option value="ended">已经结束</option>
+          </select>
         </label>
         <div class="query-actions vertical">
           <button class="btn btn-primary" type="button" @click="queryEvents">查询</button>
@@ -558,7 +736,7 @@ function closeParticipationModal() {
           <div class="event-form-grid">
             <label>
               <span class="required">赛事名称:</span>
-              <input v-model="eventForm.name" type="text" />
+              <input v-model="eventForm.name" type="text" :disabled="!canEditEvent" />
             </label>
           </div>
 
@@ -568,7 +746,7 @@ function closeParticipationModal() {
               <span v-else>赛事图</span>
             </div>
             <div class="image-upload-actions">
-              <button class="btn btn-primary" type="button" @click="openEventCoverUpload">上传赛事图</button>
+              <button class="btn btn-primary" type="button" :disabled="!canEditEvent" @click="openEventCoverUpload">上传赛事图</button>
               <input
                 ref="eventCoverInput"
                 class="hidden-file-input"
@@ -579,31 +757,51 @@ function closeParticipationModal() {
             </div>
           </section>
 
+          <section v-if="eventModalMode === 'add'" class="pending-regulation-section">
+            <div>
+              <h4>赛事规程（选填）</h4>
+              <p v-if="pendingRegulationFile">{{ pendingRegulationFile.name }}</p>
+              <p v-else>可选择一份不超过50MB的PDF或Word文件，赛事创建成功后自动上传。</p>
+            </div>
+            <div class="pending-regulation-actions">
+              <input ref="eventRegulationInput" class="hidden-file-input" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" @change="handlePendingRegulationChange" />
+              <button class="btn btn-primary" type="button" @click="openPendingRegulationUpload">选择规程文件</button>
+              <button v-if="pendingRegulationFile" class="btn btn-outline" type="button" @click="clearPendingRegulation">移除</button>
+            </div>
+          </section>
+
+          <EventRegulationPanel
+            v-else
+            :event="eventForm"
+            title="赛事规程"
+            @updated="applyRegulationUpdate"
+          />
+
           <div class="event-form-grid two-col">
             <label>
               <span class="required">报名开始时间:</span>
-              <input v-model="eventForm.signupStartAt" type="datetime-local" />
+              <input v-model="eventForm.signupStartAt" type="datetime-local" :disabled="!canEditEvent" />
             </label>
             <label>
               <span class="required">报名结束时间:</span>
-              <input v-model="eventForm.signupEndAt" type="datetime-local" />
+              <input v-model="eventForm.signupEndAt" type="datetime-local" :disabled="!canEditEvent" />
             </label>
           </div>
 
           <div class="event-form-grid two-col">
             <label>
               <span class="required">比赛开始时间:</span>
-              <input v-model="eventForm.eventStartDate" type="date" />
+              <input v-model="eventForm.eventStartDate" type="date" :disabled="!canEditEvent" />
             </label>
             <label>
               <span class="required">比赛结束时间:</span>
-              <input v-model="eventForm.eventEndDate" type="date" />
+              <input v-model="eventForm.eventEndDate" type="date" :disabled="!canEditEvent" />
             </label>
           </div>
 
           <div class="event-form-grid two-col">
             <label>
-              <span>比赛场馆:</span>              <input v-model="eventForm.venue" type="text" />
+              <span>比赛场馆:</span>              <input v-model="eventForm.venue" type="text" :disabled="!canEditEvent" />
             </label>
             <label>
               <span class="required">编排方:</span>
@@ -611,7 +809,7 @@ function closeParticipationModal() {
                 <input v-model="eventForm.scheduler" type="text" readonly />
               </template>
               <template v-else>
-                <select v-model="eventForm.schedulerId" @change="onOrganizerChange">
+                <select v-model="eventForm.schedulerId" :disabled="!canEditEvent" @change="onOrganizerChange">
                   <option :value="null">请选择</option>
                   <option v-for="option in organizerList" :key="option.id" :value="option.id">{{ option.nickname }}</option>
                 </select>
@@ -622,11 +820,11 @@ function closeParticipationModal() {
           <div class="event-form-grid two-col">
             <label>
               <span>主办方:</span>
-              <input v-model="eventForm.organizer" type="text" />
+              <input v-model="eventForm.organizer" type="text" :disabled="!canEditEvent" />
             </label>
             <label>
               <span>主办方联系方式:</span>
-              <input v-model="eventForm.organizerContact" type="text" />
+              <input v-model="eventForm.organizerContact" type="text" :disabled="!canEditEvent" />
             </label>
           </div>
         </div>
@@ -635,6 +833,7 @@ function closeParticipationModal() {
           <button 
             class="btn btn-primary" 
             :class="{ disabled: !canEditEvent }" 
+            :disabled="!canEditEvent"
             type="button" 
             @click="handleSaveEvent"
           >{{ eventModalMode === 'add' ? '保存' : '保存' }}</button>
@@ -688,10 +887,10 @@ function closeParticipationModal() {
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
-.event-query .event-query-grid { display: grid; grid-template-columns: 1fr auto; gap: 0.85rem; align-items: end; }
+.event-query .event-query-grid { display: grid; grid-template-columns: minmax(220px, 1.3fr) minmax(160px, 0.8fr) minmax(180px, 0.9fr) auto; gap: 0.85rem; align-items: end; }
 .event-query .event-query-grid label { max-width: 430px; display: grid; gap: 0.35rem; }
 .event-query .event-query-grid span { font-size: 0.9rem; color: #374151; }
-.event-query .event-query-grid input { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; background: #fff; padding: 0 0.72rem; }
+.event-query .event-query-grid input, .event-query .event-query-grid select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; background: #fff; padding: 0 0.72rem; }
 .query-actions { display: inline-flex; gap: 0.55rem; }
 .query-actions.vertical { flex-direction: column; align-items: stretch; min-width: 104px; }
 .query-actions.vertical .btn { min-width: 104px; }
@@ -770,11 +969,15 @@ function closeParticipationModal() {
 .image-preview-box { width: 180px; aspect-ratio: 4 / 3; border: 1px dashed #cbd5e1; border-radius: 8px; overflow: hidden; background: #f8fafc; color: #64748b; display: grid; place-items: center; }
 .image-preview-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .image-upload-actions { display: flex; align-items: center; gap: 0.7rem; flex-wrap: wrap; }
+.pending-regulation-section { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; padding: 1rem; border: 1px solid #e2e8f0; background: #f8fafc; }
+.pending-regulation-section h4 { margin: 0; color: #0f172a; font-size: 1rem; }
+.pending-regulation-section p { margin: 0.35rem 0 0; overflow-wrap: anywhere; color: #64748b; font-size: 0.88rem; }
+.pending-regulation-actions { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
 .hidden-file-input { display: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
 .required::before { content: '*'; color: #dc2626; margin-right: 4px; }
 
 @media (max-width: 1280px) { .event-query .event-query-grid { grid-template-columns: 1fr; } .event-actions-row { flex-direction: column; align-items: flex-start; } }
-@media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } .event-form-grid.two-col, .event-form-grid.three-col, .image-upload-section { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .pager, .pending-regulation-section { flex-direction: column; align-items: flex-start; } .event-form-grid.two-col, .event-form-grid.three-col, .image-upload-section { grid-template-columns: 1fr; } }
 </style>

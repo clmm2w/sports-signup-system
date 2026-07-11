@@ -3,8 +3,8 @@ package com.example.signupbackend.controller;
 import com.example.signupbackend.entity.Contest;
 import com.example.signupbackend.entity.ProjectCatalogItem;
 import com.example.signupbackend.service.ContestService;
+import com.example.signupbackend.service.ProjectCatalogService;
 import com.example.signupbackend.utils.Response;
-import com.example.signupbackend.utils.ProjectCatalog;
 import org.springframework.web.bind.annotation.*;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,10 +16,12 @@ import java.util.Map;
 public class ContestController {
     @Autowired
     private ContestService contestService;
+    @Autowired
+    private ProjectCatalogService projectCatalogService;
 
     @GetMapping("/project-catalog")
     public Response<List<ProjectCatalogItem>> getProjectCatalog() {
-        return Response.success(ProjectCatalog.list());
+        return Response.success(projectCatalogService.listPublicCatalog());
     }
 
     @GetMapping("/list")

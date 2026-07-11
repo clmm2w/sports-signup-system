@@ -509,11 +509,12 @@ function openAthleteModal(mode, item = null) {
   athleteMode.value = mode
 
   if (mode === 'edit' && item) {
+    const idNumber = normalizeIdCard(item.idNumber)
     athleteForm.id = item.id
     athleteForm.name = item.name
     athleteForm.gender = item.gender
-    athleteForm.birthDate = item.birthDate
-    athleteForm.idNumber = item.idNumber
+    athleteForm.birthDate = getIdCardBirthdate(idNumber) || item.birthDate
+    athleteForm.idNumber = idNumber
     athleteForm.phone = item.phone || ''
     athleteForm.photoUrl = item.photoUrl || ''
   } else {
@@ -527,6 +528,23 @@ function openAthleteModal(mode, item = null) {
   }
 
   showAthleteModal.value = true
+}
+
+const athleteBirthDateHint = computed(() => {
+  const idNumber = normalizeIdCard(athleteForm.idNumber)
+  if (!idNumber) return '填写身份证号后自动识别出生日期'
+  if (athleteForm.birthDate) return `已自动识别：${athleteForm.birthDate}`
+  return getIdCardError(idNumber) || '无法从身份证号识别出生日期'
+})
+
+function syncAthleteIdNumber(value) {
+  const idNumber = normalizeIdCard(value)
+  athleteForm.idNumber = idNumber
+  athleteForm.birthDate = getIdCardBirthdate(idNumber)
+}
+
+function handleAthleteIdNumberInput(event) {
+  syncAthleteIdNumber(event.target.value)
 }
 
 function normalizeDateValue(value) {
@@ -595,11 +613,16 @@ async function handleAthleteImportChange(event) {
       return
     }
 
-    const expectedHeaders = ['姓名', '性别', '出生日期', '身份证号', '联系电话']
     const actualHeaders = rows[0].map((item) => String(item || '').trim())
-    const headerOk = expectedHeaders.every((h, i) => h === actualHeaders[i])
+    const isOptionalPhoneHeader = (value) => ['联系电话（选填）', '联系电话(选填)', '联系电话'].includes(value)
+    const isNewTemplate = actualHeaders[0] === '姓名'
+      && actualHeaders[1] === '性别'
+      && actualHeaders[2] === '身份证号'
+      && isOptionalPhoneHeader(actualHeaders[3])
+    const isLegacyTemplate = ['姓名', '性别', '出生日期', '身份证号', '联系电话']
+      .every((h, i) => h === actualHeaders[i])
 
-    if (!headerOk) {
+    if (!isNewTemplate && !isLegacyTemplate) {
       showToast('导入失败：表头不匹配，请先导出模板后填写', 'error')
       return
     }
@@ -618,18 +641,17 @@ async function handleAthleteImportChange(event) {
       const lineNo = rowIndex + 2
       const name = String(row[0] || '').trim()
       const gender = normalizeGender(row[1])
-      const birthDate = normalizeDateValue(row[2])
-      const idNumber = normalizeIdCard(row[3])
-      const phone = String(row[4] || '').trim()
+      const legacyBirthDate = isLegacyTemplate ? normalizeDateValue(row[2]) : ''
+      const idNumber = normalizeIdCard(row[isLegacyTemplate ? 3 : 2])
+      const phone = String(row[isLegacyTemplate ? 4 : 3] || '').trim()
       const idCardError = getIdCardError(idNumber)
       const idBirthdate = getIdCardBirthdate(idNumber)
 
       if (!name) errors.push(`第${lineNo}行：姓名不能为空`)
       if (!gender) errors.push(`第${lineNo}行：性别仅支持男/女`)
-      if (!birthDate) errors.push(`第${lineNo}行：出生日期格式错误，应为YYYY-MM-DD`)
       if (!idNumber) errors.push(`第${lineNo}行：身份证号不能为空`)
       if (idNumber && idCardError) errors.push(`第${lineNo}行：${idCardError}`)
-      if (birthDate && idBirthdate && birthDate !== idBirthdate) errors.push(`第${lineNo}行：出生日期与身份证号不一致`)
+      if (legacyBirthDate && idBirthdate && legacyBirthDate !== idBirthdate) errors.push(`第${lineNo}行：出生日期与身份证号不一致`)
       if (phone) {
         if (phoneRows.has(phone)) {
           errors.push(`第${lineNo}行：联系电话与第${phoneRows.get(phone)}行重复，多个运动员不能共用同一手机号`)
@@ -638,11 +660,11 @@ async function handleAthleteImportChange(event) {
         }
       }
 
-      if (name && gender && birthDate && idNumber && !idCardError && (!idBirthdate || birthDate === idBirthdate)) {
+      if (name && gender && idNumber && !idCardError && idBirthdate && (!legacyBirthDate || legacyBirthDate === idBirthdate)) {
         records.push({
           name,
           gender,
-          birthdate: birthDate,
+          birthdate: idBirthdate,
           idCard: idNumber,
           phone,
           unitId: unit.value?.id,
@@ -675,7 +697,7 @@ async function handleAthleteImportChange(event) {
 }
 
 async function saveAthlete() {
-  if (!athleteForm.name.trim() || !athleteForm.idNumber.trim() || !athleteForm.birthDate) {
+  if (!athleteForm.name.trim() || !athleteForm.idNumber.trim()) {
     showToast('请完整填写必填项后再提交', 'error')
     return
   }
@@ -686,10 +708,11 @@ async function saveAthlete() {
     return
   }
   const idBirthdate = getIdCardBirthdate(idNumber)
-  if (idBirthdate && athleteForm.birthDate !== idBirthdate) {
-    showToast('出生日期与身份证号不一致', 'error')
+  if (!idBirthdate) {
+    showToast('无法从身份证号识别出生日期，请检查身份证号', 'error')
     return
   }
+  athleteForm.birthDate = idBirthdate
 
   if (!unit.value) {
     showToast('请先绑定单位', 'error')
@@ -703,7 +726,7 @@ async function saveAthlete() {
       name: athleteForm.name.trim(),
       idCard: idNumber,
       gender: athleteForm.gender,
-      birthdate: athleteForm.birthDate,
+      birthdate: idBirthdate,
       phone: athleteForm.phone || '',
       photoUrl: athleteForm.photoUrl || ''
     }
@@ -719,7 +742,7 @@ async function saveAthlete() {
     showToast(athleteMode.value === 'add' ? '运动员新增成功' : '运动员信息已更新', 'success')
   } catch (error) {
     console.error('保存运动员数据失败:', error)
-    showToast('保存运动员数据失败', 'error')
+    showToast(error?.message || '保存运动员数据失败', 'error')
   } finally {
     loading.value = false
   }
@@ -1437,18 +1460,31 @@ async function auditIntention(item, status) {
           </label>
 
           <label>
-            <span>* 出生日期</span>
-            <input v-model="athleteForm.birthDate" type="date" />
-          </label>
-
-          <label>
             <span>* 身份证号</span>
-            <input v-model="athleteForm.idNumber" type="text" placeholder="请输入运动员身份证号" />
+            <input
+              :value="athleteForm.idNumber"
+              type="text"
+              placeholder="请输入运动员身份证号"
+              @input="handleAthleteIdNumberInput"
+            />
           </label>
 
           <label>
-            <span>联系电话</span>
-            <input v-model="athleteForm.phone" type="text" placeholder="请输入联系电话" />
+            <span>* 出生日期</span>
+            <input
+              class="readonly-input"
+              :value="athleteForm.birthDate || '待识别'"
+              type="text"
+              disabled
+            />
+            <p class="form-hint" :class="{ error: athleteForm.idNumber && !athleteForm.birthDate }">
+              {{ athleteBirthDateHint }}
+            </p>
+          </label>
+
+          <label>
+            <span>联系电话（选填）</span>
+            <input v-model="athleteForm.phone" type="text" placeholder="可不填" />
           </label>
         </div>
 
@@ -2050,6 +2086,23 @@ async function auditIntention(item, status) {
 .form-grid {
   display: grid;
   gap: 0.72rem;
+}
+
+.readonly-input:disabled {
+  background: rgba(241, 245, 249, 0.88);
+  color: #475569;
+  cursor: not-allowed;
+}
+
+.form-hint {
+  margin: -0.2rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: #64748b;
+}
+
+.form-hint.error {
+  color: #dc2626;
 }
 
 .audit-mode {

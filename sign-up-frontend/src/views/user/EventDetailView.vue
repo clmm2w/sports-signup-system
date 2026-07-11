@@ -6,10 +6,12 @@ import { useAuth } from '../../composables/useAuth'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { getBirthdateForAgeGroup, getIdCardError } from '../../utils/idCard'
 import { buildContestDisplayGroups } from '../../utils/projectCatalog'
+import { useEventRegulation } from '../../composables/useEventRegulation'
 
 const route = useRoute()
 const router = useRouter()
 const { currentUser, isAuthenticated } = useAuth()
+const { formatFileSize, formatUploadedAt, previewRegulation } = useEventRegulation()
 
 const selectedId = ref(route.params.eventId || 1)
 const eventData = ref(null)
@@ -17,6 +19,15 @@ const contestGroups = ref([])
 const loading = ref(false)
 const events = ref([])
 const eventParticipation = ref(null)
+
+async function openEventRegulation() {
+  if (!eventData.value?.id || !eventData.value?.hasRegulation) return
+  try {
+    await previewRegulation(eventData.value.id, eventData.value.regulationFileName)
+  } catch (error) {
+    alert(error.message || '赛事规程打开失败，请稍后重试')
+  }
+}
 
 async function loadEventData(eventId) {
   loading.value = true
@@ -1204,6 +1215,20 @@ async function submitSignup() {
         </article>
       </section>
 
+      <section class="public-regulation glass">
+        <div>
+          <h3>赛事规程</h3>
+          <template v-if="eventData?.hasRegulation">
+            <p class="public-regulation-name">{{ eventData.regulationFileName }}</p>
+            <p class="public-regulation-meta">
+              {{ formatFileSize(eventData.regulationFileSize) }} · {{ formatUploadedAt(eventData.regulationUploadedAt) }}
+            </p>
+          </template>
+          <p v-else class="public-regulation-empty">暂无赛事规程</p>
+        </div>
+        <button v-if="eventData?.hasRegulation" type="button" class="regulation-preview-btn" @click="openEventRegulation">查看规程</button>
+      </section>
+
       <section class="contest-section">
         <h3 class="section-title">竞技项目</h3>
 
@@ -1859,6 +1884,11 @@ async function submitSignup() {
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
 }
+.public-regulation { margin-top: 1rem; padding: 1rem 1.15rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.public-regulation h3 { margin: 0; color: #1f2a44; font-size: 1rem; }
+.public-regulation-name { margin: 0.45rem 0 0; overflow-wrap: anywhere; color: #1f2937; font-weight: 600; }
+.public-regulation-meta, .public-regulation-empty { margin: 0.3rem 0 0; color: #64748b; font-size: 0.88rem; }
+.regulation-preview-btn { min-height: 38px; border: 1px solid #2563eb; background: #2563eb; color: #fff; padding: 0.48rem 0.85rem; cursor: pointer; font-weight: 600; white-space: nowrap; }
 
 .panel { padding: 1.2rem; }
 .panel h3 { font-size: 1.65rem; font-weight: 720; margin-bottom: 1rem; }
@@ -1962,6 +1992,7 @@ async function submitSignup() {
 
 @media (max-width: 960px) {
   .info-grid { grid-template-columns: 1fr; }
+  .public-regulation { align-items: flex-start; flex-direction: column; }
   .contest-row { grid-template-columns: 1fr; }
   .cell + .cell { border-left: none; border-top: 1px solid rgba(255, 106, 0, 0.14); }
   .event-picker { grid-template-columns: 1fr; }

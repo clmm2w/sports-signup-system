@@ -15,11 +15,13 @@ public interface EventService {
     List<Event> findByOrganizerId(Long organizerId);
     List<EventBriefInfoVO> findActiveApprovedByOrganizerAccount(String account);
     Map<String, Object> findByConditionsWithPage(String status, String auditStatus, String keyword, int page, int size);
-    void createEvent(Event event);
+    Long createEvent(Event event);
     void updateEvent(Event event);
     void updateStatus(Long id, String status);
     void updateAuditStatus(Long id, String auditStatus);
     void updateOrderBookPath(Long id, String orderBookPath);
+    void updateRegulation(Long id, String objectKey, String fileName, Long fileSize);
+    void clearRegulation(Long id);
     void deleteEvent(Long id);
     void deleteBatch(List<Long> ids);
 }

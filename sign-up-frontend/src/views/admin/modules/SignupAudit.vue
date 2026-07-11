@@ -1,5 +1,6 @@
 <script setup>
-import { computed, reactive, ref, onMounted } from 'vue'
+import { computed, reactive, ref, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
@@ -9,6 +10,8 @@ import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportBadges } = useBadgeExport()
+const route = useRoute()
+const router = useRouter()
 
 const loading = ref(false)
 const signups = ref([])
@@ -42,7 +45,11 @@ onMounted(async () => {
     loadContestGroups()
   ])
   await loadSignups()
-  applySelectedEventFilter()
+  applyRouteFilters()
+})
+
+watch(() => [route.query.status, route.query.eventId], () => {
+  applyRouteFilters()
 })
 
 async function loadContestGroups() {
@@ -150,6 +157,32 @@ function querySignups() {
   checkedSignupIds.value = []
 }
 
+function queryValue(value) {
+  return Array.isArray(value) ? value[0] : value
+}
+
+function applyRouteFilters() {
+  const status = queryValue(route.query.status)
+  const eventId = queryValue(route.query.eventId)
+  const hasRouteFilter = status !== undefined || eventId !== undefined
+
+  if (!hasRouteFilter) {
+    applySelectedEventFilter()
+    return
+  }
+
+  signupFilter.eventName = ''
+  signupFilter.unitName = ''
+  signupFilter.status = ['pending', 'approved', 'rejected'].includes(status) ? status : ''
+
+  if (eventId) {
+    const event = eventList.value.find((item) => Number(item.id) === Number(eventId))
+    if (event) signupFilter.eventName = event.name
+  }
+
+  querySignups()
+}
+
 function applySelectedEventFilter() {
   const selected = getBackofficeSelectedEvent(currentUser.value)
   if (!selected) return
@@ -166,6 +199,9 @@ function resetSignups() {
   signupFilter.status = ''
   signupCurrentPage.value = 1
   checkedSignupIds.value = []
+  if (route.query.status !== undefined || route.query.eventId !== undefined) {
+    router.replace({ path: route.path })
+  }
 }
 
 function toggleCheckAllSignups() {

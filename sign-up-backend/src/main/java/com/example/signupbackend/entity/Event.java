@@ -1,6 +1,8 @@
 package com.example.signupbackend.entity;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.time.LocalDate;
@@ -45,4 +47,17 @@ public class Event {
     private LocalDateTime updatedAt;
 
     private String orderBookPath;
+
+    @JsonIgnore
+    private String regulationObjectKey;
+    private String regulationFileName;
+    private Long regulationFileSize;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime regulationUploadedAt;
+
+    @JsonProperty("hasRegulation")
+    public boolean hasRegulation() {
+        return regulationObjectKey != null && !regulationObjectKey.isBlank();
+    }
 }

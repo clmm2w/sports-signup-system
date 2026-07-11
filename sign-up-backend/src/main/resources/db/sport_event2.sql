@@ -218,6 +218,10 @@ CREATE TABLE `event`  (
   `audit_status` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT 'pending' COMMENT '审核状态：pending-未审核，approved-已通过，rejected-驳回',
   `organizer_id` bigint NULL DEFAULT NULL,
   `order_book_path` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `regulation_object_key` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `regulation_file_name` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `regulation_file_size` bigint NULL DEFAULT NULL,
+  `regulation_uploaded_at` datetime NULL DEFAULT NULL,
   PRIMARY KEY (`id`) USING BTREE,
   INDEX `idx_event_audit_status`(`audit_status` ASC) USING BTREE
 ) ENGINE = InnoDB AUTO_INCREMENT = 17 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
@@ -225,10 +229,10 @@ CREATE TABLE `event`  (
 -- ----------------------------
 -- Records of event
 -- ----------------------------
-INSERT INTO `event` VALUES (12, 'zwu', '2026-05-21', 'zwu', 'open', 'zwu', '2026-05-01 15:24:00', '2026-05-16 15:24:00', '2026-05-21 08:00:00', '2026-05-21 18:00:00', 'zwu', 3, '2026-05-02 15:25:12', '2026-05-13 20:02:40', 'approved', 3, NULL);
-INSERT INTO `event` VALUES (14, 'zwu2', '2026-05-22', '123', 'open', '132', '2026-05-02 15:47:00', '2026-05-17 15:47:00', '2026-05-22 08:00:00', '2026-05-30 18:00:00', '132', 3, '2026-05-02 15:48:00', '2026-05-03 16:46:20', 'approved', 3, NULL);
-INSERT INTO `event` VALUES (15, 'zwu3', '2026-05-16', '234', 'open', '1423', '2026-04-29 16:34:00', '2026-05-10 16:34:00', '2026-05-16 08:00:00', '2026-05-30 18:00:00', '412', 1, '2026-05-03 16:34:18', '2026-05-03 18:51:40', 'approved', 6, NULL);
-INSERT INTO `event` VALUES (16, 'zwu4', '2026-06-05', '12', 'open', '12', '2026-05-13 16:54:00', '2026-05-24 16:54:00', '2026-06-05 08:00:00', '2026-06-07 18:00:00', '12', 1, '2026-05-03 16:54:40', '2026-05-13 20:15:02', 'approved', 6, NULL);
+INSERT INTO `event` VALUES (12, 'zwu', '2026-05-21', 'zwu', 'open', 'zwu', '2026-05-01 15:24:00', '2026-05-16 15:24:00', '2026-05-21 08:00:00', '2026-05-21 18:00:00', 'zwu', 3, '2026-05-02 15:25:12', '2026-05-13 20:02:40', 'approved', 3, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO `event` VALUES (14, 'zwu2', '2026-05-22', '123', 'open', '132', '2026-05-02 15:47:00', '2026-05-17 15:47:00', '2026-05-22 08:00:00', '2026-05-30 18:00:00', '132', 3, '2026-05-02 15:48:00', '2026-05-03 16:46:20', 'approved', 3, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO `event` VALUES (15, 'zwu3', '2026-05-16', '234', 'open', '1423', '2026-04-29 16:34:00', '2026-05-10 16:34:00', '2026-05-16 08:00:00', '2026-05-30 18:00:00', '412', 1, '2026-05-03 16:34:18', '2026-05-03 18:51:40', 'approved', 6, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO `event` VALUES (16, 'zwu4', '2026-06-05', '12', 'open', '12', '2026-05-13 16:54:00', '2026-05-24 16:54:00', '2026-06-05 08:00:00', '2026-06-07 18:00:00', '12', 1, '2026-05-03 16:54:40', '2026-05-13 20:15:02', 'approved', 6, NULL, NULL, NULL, NULL, NULL);
 
 -- ----------------------------
 -- Table structure for signup
@@ -425,7 +429,7 @@ CREATE TABLE `user`  (
   `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `password` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `nickname` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `role` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `unit_id` bigint NULL DEFAULT NULL,
   `enabled` tinyint(1) NULL DEFAULT 1,

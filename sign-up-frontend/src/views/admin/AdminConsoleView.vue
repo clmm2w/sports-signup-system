@@ -10,6 +10,15 @@ const { currentUser, logout } = useAuth()
 
 const role = computed(() => currentUser.value?.role || 'admin')
 const isOrganizer = computed(() => role.value === 'organizer')
+const isAdminMenuOpen = ref(false)
+const NAV_SIZE_STORAGE_KEY = 'boyue_admin_compact_nav'
+
+function readCompactNavPreference() {
+  if (typeof localStorage === 'undefined') return false
+  return localStorage.getItem(NAV_SIZE_STORAGE_KEY) === '1'
+}
+
+const isCompactNav = ref(readCompactNavPreference())
 
 const adminGroups = reactive([
   {
@@ -26,6 +35,7 @@ const adminGroups = reactive([
       { key: 'event-home', label: '赛事主页', icon: '⌂', path: '/admin/event-home' },
       { key: 'group', label: '组别管理', icon: '✎', path: '/admin/group' },
       { key: 'level', label: '级别管理', icon: '✎', path: '/admin/level' },
+      { key: 'project-catalog', label: '项目管理', icon: '▤', path: '/admin/project-catalog' },
       { key: 'account', label: '账号管理', icon: '✎', path: '/admin/account' },
       { key: 'system-config', label: '系统配置', icon: '⚙', path: '/admin/system-config' },
     ],
@@ -72,7 +82,6 @@ const organizerGroups = reactive([
           { key: 'org-level', label: '级别管理', icon: '✎', path: '/admin/org-level' },
         ],
       },
-      { key: 'org-notice', label: '通知公告', icon: '✉', path: '/admin/org-notice' },
       { key: 'personal-info', label: '个人信息', icon: '◎', path: '/admin/personal-info' },
     ],
   },
@@ -133,21 +142,45 @@ function selectItem(item) {
 }
 
 function handleLogout() {
+  isAdminMenuOpen.value = false
   logout()
   router.replace('/login')
 }
 
 function openProfile() {
+  isAdminMenuOpen.value = false
   router.push('/admin/personal-info')
+}
+
+function toggleNavSize() {
+  isCompactNav.value = !isCompactNav.value
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem(NAV_SIZE_STORAGE_KEY, isCompactNav.value ? '1' : '0')
+  }
 }
 </script>
 
 <template>
-  <div class="admin-console" :class="{ 'is-organizer': isOrganizer }">
+  <div class="admin-console" :class="{ 'is-organizer': isOrganizer, 'compact-nav': isCompactNav }">
     <aside class="sidebar">
       <div class="sidebar-top">
         <p class="sidebar-kicker">{{ isOrganizer ? 'Organizer Console' : 'Admin Console' }}</p>
-        <h2>{{ isOrganizer ? '主办方后台' : '管理后台' }}</h2>
+        <div class="sidebar-title-row">
+          <h2>{{ isOrganizer ? '主办方后台' : '管理后台' }}</h2>
+        </div>
+        <div class="nav-size-control" aria-label="导航字号模式">
+          <span class="nav-size-status">当前：{{ isCompactNav ? '标准模式' : '大字模式' }}</span>
+          <button
+            type="button"
+            class="nav-size-toggle"
+            :aria-pressed="isCompactNav"
+            :title="isCompactNav ? '切换到大字模式' : '切换到标准模式'"
+            @click="toggleNavSize"
+          >
+            <span>{{ isCompactNav ? '切换到大字模式' : '切换到标准模式' }}</span>
+            <span aria-hidden="true">›</span>
+          </button>
+        </div>
         <p class="sidebar-note">
           {{ isOrganizer ? '仅展示你负责的赛事范围与运营模块。' : '展示平台全量功能与系统管理模块。' }}
         </p>
@@ -167,6 +200,7 @@ function openProfile() {
                 type="button"
                 class="nav-item"
                 :class="{ active: activeItem === item.key }"
+                :aria-current="activeItem === item.key ? 'page' : undefined"
                 @click="selectItem(item)"
               >
                 <span class="item-icon">{{ item.icon }}</span>
@@ -181,6 +215,7 @@ function openProfile() {
                   type="button"
                   class="sub-item"
                   :class="{ active: activeItem === sub.key }"
+                  :aria-current="activeItem === sub.key ? 'page' : undefined"
                   @click="selectItem(sub)"
                 >
                   <span class="item-icon">{{ sub.icon }}</span>
@@ -199,8 +234,14 @@ function openProfile() {
           <p class="workspace-kicker">{{ isOrganizer ? '主办方工作台' : '系统控制台' }}</p>
           <h1>{{ activeLabel }}</h1>
         </div>
-        <div class="admin-menu">
-          <button type="button" class="admin-trigger" aria-haspopup="menu">
+        <div class="admin-menu" :class="{ open: isAdminMenuOpen }">
+          <button
+            type="button"
+            class="admin-trigger"
+            aria-haspopup="menu"
+            :aria-expanded="isAdminMenuOpen"
+            @click="isAdminMenuOpen = !isAdminMenuOpen"
+          >
             <span class="avatar-icon">
               <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
               <span v-else>👤</span>
@@ -223,23 +264,31 @@ function openProfile() {
 
 <style scoped>
 .admin-console {
+  --sidebar-ink: #26384f;
+  --sidebar-muted: #516681;
+  --sidebar-soft: #f3f7fd;
+  --sidebar-active: #1d4ed8;
+  --sidebar-active-bg: #e7efff;
+  --sidebar-hover: #f0f5ff;
+  --sidebar-line: #d8e1ee;
   display: flex;
   min-height: 100vh;
   background: #f1f5f9;
 }
 
 .sidebar {
-  width: 260px;
+  width: 286px;
   background: #fff;
-  border-right: 1px solid rgba(148, 163, 184, 0.24);
+  border-right: 1px solid var(--sidebar-line);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
+  box-shadow: 10px 0 24px rgba(15, 23, 42, 0.035);
 }
 
 .sidebar-top {
-  padding: 1.2rem 1rem 0.6rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  padding: 1.35rem 1.15rem 0.85rem;
+  border-bottom: 1px solid var(--sidebar-line);
 }
 
 .sidebar-kicker,
@@ -251,54 +300,130 @@ function openProfile() {
   text-transform: uppercase;
 }
 
+.sidebar-title-row {
+  margin-top: 0.25rem;
+  display: flex;
+  align-items: center;
+}
+
 .sidebar-top h2 {
-  margin: 0.25rem 0 0;
-  font-size: 1.3rem;
+  margin: 0;
+  color: #10233f;
+  font-size: 1.42rem;
+  font-weight: 760;
+  letter-spacing: 0;
+}
+
+.nav-size-control {
+  margin-top: 0.8rem;
+  padding: 0.65rem;
+  display: grid;
+  gap: 0.5rem;
+  border: 1px solid rgba(29, 78, 216, 0.16);
+  border-radius: 12px;
+  background: #f7faff;
+}
+
+.nav-size-status {
+  color: #334155;
+  font-size: 0.88rem;
+  font-weight: 720;
+}
+
+.nav-size-toggle {
+  width: 100%;
+  min-height: 38px;
+  border: 1px solid rgba(29, 78, 216, 0.32);
+  border-radius: 9px;
+  background: #fff;
+  color: #1d4ed8;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0 0.75rem;
+  text-align: left;
+  font-size: 0.95rem;
+  font-weight: 760;
+  box-shadow: 0 4px 10px rgba(29, 78, 216, 0.08);
+}
+
+.nav-size-toggle:hover {
+  border-color: rgba(29, 78, 216, 0.48);
+  background: #eef5ff;
+}
+
+.nav-size-toggle:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.28);
+  outline-offset: 2px;
 }
 
 .sidebar-note {
   margin: 0.45rem 0 0;
-  color: #64748b;
-  font-size: 0.88rem;
-  line-height: 1.6;
+  color: var(--sidebar-muted);
+  font-size: 0.95rem;
+  line-height: 1.65;
 }
 
 .sidebar-nav {
   flex: 1;
   overflow-y: auto;
-  padding: 0.8rem 0;
+  padding: 0.7rem 0.75rem 1rem;
+  scrollbar-color: #bfcee1 transparent;
 }
 
 .nav-group {
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.7rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid rgba(216, 225, 238, 0.72);
+}
+
+.nav-group:last-child {
+  border-bottom: 0;
 }
 
 .nav-group-title {
   width: 100%;
   border: none;
-  background: transparent;
+  border-radius: 12px;
+  background: var(--sidebar-soft);
   text-align: left;
-  padding: 0.65rem 1.1rem;
-  font-size: 0.9rem;
-  color: #475569;
+  padding: 0.78rem 0.8rem;
+  min-height: 52px;
+  font-size: 1.06rem;
+  color: #1d2f48;
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.72rem;
+  font-weight: 760;
+  letter-spacing: 0;
 }
 
 .nav-group-title:hover {
-  background: rgba(148, 163, 184, 0.1);
+  background: #eaf1fb;
 }
 
 .group-icon {
-  width: 20px;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--sidebar-active);
+  font-size: 1.08rem;
   text-align: center;
+  flex: 0 0 auto;
 }
 
 .expand-icon {
   margin-left: auto;
   transition: transform 0.2s;
+  color: #41556f;
+  font-size: 1.15rem;
+  line-height: 1;
 }
 
 .expand-icon:not(.collapsed) {
@@ -306,42 +431,85 @@ function openProfile() {
 }
 
 .nav-items {
-  padding: 0.2rem 0;
+  padding: 0.45rem 0 0;
+  display: grid;
+  gap: 0.18rem;
 }
 
 .nav-item {
+  position: relative;
   width: 100%;
   border: none;
+  border-radius: 12px;
   background: transparent;
   text-align: left;
-  padding: 0.55rem 1.1rem 0.55rem 2.4rem;
-  font-size: 0.88rem;
-  color: #64748b;
+  padding: 0.78rem 0.7rem 0.78rem 1rem;
+  min-height: 54px;
+  font-size: 1.04rem;
+  line-height: 1.35;
+  color: var(--sidebar-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.72rem;
+  font-weight: 620;
+  letter-spacing: 0;
+}
+
+.nav-item::before,
+.sub-item::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 4px;
+  border-radius: 999px;
+  background: transparent;
 }
 
 .nav-item:hover {
-  background: rgba(37, 99, 235, 0.08);
-  color: #2563eb;
+  background: var(--sidebar-hover);
+  color: #1d3f74;
 }
 
 .nav-item.active {
-  background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
-  font-weight: 600;
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active);
+  font-weight: 780;
+  box-shadow: inset 0 0 0 1px rgba(29, 78, 216, 0.08);
+}
+
+.nav-item.active::before,
+.sub-item.active::before {
+  background: var(--sidebar-active);
 }
 
 .item-icon {
-  width: 20px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #f8fbff;
+  color: #5b708d;
+  font-size: 1.08rem;
   text-align: center;
+  flex: 0 0 auto;
+}
+
+.nav-item.active .item-icon,
+.sub-item.active .item-icon {
+  background: #fff;
+  color: var(--sidebar-active);
 }
 
 .sub-expand {
   margin-left: auto;
   transition: transform 0.2s;
+  color: #60728a;
+  font-size: 1.08rem;
+  line-height: 1;
 }
 
 .sub-expand:not(.collapsed) {
@@ -349,32 +517,46 @@ function openProfile() {
 }
 
 .sub-items {
-  padding: 0.1rem 0 0.3rem;
+  padding: 0.12rem 0 0.35rem 1rem;
+  display: grid;
+  gap: 0.16rem;
 }
 
 .sub-item {
+  position: relative;
   width: 100%;
   border: none;
+  border-radius: 12px;
   background: transparent;
   text-align: left;
-  padding: 0.45rem 1.1rem 0.45rem 3.2rem;
-  font-size: 0.86rem;
-  color: #64748b;
+  padding: 0.72rem 0.7rem 0.72rem 1rem;
+  min-height: 50px;
+  font-size: 1rem;
+  line-height: 1.35;
+  color: var(--sidebar-muted);
   cursor: pointer;
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.68rem;
+  font-weight: 600;
 }
 
 .sub-item:hover {
-  background: rgba(37, 99, 235, 0.08);
-  color: #2563eb;
+  background: var(--sidebar-hover);
+  color: #1d3f74;
 }
 
 .sub-item.active {
-  background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
-  font-weight: 600;
+  background: var(--sidebar-active-bg);
+  color: var(--sidebar-active);
+  font-weight: 780;
+}
+
+.nav-group-title:focus-visible,
+.nav-item:focus-visible,
+.sub-item:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.28);
+  outline-offset: 2px;
 }
 
 .workspace {
@@ -455,6 +637,7 @@ function openProfile() {
 }
 
 .admin-menu:hover .admin-dropdown,
+.admin-menu.open .admin-dropdown,
 .admin-dropdown:hover {
   opacity: 1;
   pointer-events: auto;
@@ -486,6 +669,128 @@ function openProfile() {
   padding: 1.2rem;
 }
 
+.compact-nav .sidebar {
+  width: 260px;
+}
+
+.compact-nav .sidebar-top {
+  padding: 1.2rem 1rem 0.6rem;
+}
+
+.compact-nav .sidebar-top h2 {
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.compact-nav .sidebar-note {
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.compact-nav .nav-size-toggle {
+  min-height: 34px;
+  font-size: 0.86rem;
+}
+
+.compact-nav .nav-size-control {
+  margin-top: 0.65rem;
+  padding: 0.55rem;
+  border-radius: 10px;
+}
+
+.compact-nav .nav-size-status {
+  font-size: 0.8rem;
+}
+
+.compact-nav .sidebar-nav {
+  padding: 0.8rem 0;
+}
+
+.compact-nav .nav-group {
+  margin-bottom: 0.3rem;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.compact-nav .nav-group-title {
+  min-height: 42px;
+  padding: 0.65rem 1.1rem;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.9rem;
+  color: #475569;
+  gap: 0.5rem;
+  font-weight: 650;
+}
+
+.compact-nav .nav-group-title:hover {
+  background: rgba(148, 163, 184, 0.1);
+}
+
+.compact-nav .group-icon {
+  width: 20px;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.95rem;
+}
+
+.compact-nav .nav-items {
+  padding: 0.2rem 0;
+  gap: 0;
+}
+
+.compact-nav .nav-item {
+  min-height: 40px;
+  padding: 0.55rem 1.1rem 0.55rem 2.4rem;
+  border-radius: 0;
+  font-size: 0.88rem;
+  color: #64748b;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+
+.compact-nav .nav-item.active {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+  font-weight: 650;
+  box-shadow: none;
+}
+
+.compact-nav .nav-item::before,
+.compact-nav .sub-item::before {
+  width: 0;
+}
+
+.compact-nav .item-icon {
+  width: 20px;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.95rem;
+}
+
+.compact-nav .sub-items {
+  padding: 0.1rem 0 0.3rem;
+  gap: 0;
+}
+
+.compact-nav .sub-item {
+  min-height: 36px;
+  padding: 0.45rem 1.1rem 0.45rem 3.2rem;
+  border-radius: 0;
+  font-size: 0.86rem;
+  color: #64748b;
+  gap: 0.45rem;
+  font-weight: 600;
+}
+
+.compact-nav .sub-item.active {
+  background: rgba(37, 99, 235, 0.12);
+  color: #2563eb;
+  font-weight: 650;
+}
+
 @media (max-width: 980px) {
   .admin-console {
     flex-direction: column;
@@ -495,6 +800,7 @@ function openProfile() {
     width: 100%;
     border-right: none;
     border-bottom: 1px solid rgba(148, 163, 184, 0.24);
+    box-shadow: none;
   }
 
   .stats-grid,

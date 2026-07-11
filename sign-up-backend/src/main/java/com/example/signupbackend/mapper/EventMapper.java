@@ -7,6 +7,7 @@ import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Options;
 
 import java.util.List;
 
@@ -53,6 +54,7 @@ public interface EventMapper {
     List<Event> findByOrganizerId(Long organizerId);
 
     @Insert("INSERT INTO event (name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, cover_url, creator_id, created_at, updated_at) VALUES (#{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{coverUrl}, #{creatorId}, NOW(), NOW())")
+    @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Event event);
 
     @Update("UPDATE event SET name = #{name}, date = #{date}, location = #{location}, status = #{status}, audit_status = #{auditStatus}, host = #{host}, organizer_id = #{organizerId}, signup_start = #{signupStart}, signup_end = #{signupEnd}, game_start = #{gameStart}, game_end = #{gameEnd}, contact = #{contact}, cover_url = #{coverUrl}, updated_at = NOW() WHERE id = #{id}")
@@ -66,6 +68,17 @@ public interface EventMapper {
 
     @Update("UPDATE event SET order_book_path = #{orderBookPath}, updated_at = NOW() WHERE id = #{id}")
     void updateOrderBookPath(@Param("id") Long id, @Param("orderBookPath") String orderBookPath);
+
+    @Update("UPDATE event SET regulation_object_key = #{objectKey}, regulation_file_name = #{fileName}, " +
+            "regulation_file_size = #{fileSize}, regulation_uploaded_at = NOW(), updated_at = NOW() WHERE id = #{id}")
+    void updateRegulation(@Param("id") Long id,
+                          @Param("objectKey") String objectKey,
+                          @Param("fileName") String fileName,
+                          @Param("fileSize") Long fileSize);
+
+    @Update("UPDATE event SET regulation_object_key = NULL, regulation_file_name = NULL, " +
+            "regulation_file_size = NULL, regulation_uploaded_at = NULL, updated_at = NOW() WHERE id = #{id}")
+    void clearRegulation(Long id);
 
     @Delete("DELETE FROM event WHERE id = #{id}")
     void delete(Long id);
