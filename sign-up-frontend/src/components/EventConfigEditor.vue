@@ -3,12 +3,18 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { contestApi, contestGroupApi, contestGroupItemApi, signupApi, signupDetailApi } from '../utils/api'
 import {
   FALLBACK_PROJECT_CATALOG,
+  formatTeamMemberRule,
   getAllowedGenderScopes,
   getAllowedSignupTypeForProject,
   getCatalogItem,
-  getGenderScopeLabel,
+  getDisplayGenderScopeLabel,
   getSignupTypeLabel,
-  loadProjectCatalog
+  hasTeamGenderRule,
+  inferTeamMemberRules,
+  loadProjectCatalog,
+  mergeTeamMemberRules,
+  normalizeTeamMemberRules,
+  validateTeamMemberRules
 } from '../utils/projectCatalog'
 
 const props = defineProps({
@@ -27,11 +33,27 @@ const activeContestId = ref('')
 const usedGroupIds = ref(new Set())
 const showProjectForm = ref(false)
 const showGroupForm = ref(false)
+const AGE_POLICY_STRICT = 'strict'
+const AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = 'allow_younger_with_anchor'
+
+const agePolicyOptions = [
+  {
+    value: AGE_POLICY_STRICT,
+    label: '按年龄组报名',
+    description: '所有成员都必须在所选组别的出生日期范围内。'
+  },
+  {
+    value: AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR,
+    label: '允许低龄成员跨高年龄组别报名',
+    description: '允许低龄成员跨组别参加高年龄组团体品势比赛，但成员中至少须一人符合年龄要求'
+  }
+]
 
 const projectForm = reactive({
   id: '',
   projectCode: '',
-  projectCodes: []
+  projectCodes: [],
+  agePolicy: AGE_POLICY_STRICT
 })
 
 const groupForm = reactive({
@@ -181,20 +203,18 @@ function openAddProject() {
   projectForm.id = ''
   projectForm.projectCode = ''
   projectForm.projectCodes = []
+  projectForm.agePolicy = AGE_POLICY_STRICT
   showProjectForm.value = true
   showGroupForm.value = false
 }
 
 function openEditProject(contest) {
-  if (isContestUsed(contest.id)) {
-    alert('这个项目已经有人报名，不能再改编号。')
-    return
-  }
   projectForm.id = contest.id
   projectForm.projectCode = contest.projectCode ?? ''
   projectForm.projectCodes = contest.projectCode === null || contest.projectCode === undefined || contest.projectCode === ''
     ? []
     : [Number(contest.projectCode)]
+  projectForm.agePolicy = normalizeAgePolicy(contest.agePolicy)
   showProjectForm.value = true
   showGroupForm.value = false
 }
@@ -225,14 +245,16 @@ async function saveProject() {
         id: projectForm.id,
         eventId: Number(props.eventId),
         projectCode: Number(project.code),
-        name: project.name
+        name: project.name,
+        agePolicy: normalizeAgePolicy(projectForm.agePolicy)
       }
       await contestApi.update(payload)
     } else {
       await contestApi.createBatch(selectedProjects.map(project => ({
         eventId: Number(props.eventId),
         projectCode: Number(project.code),
-        name: project.name
+        name: project.name,
+        agePolicy: normalizeAgePolicy(projectForm.agePolicy)
       })))
     }
     showProjectForm.value = false
@@ -297,7 +319,8 @@ function openEditGroup(group) {
   groupForm.items = getEditableItemsForGroup(group).map(item => ({
     signupType: item.signupType,
     genderScope: item.genderScope,
-    itemName: item.itemName
+    itemName: item.itemName,
+    ...normalizeTeamMemberRules(item)
   }))
   if (groupForm.items.length === 0 && contest) {
     groupForm.items = [createDefaultItem(contest)]
@@ -317,7 +340,13 @@ async function saveGroup() {
     alert('请输入组别名称')
     return
   }
-  const items = normalizedGroupItems()
+  let items = []
+  try {
+    items = normalizedGroupItems()
+  } catch (error) {
+    alert(error?.message || '团队人数规则不正确')
+    return
+  }
   if (items.length === 0) {
     alert('请至少添加一个级别')
     return
@@ -348,7 +377,13 @@ async function saveGroup() {
       contestGroupId: groupId,
       signupType: item.signupType,
       genderScope: item.genderScope,
-      itemName: item.itemName
+      itemName: item.itemName,
+      minMembers: item.minMembers,
+      maxMembers: item.maxMembers,
+      minMale: item.minMale,
+      maxMale: item.maxMale,
+      minFemale: item.minFemale,
+      maxFemale: item.maxFemale
     })))
     showGroupForm.value = false
     await reload()
@@ -394,13 +429,36 @@ function removeItemRow(index) {
   groupForm.items.splice(index, 1)
 }
 
+function isTeamItem(item) {
+  return item?.signupType === 'team'
+}
+
+function applyInferredItemRules(item) {
+  if (!isTeamItem(item)) return
+  const contest = contests.value.find(contest => Number(contest.id) === Number(groupForm.contestId))
+  const rules = mergeTeamMemberRules(item, inferTeamMemberRules({
+    projectCode: contest?.projectCode,
+    signupType: item.signupType,
+    genderScope: item.genderScope,
+    itemName: item.itemName
+  }))
+  Object.assign(item, rules)
+}
+
 function createDefaultItem(contest) {
   const project = getCatalogItem(catalog.value, contest.projectCode)
   const signupType = getAllowedSignupTypeForProject(project)
+  const genderScope = signupType === 'mixed' ? 'mixed' : 'all'
   return {
     signupType,
-    genderScope: signupType === 'mixed' ? 'mixed' : 'all',
-    itemName: ''
+    genderScope,
+    itemName: '',
+    ...normalizeTeamMemberRules(inferTeamMemberRules({
+      projectCode: contest.projectCode,
+      signupType,
+      genderScope,
+      itemName: ''
+    }))
   }
 }
 
@@ -418,24 +476,40 @@ function getProjectCodeText(contest) {
 }
 
 function getProjectStatusText(contest) {
-  if (isContestUsed(contest.id)) return '已报名'
-  if (contest.projectCode === null || contest.projectCode === undefined || contest.projectCode === '') return '旧项目'
-  return ''
+  const status = []
+  if (isContestUsed(contest.id)) status.push('已报名')
+  if (contest.projectCode === null || contest.projectCode === undefined || contest.projectCode === '') status.push('旧项目')
+  if (normalizeAgePolicy(contest.agePolicy) === AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR) status.push('低龄可高报')
+  return status.join(' · ')
 }
 
 function getProjectEditText(contest) {
   if (contest.projectCode === null || contest.projectCode === undefined || contest.projectCode === '') return '补编号'
-  return '改编号'
+  return '项目设置'
 }
 
 function getActiveProjectHint(contest) {
-  if (activeSignupType.value) return `报名方式：${getSignupTypeLabel(activeSignupType.value)}`
+  if (activeSignupType.value) return `报名方式：${getSignupTypeLabel(activeSignupType.value)}；年龄规则：${getAgePolicyLabel(contest.agePolicy)}`
   if (isContestUsed(contest.id)) return '旧项目：已经有人报名，只能查看。'
   return '旧项目：请先补编号，再添加组别。'
 }
 
+function getProjectFormHint() {
+  if (!projectForm.id) {
+    return '直接点项目，可多选；再点一次可取消。灰色的是已经有了，不能重复添加。'
+  }
+  if (isContestUsed(projectForm.id)) {
+    return '该项目已有报名，只能修改年龄规则，不能修改项目编号。'
+  }
+  return ''
+}
+
 function canChangeContest(contest) {
   return contest && !isContestUsed(contest.id)
+}
+
+function canEditContestSettings(contest) {
+  return contest && contest.projectCode !== null && contest.projectCode !== undefined && contest.projectCode !== ''
 }
 
 function canAddGroup(contest) {
@@ -456,13 +530,14 @@ function getEditableItemsForGroup(group) {
   const contest = contests.value.find(item => Number(item.id) === Number(group.contestId))
   const project = getCatalogItem(catalog.value, contest?.projectCode)
   const signupType = getAllowedSignupTypeForProject(project)
+  const preserveGenderSides = signupType === 'team' && Number(contest?.projectCode) === 11
   const items = []
   splitLevels(group.maleItems).forEach(itemName => {
     items.push({ signupType, genderScope: 'male', itemName })
   })
   splitLevels(group.femaleItems).forEach(itemName => {
     const existing = items.find(item => item.itemName === itemName)
-    if (existing && existing.genderScope === 'male') {
+    if (existing && existing.genderScope === 'male' && !preserveGenderSides) {
       existing.genderScope = 'all'
     } else {
       items.push({ signupType, genderScope: 'female', itemName })
@@ -473,10 +548,19 @@ function getEditableItemsForGroup(group) {
 
 function getGroupLevelSummary(group) {
   const items = getEditableItemsForGroup(group)
+  const contest = contests.value.find(item => Number(item.id) === Number(group.contestId))
   if (items.length > 0) {
-    return items.map(item => `${getGenderScopeLabel(item.genderScope)} ${item.itemName}`).join('；')
+    return items.map(item => {
+      const ruleText = formatTeamMemberRule(item)
+      return `${getDisplayGenderScopeLabel(item.genderScope, item.signupType, contest?.projectCode, hasTeamGenderRule(item))} ${item.itemName}${ruleText ? `（${ruleText}）` : ''}`
+    }).join('；')
   }
   return '暂无级别'
+}
+
+function getItemGenderScopeLabel(scope, signupType) {
+  const contest = contests.value.find(item => Number(item.id) === Number(groupForm.contestId))
+  return getDisplayGenderScopeLabel(scope, signupType, contest?.projectCode)
 }
 
 function splitLevels(value) {
@@ -491,19 +575,60 @@ function normalizedGroupItems() {
   const contest = contests.value.find(item => Number(item.id) === Number(groupForm.contestId))
   const project = getCatalogItem(catalog.value, contest?.projectCode)
   const allowedSignupType = getAllowedSignupTypeForProject(project)
-  return groupForm.items
-    .map(item => ({
-      signupType: allowedSignupType,
-      genderScope: allowedSignupType === 'mixed' ? 'mixed' : item.genderScope,
-      itemName: String(item.itemName || '').trim()
-    }))
-    .filter(item => item.itemName)
-    .filter(item => {
-      const key = `${item.signupType}|${item.genderScope}|${item.itemName}`
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
+  const items = []
+  groupForm.items
+    .map(item => {
+      const invalidRule = getInvalidRuleInput(item)
+      if (invalidRule) {
+        throw new Error(`${String(item.itemName || '未命名级别').trim() || '未命名级别'}：${invalidRule}必须是整数`)
+      }
+      const base = {
+        signupType: allowedSignupType,
+        genderScope: allowedSignupType === 'mixed' ? 'mixed' : item.genderScope,
+        itemName: String(item.itemName || '').trim()
+      }
+      const rules = allowedSignupType === 'team'
+        ? mergeTeamMemberRules(item, inferTeamMemberRules({
+            projectCode: contest?.projectCode,
+            ...base
+          }))
+        : normalizeTeamMemberRules({})
+      return { ...base, ...rules }
     })
+    .filter(item => item.itemName)
+    .forEach(item => {
+      const errors = validateTeamMemberRules(item)
+      if (errors.length > 0) {
+        throw new Error(`${item.itemName}：${errors[0]}`)
+      }
+      addNormalizedGroupItem(items, seen, item)
+    })
+
+  return items
+}
+
+function getInvalidRuleInput(item) {
+  const fields = [
+    ['minMembers', '总人数最少'],
+    ['maxMembers', '总人数最多'],
+    ['minMale', '男子最少'],
+    ['maxMale', '男子最多'],
+    ['minFemale', '女子最少'],
+    ['maxFemale', '女子最多']
+  ]
+  const invalid = fields.find(([key]) => {
+    const value = item[key]
+    return value !== null && value !== undefined && value !== '' && !Number.isInteger(Number(value))
+  })
+  return invalid ? invalid[1] : ''
+}
+
+function addNormalizedGroupItem(items, seen, item) {
+  const rules = normalizeTeamMemberRules(item)
+  const key = `${item.signupType}|${item.genderScope}|${item.itemName}|${rules.minMembers ?? ''}|${rules.maxMembers ?? ''}|${rules.minMale ?? ''}|${rules.maxMale ?? ''}|${rules.minFemale ?? ''}|${rules.maxFemale ?? ''}`
+  if (seen.has(key)) return
+  seen.add(key)
+  items.push({ ...item, ...rules })
 }
 
 function buildLegacyItems(items, side) {
@@ -532,6 +657,17 @@ function isGroupUsed(groupId) {
 
 function isContestUsed(contestId) {
   return usedContestIds.value.has(Number(contestId))
+}
+
+function normalizeAgePolicy(agePolicy) {
+  return agePolicy === AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR
+    ? AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR
+    : AGE_POLICY_STRICT
+}
+
+function getAgePolicyLabel(agePolicy) {
+  const normalized = normalizeAgePolicy(agePolicy)
+  return agePolicyOptions.find(item => item.value === normalized)?.label || '按年龄组报名'
 }
 </script>
 
@@ -569,7 +705,7 @@ function isContestUsed(contestId) {
 
         <main class="config-pane">
           <form v-if="showProjectForm" class="editor-form" @submit.prevent="saveProject">
-            <h3>{{ projectForm.id ? '选择项目编号' : '添加项目' }}</h3>
+            <h3>{{ projectForm.id ? '项目设置' : '添加项目' }}</h3>
             <div class="project-code-picker">
               <span>{{ projectForm.id ? '项目编号和名称' : '可以一次选择多个项目' }}</span>
               <div class="project-code-grid">
@@ -588,8 +724,17 @@ function isContestUsed(contestId) {
                 </button>
               </div>
             </div>
+            <label class="age-policy-field">
+              <span>年龄规则</span>
+              <select v-model="projectForm.agePolicy">
+                <option v-for="option in agePolicyOptions" :key="option.value" :value="option.value">
+                  {{ option.label }}
+                </option>
+              </select>
+              <small>{{ agePolicyOptions.find(option => option.value === projectForm.agePolicy)?.description }}</small>
+            </label>
             <p class="form-hint">
-              {{ projectForm.id ? '直接点一个项目，名称系统会自动填。' : '直接点项目，可多选；再点一次可取消。灰色的是已经有了，不能重复添加。' }}
+              {{ getProjectFormHint() }}
             </p>
             <div class="form-actions">
               <button type="button" class="small-btn" @click="showProjectForm = false">取消</button>
@@ -611,8 +756,8 @@ function isContestUsed(contestId) {
                   <button
                     type="button"
                     class="small-btn"
-                    :disabled="!canChangeContest(activeContest)"
-                    :title="canChangeContest(activeContest) ? '' : '已经有人报名，不能修改'"
+                    :disabled="!canEditContestSettings(activeContest)"
+                    :title="canEditContestSettings(activeContest) ? '' : '请先补编号'"
                     @click="openEditProject(activeContest)"
                   >
                     {{ getProjectEditText(activeContest) }}
@@ -663,13 +808,39 @@ function isContestUsed(contestId) {
                 </div>
                 <div v-for="(item, index) in groupForm.items" :key="index" class="item-row">
                   <span class="readonly-pill">{{ getSignupTypeLabel(item.signupType) }}</span>
-                  <select v-model="item.genderScope" :disabled="item.signupType === 'mixed'">
+                  <select v-model="item.genderScope" :disabled="item.signupType === 'mixed'" @change="applyInferredItemRules(item)">
                     <option v-for="scope in getAllowedGenderScopes(item.signupType)" :key="scope" :value="scope">
-                      {{ getGenderScopeLabel(scope) }}
+                      {{ getItemGenderScopeLabel(scope, item.signupType) }}
                     </option>
                   </select>
-                  <input v-model="item.itemName" type="text" placeholder="如 48-55KG、初级、团体竞技" />
+                  <input v-model="item.itemName" type="text" placeholder="如 48-55KG、初级、团体竞技" @blur="applyInferredItemRules(item)" />
                   <button type="button" class="small-btn danger" @click="removeItemRow(index)">删除</button>
+                  <div v-if="isTeamItem(item)" class="team-rule-grid">
+                    <label>
+                      <span>总人数最少</span>
+                      <input v-model="item.minMembers" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                    <label>
+                      <span>总人数最多</span>
+                      <input v-model="item.maxMembers" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                    <label>
+                      <span>男子最少</span>
+                      <input v-model="item.minMale" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                    <label>
+                      <span>男子最多</span>
+                      <input v-model="item.maxMale" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                    <label>
+                      <span>女子最少</span>
+                      <input v-model="item.minFemale" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                    <label>
+                      <span>女子最多</span>
+                      <input v-model="item.maxFemale" type="number" min="0" step="1" placeholder="不限" />
+                    </label>
+                  </div>
                 </div>
               </div>
 
@@ -934,6 +1105,15 @@ function isContestUsed(contestId) {
   opacity: 0.48;
 }
 
+.age-policy-field {
+  margin-top: 0.75rem;
+}
+
+.age-policy-field small {
+  color: #64748b;
+  font-weight: 500;
+}
+
 .editor-form input,
 .editor-form select {
   height: 38px;
@@ -996,6 +1176,26 @@ function isContestUsed(contestId) {
   align-items: center;
 }
 
+.team-rule-grid {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.5rem;
+  padding: 0.55rem;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.team-rule-grid label {
+  gap: 0.25rem;
+  font-size: 0.78rem;
+}
+
+.team-rule-grid input {
+  width: 100%;
+  min-width: 0;
+}
+
 .group-list {
   display: grid;
   gap: 0.65rem;
@@ -1024,6 +1224,7 @@ function isContestUsed(contestId) {
   .form-grid,
   .project-code-grid,
   .group-row,
+  .team-rule-grid,
   .item-row {
     grid-template-columns: 1fr;
   }

@@ -48,8 +48,22 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
             throw new IllegalArgumentException("已有同名新建单位申请待审核");
         }
         request.setUserId(currentUser.getId());
-        request.setStatus("pending");
+        request.setStatus("approved");
         requestMapper.insert(request);
+        Unit unit = new Unit();
+        unit.setName(request.getName());
+        unit.setType(request.getType());
+        unit.setContactPerson(request.getContactPerson());
+        unit.setContactPhone(request.getContactPhone());
+        unit.setArea(request.getArea());
+        unit.setAddress(request.getAddress());
+        unitMapper.insert(unit);
+
+        request.setRejectReason(null);
+        request.setReviewerId(currentUser.getId());
+        request.setCreatedUnitId(unit.getId());
+        bindApplicantToCreatedUnit(request, currentUser.getId(), LocalDateTime.now(), true);
+        requestMapper.updateAudit(request);
         return requestMapper.findById(request.getId());
     }
 
@@ -108,7 +122,7 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
         request.setRejectReason(null);
         request.setReviewerId(currentUser.getId());
         request.setCreatedUnitId(unit.getId());
-        bindApplicantToCreatedUnit(request, currentUser.getId(), LocalDateTime.now());
+        bindApplicantToCreatedUnit(request, currentUser.getId(), LocalDateTime.now(), true);
         requestMapper.updateAudit(request);
         return requestMapper.findById(id);
     }
@@ -117,14 +131,17 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
         if (!"approved".equals(request.getStatus()) || request.getCreatedUnitId() == null) {
             return;
         }
-        bindApplicantToCreatedUnit(request, request.getReviewerId(), request.getReviewedAt());
+        bindApplicantToCreatedUnit(request, request.getReviewerId(), request.getReviewedAt(), false);
     }
 
-    private void bindApplicantToCreatedUnit(UnitCreateRequest request, Long reviewerId, LocalDateTime reviewedAt) {
+    private void bindApplicantToCreatedUnit(UnitCreateRequest request, Long reviewerId, LocalDateTime reviewedAt, boolean switchActiveUnit) {
         if (request.getCreatedUnitId() == null) {
             return;
         }
         if (bindingMapper.findActiveByUserIdAndUnitId(request.getUserId(), request.getCreatedUnitId()) == null) {
+            if (switchActiveUnit) {
+                bindingMapper.unbindActiveByUserId(request.getUserId(), "创建新单位后自动切换单位");
+            }
             UserUnitBinding binding = new UserUnitBinding();
             binding.setUserId(request.getUserId());
             binding.setUnitId(request.getCreatedUnitId());

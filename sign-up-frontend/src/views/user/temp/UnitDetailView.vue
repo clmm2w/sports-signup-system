@@ -5,7 +5,7 @@ import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useToast } from '../../composables/useToast'
 import { athleteApi, coachApi, leaderApi } from '../../utils/api'
-import * as XLSX from 'xlsx'
+import { loadXlsx } from '../../utils/xlsxLoader'
 
 const router = useRouter()
 const { currentUser, updateUnit } = useAuth()
@@ -216,7 +216,7 @@ function openAthleteModal(mode, item = null) {
   showAthleteModal.value = true
 }
 
-function normalizeDateValue(value) {
+function normalizeDateValue(value, XLSX) {
   if (value === null || value === undefined || value === '') return ''
 
   if (typeof value === 'number') {
@@ -273,6 +273,7 @@ async function handleAthleteImportChange(event) {
 
   try {
     const buffer = await file.arrayBuffer()
+    const XLSX = await loadXlsx()
     const workbook = XLSX.read(buffer, { type: 'array' })
     const firstSheetName = workbook.SheetNames[0]
     if (!firstSheetName) {
@@ -310,7 +311,7 @@ async function handleAthleteImportChange(event) {
       const lineNo = rowIndex + 2
       const name = String(row[0] || '').trim()
       const gender = normalizeGender(row[1])
-      const birthDate = normalizeDateValue(row[2])
+      const birthDate = normalizeDateValue(row[2], XLSX)
       const idNumber = String(row[3] || '').trim()
       const phone = String(row[4] || '').trim()
 
@@ -1058,7 +1059,6 @@ async function removeTeamMember(id) {
   }
 }
 </style>
-
 
 
 

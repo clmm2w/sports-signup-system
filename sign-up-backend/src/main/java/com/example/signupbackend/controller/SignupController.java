@@ -65,6 +65,21 @@ public class SignupController {
         return Response.success(signup);
     }
 
+    @PostMapping("/draft")
+    public Response<Signup> saveDraftSignup(@RequestHeader(value = "Authorization", required = false) String token,
+                                            @RequestBody SignupSubmissionRequest request) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null) {
+            return Response.error(401, "请先登录");
+        }
+        if (currentUser.getEnabled() != null && currentUser.getEnabled() != 1) {
+            return Response.error(403, "账号已被禁用");
+        }
+
+        Signup signup = signupService.saveDraftSignup(request, currentUser);
+        return Response.success(signup);
+    }
+
     @PutMapping("/update")
     public Response<?> updateSignup(@RequestHeader(value = "Authorization", required = false) String token,
                                     @RequestBody Signup signup) {
@@ -145,6 +160,30 @@ public class SignupController {
         String status = request.get("status");
         signupService.updateStatus(id, status);
         return Response.success("状态更新成功");
+    }
+
+    @PutMapping("/withdraw/{id}")
+    public Response<?> withdrawSignup(@RequestHeader(value = "Authorization", required = false) String token,
+                                      @PathVariable Long id) {
+        User currentUser = resolveCurrentUser(token);
+        Signup signup = signupService.getSignupById(id);
+        if (!canWithdrawSignup(currentUser, signup)) {
+            return Response.error(403, "无权限");
+        }
+        signupService.withdrawSignup(id);
+        return Response.success("撤回成功");
+    }
+
+    @PutMapping("/start-edit/{id}")
+    public Response<Signup> startEditSignup(@RequestHeader(value = "Authorization", required = false) String token,
+                                            @PathVariable Long id) {
+        User currentUser = resolveCurrentUser(token);
+        Signup signup = signupService.getSignupById(id);
+        if (!canStartEditSignup(currentUser, signup)) {
+            return Response.error(403, "无权限");
+        }
+        Signup updated = signupService.startEditSignup(id);
+        return Response.success(updated);
     }
 
     @DeleteMapping("/delete/{id}")
@@ -268,9 +307,17 @@ public class SignupController {
     }
 
     private boolean canDeleteSignup(User user, Signup signup) {
-        if (isBackoffice(user)) {
-            return true;
+        return signup != null && isBackoffice(user);
+    }
+
+    private boolean canWithdrawSignup(User user, Signup signup) {
+        if (user == null || user.getEnabled() == null || user.getEnabled() != 1 || signup == null) {
+            return false;
         }
+        return isBackoffice(user) || (isUnitAdmin(user) && Objects.equals(user.getUnitId(), signup.getUnitId()));
+    }
+
+    private boolean canStartEditSignup(User user, Signup signup) {
         if (user == null || user.getEnabled() == null || user.getEnabled() != 1 || signup == null) {
             return false;
         }

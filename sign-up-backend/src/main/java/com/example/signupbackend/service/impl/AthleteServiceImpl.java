@@ -116,7 +116,7 @@ public class AthleteServiceImpl implements AthleteService {
     public void batchCreate(List<Athlete> athletes) {
         if (athletes == null || athletes.isEmpty()) return;
         for (Athlete athlete : athletes) {
-            normalizeAndValidateAthlete(athlete);
+            normalizeAndValidateBatchImportAthlete(athlete);
             if (athleteMapper.findByIdCard(athlete.getIdCard()) != null) {
                 throw new IllegalArgumentException("身份证号已存在：" + athlete.getIdCard());
             }
@@ -135,12 +135,40 @@ public class AthleteServiceImpl implements AthleteService {
             throw new IllegalArgumentException(idCardError);
         }
         LocalDate idBirthdate = IdCardUtils.birthdate(idCard);
+        String idGender = IdCardUtils.gender(idCard);
+        if (!idGender.isBlank()) {
+            athlete.setGender(idGender);
+        }
         if (athlete.getBirthdate() == null) {
+            if (idBirthdate == null) {
+                throw new IllegalArgumentException("请填写运动员出生日期");
+            }
             athlete.setBirthdate(idBirthdate);
         } else if (idBirthdate != null && !athlete.getBirthdate().equals(idBirthdate)) {
             throw new IllegalArgumentException("出生日期与身份证号不一致");
         }
+        if (athlete.getGender() == null || athlete.getGender().isBlank()) {
+            throw new IllegalArgumentException("请填写运动员性别");
+        }
         athlete.setIdCard(idCard);
+    }
+
+    private void normalizeAndValidateBatchImportAthlete(Athlete athlete) {
+        if (athlete == null) {
+            throw new IllegalArgumentException("运动员信息不能为空");
+        }
+        String idCard = IdCardUtils.normalize(athlete.getIdCard());
+        String idCardError = IdCardUtils.validateMainlandForBatchImport(idCard);
+        if (!idCardError.isEmpty()) {
+            throw new IllegalArgumentException(idCardError);
+        }
+        LocalDate idBirthdate = IdCardUtils.birthdate(idCard);
+        if (athlete.getBirthdate() != null && !athlete.getBirthdate().equals(idBirthdate)) {
+            throw new IllegalArgumentException("出生日期与身份证号不一致");
+        }
+        athlete.setIdCard(idCard);
+        athlete.setBirthdate(idBirthdate);
+        athlete.setGender(IdCardUtils.gender(idCard));
     }
 
     private void ensureAthleteAccount(Athlete athlete, String sourceType) {

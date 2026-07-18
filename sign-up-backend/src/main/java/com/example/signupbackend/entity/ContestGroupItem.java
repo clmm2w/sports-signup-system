@@ -13,6 +13,12 @@ public class ContestGroupItem {
     private String signupType;
     private String genderScope;
     private String itemName;
+    private Integer minMembers;
+    private Integer maxMembers;
+    private Integer minMale;
+    private Integer maxMale;
+    private Integer minFemale;
+    private Integer maxFemale;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

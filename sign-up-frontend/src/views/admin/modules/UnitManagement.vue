@@ -462,6 +462,10 @@ async function saveUnitAthlete() {
     showToast('出生日期与身份证号不一致', 'error')
     return
   }
+  if (!birthdate) {
+    showToast('请填写出生日期', 'error')
+    return
+  }
 
   if (!unitEditForm.id) {
     showToast('请先选择或创建单位', 'error')

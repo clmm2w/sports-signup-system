@@ -7,6 +7,7 @@ import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.mapper.SignupCoachMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
+import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UnitService;
 import com.example.signupbackend.service.CoachService;
 import com.example.signupbackend.service.AthleteService;
@@ -47,6 +48,9 @@ public class UnitServiceImpl implements UnitService {
 
     @Autowired
     private SignupParticipantService signupParticipantService;
+
+    @Autowired
+    private UserUnitBindingMapper userUnitBindingMapper;
 
     @Override
     public List<Unit> findAll() {
@@ -91,6 +95,7 @@ public class UnitServiceImpl implements UnitService {
 
     @Override
     public void deleteUnit(Long id) {
+        userUnitBindingMapper.unbindActiveByUnitId(id, "单位已被管理员删除");
         userService.updateUnitIdToNullByUnitId(id);
 
         List<Signup> signups = signupMapper.findByUnitId(id);
@@ -111,6 +116,7 @@ public class UnitServiceImpl implements UnitService {
     @Override
     public void deleteBatch(List<Long> ids) {
         for (Long id : ids) {
+            userUnitBindingMapper.unbindActiveByUnitId(id, "单位已被管理员删除");
             userService.updateUnitIdToNullByUnitId(id);
 
             List<Signup> signups = signupMapper.findByUnitId(id);

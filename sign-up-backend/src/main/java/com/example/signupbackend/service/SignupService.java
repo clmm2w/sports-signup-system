@@ -12,7 +12,9 @@ import java.util.Map;
 public interface SignupService {
     void createSignup(Signup signup);
     Signup saveFullSignup(SignupSubmissionRequest request, User currentUser);
+    Signup saveDraftSignup(SignupSubmissionRequest request, User currentUser);
     Signup appendOrCreateFullSignup(SignupSubmissionRequest request, User currentUser);
+    Signup startEditSignup(Long id);
     void updateSignup(Signup signup);
     void updateStatus(Long id, String status);
     Signup getSignupById(Long id);
@@ -23,6 +25,7 @@ public interface SignupService {
     List<Signup> findByConditions(Long eventId, Long unitId, String status);
     List<Signup> findByEventOrganizerId(Long organizerId);
     Map<String, Object> findByConditionsWithPage(Long eventId, Long unitId, String status, int page, int size);
+    void withdrawSignup(Long id);
     void deleteSignup(Long id);
     
     void deleteBatch(List<Long> ids);

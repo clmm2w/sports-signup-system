@@ -19,6 +19,9 @@ import java.util.Set;
 
 @Service
 public class ContestServiceImpl implements ContestService {
+    private static final String AGE_POLICY_STRICT = "strict";
+    private static final String AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = "allow_younger_with_anchor";
+
     @Autowired
     private ContestMapper contestMapper;
     @Autowired
@@ -89,6 +92,9 @@ public class ContestServiceImpl implements ContestService {
         if (contest.getEventId() == null) {
             contest.setEventId(existing.getEventId());
         }
+        if (contest.getAgePolicy() == null || contest.getAgePolicy().isBlank()) {
+            contest.setAgePolicy(existing.getAgePolicy());
+        }
         normalizeAndValidateContest(contest, true);
         if (signupDetailMapper.countByContestId(contest.getId()) > 0 &&
                 (!contest.getProjectCode().equals(existing.getProjectCode()) || !contest.getName().equals(existing.getName()))) {
@@ -149,6 +155,7 @@ public class ContestServiceImpl implements ContestService {
             throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 对应的项目名称应为：" + catalogItem.getName());
         }
         contest.setName(catalogItem.getName());
+        contest.setAgePolicy(normalizeAgePolicy(contest.getAgePolicy()));
 
         int duplicateCount = updating
                 ? contestMapper.countByEventIdAndProjectCodeExceptId(contest.getEventId(), contest.getProjectCode(), contest.getId())
@@ -159,5 +166,16 @@ public class ContestServiceImpl implements ContestService {
         if (duplicateCount > 0 || duplicateNameCount > 0) {
             throw new IllegalArgumentException("同一赛事不能重复配置项目编号：" + contest.getProjectCode());
         }
+    }
+
+    private String normalizeAgePolicy(String agePolicy) {
+        if (agePolicy == null || agePolicy.isBlank()) {
+            return AGE_POLICY_STRICT;
+        }
+        String normalized = agePolicy.trim();
+        if (AGE_POLICY_STRICT.equals(normalized) || AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR.equals(normalized)) {
+            return normalized;
+        }
+        throw new IllegalArgumentException("年龄规则不正确");
     }
 }

@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
@@ -66,6 +68,30 @@ public class UserServiceImpl implements UserService {
         return result;
     }
 
+    @Override
+    public Map<String, Object> getCurrentSession(User currentUser) {
+        Map<String, Object> result = new HashMap<>();
+        if (currentUser == null || currentUser.getId() == null) {
+            result.put("error", "UNAUTHORIZED");
+            return result;
+        }
+
+        User user = userMapper.findById(currentUser.getId());
+        if (user == null || user.getEnabled() == null || user.getEnabled() == 0) {
+            result.put("error", "ACCOUNT_DISABLED");
+            return result;
+        }
+
+        result.put("user", user);
+        if (user.getUnitId() != null) {
+            result.put("unit", unitMapper.findById(user.getUnitId()));
+        } else {
+            result.put("unit", null);
+        }
+        result.put("error", null);
+        return result;
+    }
+
     private User findByLoginCredential(String credential) {
         String normalizedCredential = blankToNull(credential);
         if (normalizedCredential == null) {
@@ -87,12 +113,16 @@ public class UserServiceImpl implements UserService {
 
     @Override
     @Transactional
-    public Map<String, Object> register(String nickname, String realName, String phone, String idCard, String password) {
+    public Map<String, Object> register(String nickname, String realName, String phone, String idCard, String gender, LocalDate birthdate, String password) {
         Map<String, Object> result = new HashMap<>();
 
         String normalizedPhone = blankToNull(phone);
         String normalizedIdCard = IdCardUtils.normalize(idCard);
         String normalizedName = blankToNull(realName);
+        String idGender = IdCardUtils.gender(normalizedIdCard);
+        LocalDate idBirthdate = IdCardUtils.birthdate(normalizedIdCard);
+        String normalizedGender = blankToDefault(idGender, normalizeGender(gender));
+        LocalDate normalizedBirthdate = idBirthdate == null ? birthdate : idBirthdate;
         String idCardError = IdCardUtils.validate(normalizedIdCard);
 
         if (normalizedPhone == null) {
@@ -108,6 +138,21 @@ public class UserServiceImpl implements UserService {
         if (!idCardError.isEmpty()) {
             result.put("error", "ID_CARD_INVALID");
             result.put("message", idCardError);
+            return result;
+        }
+
+        if (birthdate != null && idBirthdate != null && !birthdate.equals(idBirthdate)) {
+            result.put("error", "BIRTHDATE_MISMATCH");
+            return result;
+        }
+
+        if (normalizedGender == null) {
+            result.put("error", "GENDER_EMPTY");
+            return result;
+        }
+
+        if (normalizedBirthdate == null) {
+            result.put("error", "BIRTHDATE_EMPTY");
             return result;
         }
 
@@ -133,8 +178,8 @@ public class UserServiceImpl implements UserService {
         user.setNickname(blankToDefault(nickname, normalizedName));
         user.setRealName(normalizedName);
         user.setIdCard(normalizedIdCard);
-        user.setGender(IdCardUtils.gender(normalizedIdCard));
-        user.setBirthdate(IdCardUtils.birthdate(normalizedIdCard));
+        user.setGender(normalizedGender);
+        user.setBirthdate(normalizedBirthdate);
         user.setRole("user");
         user.setUserType("athlete");
         user.setEnabled(1);
@@ -212,13 +257,50 @@ public class UserServiceImpl implements UserService {
         unitRequest.setContactPhone(contactPhone);
         unitRequest.setArea(area);
         unitRequest.setAddress(address);
-        unitRequest.setStatus("pending");
+        unitRequest.setStatus("approved");
         unitCreateRequestMapper.insert(unitRequest);
+        Unit unit = createUnitForApplicant(unitRequest);
+        approveUnitCreateRequest(unitRequest, unit, user);
 
-        result.put("user", user);
-        result.put("unitCreateRequest", unitRequest);
+        result.put("user", userMapper.findById(user.getId()));
+        result.put("unit", unit);
+        result.put("unitCreateRequest", unitCreateRequestMapper.findById(unitRequest.getId()));
         result.put("error", null);
         return result;
+    }
+
+    private Unit createUnitForApplicant(UnitCreateRequest unitRequest) {
+        Unit unit = new Unit();
+        unit.setName(unitRequest.getName());
+        unit.setType(unitRequest.getType());
+        unit.setContactPerson(unitRequest.getContactPerson());
+        unit.setContactPhone(unitRequest.getContactPhone());
+        unit.setArea(unitRequest.getArea());
+        unit.setAddress(unitRequest.getAddress());
+        unitMapper.insert(unit);
+        return unit;
+    }
+
+    private void approveUnitCreateRequest(UnitCreateRequest unitRequest, Unit unit, User user) {
+        LocalDateTime reviewedAt = LocalDateTime.now();
+        unitRequest.setStatus("approved");
+        unitRequest.setRejectReason(null);
+        unitRequest.setReviewerId(user.getId());
+        unitRequest.setCreatedUnitId(unit.getId());
+
+        UserUnitBinding binding = new UserUnitBinding();
+        binding.setUserId(user.getId());
+        binding.setUnitId(unit.getId());
+        binding.setStatus("active");
+        binding.setSourceRequestId(unitRequest.getId());
+        binding.setSourceType("unit_create_request");
+        binding.setReviewerId(user.getId());
+        binding.setReviewedAt(reviewedAt);
+        bindingMapper.insert(binding);
+
+        userMapper.updateUnitId(user.getId(), unit.getId());
+        userMapper.updateUserType(user.getId(), "unit_admin");
+        unitCreateRequestMapper.updateAudit(unitRequest);
     }
 
     @Override
@@ -288,6 +370,8 @@ public class UserServiceImpl implements UserService {
         String nextRealName = blankToDefault(payload == null ? null : payload.getRealName(), user.getRealName());
         String nextPhone = payload == null ? user.getPhone() : blankToNull(payload.getPhone());
         String nextIdCard = payload == null ? user.getIdCard() : IdCardUtils.normalize(payload.getIdCard());
+        String nextGender = payload == null ? user.getGender() : blankToDefault(payload.getGender(), user.getGender());
+        LocalDate nextBirthdate = payload == null || payload.getBirthdate() == null ? user.getBirthdate() : payload.getBirthdate();
         boolean requiresIdentity = "user".equals(user.getRole()) && "athlete".equals(user.getUserType());
 
         if (nextNickname == null || nextNickname.isBlank()) {
@@ -302,6 +386,25 @@ public class UserServiceImpl implements UserService {
                 throw new IllegalArgumentException(idCardError);
             }
         }
+        LocalDate idBirthdate = IdCardUtils.birthdate(nextIdCard);
+        String idGender = IdCardUtils.gender(nextIdCard);
+        if (idBirthdate != null) {
+            if (payload != null && payload.getBirthdate() != null && !payload.getBirthdate().equals(idBirthdate)) {
+                throw new IllegalArgumentException("出生日期与身份证号不一致");
+            }
+            nextBirthdate = idBirthdate;
+        }
+        if (!idGender.isBlank()) {
+            nextGender = idGender;
+        } else {
+            nextGender = normalizeGender(nextGender);
+        }
+        if (requiresIdentity && (nextGender == null || nextGender.isBlank())) {
+            throw new IllegalArgumentException("请选择性别");
+        }
+        if (requiresIdentity && nextBirthdate == null) {
+            throw new IllegalArgumentException("请填写出生日期");
+        }
 
         assertPhoneAvailable(nextPhone, user.getId());
         assertIdCardAvailableForUser(nextIdCard, user.getId());
@@ -311,8 +414,8 @@ public class UserServiceImpl implements UserService {
         user.setRealName(nextRealName == null ? null : nextRealName.trim());
         user.setPhone(nextPhone);
         user.setIdCard(blankToNull(nextIdCard));
-        user.setGender(blankToNull(nextIdCard) == null ? user.getGender() : IdCardUtils.gender(nextIdCard));
-        user.setBirthdate(blankToNull(nextIdCard) == null ? user.getBirthdate() : IdCardUtils.birthdate(nextIdCard));
+        user.setGender(blankToNull(nextIdCard) == null ? user.getGender() : nextGender);
+        user.setBirthdate(blankToNull(nextIdCard) == null ? user.getBirthdate() : nextBirthdate);
         user.setAvatarUrl(blankToDefault(payload == null ? null : payload.getAvatarUrl(), user.getAvatarUrl()));
         if (oldIdCard != null && oldIdCard.equals(user.getUsername()) && user.getIdCard() != null && !oldIdCard.equals(user.getIdCard())) {
             User usernameOwner = userMapper.findByUsername(user.getIdCard());
@@ -403,9 +506,20 @@ public class UserServiceImpl implements UserService {
             if (!idCardError.isEmpty()) {
                 throw new IllegalArgumentException(idCardError);
             }
+            LocalDate idBirthdate = IdCardUtils.birthdate(idCard);
+            String idGender = IdCardUtils.gender(idCard);
             user.setIdCard(idCard);
-            user.setGender(IdCardUtils.gender(idCard));
-            user.setBirthdate(IdCardUtils.birthdate(idCard));
+            if (!idGender.isBlank()) {
+                user.setGender(idGender);
+            } else {
+                user.setGender(normalizeGender(user.getGender()));
+            }
+            if (idBirthdate != null) {
+                if (user.getBirthdate() != null && !user.getBirthdate().equals(idBirthdate)) {
+                    throw new IllegalArgumentException("出生日期与身份证号不一致");
+                }
+                user.setBirthdate(idBirthdate);
+            }
         }
     }
 
@@ -473,5 +587,19 @@ public class UserServiceImpl implements UserService {
     private String blankToDefault(String value, String defaultValue) {
         String normalized = blankToNull(value);
         return normalized == null ? defaultValue : normalized;
+    }
+
+    private String normalizeGender(String value) {
+        String normalized = blankToNull(value);
+        if (normalized == null) {
+            return null;
+        }
+        if ("男".equals(normalized) || "M".equalsIgnoreCase(normalized) || "male".equalsIgnoreCase(normalized)) {
+            return "男";
+        }
+        if ("女".equals(normalized) || "F".equalsIgnoreCase(normalized) || "female".equalsIgnoreCase(normalized)) {
+            return "女";
+        }
+        return normalized;
     }
 }

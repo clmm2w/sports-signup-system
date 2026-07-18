@@ -16,11 +16,13 @@ import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.service.SignupCoachService;
 import com.example.signupbackend.service.SignupParticipantService;
 import com.example.signupbackend.service.ProjectCatalogService;
+import com.example.signupbackend.utils.TeamMemberRules;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -30,10 +32,15 @@ import java.util.HashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.time.LocalDateTime;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class SignupServiceImpl implements SignupService {
+    private static final String AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = "allow_younger_with_anchor";
+    private static final Pattern GROUP_YEAR_DATE_PATTERN = Pattern.compile("\\d{4}-\\d{1,2}-\\d{1,2}");
+
     @Autowired
     private SignupMapper signupMapper;
 
@@ -87,20 +94,26 @@ public class SignupServiceImpl implements SignupService {
     @Override
     @Transactional
     public Signup saveFullSignup(SignupSubmissionRequest request, User currentUser) {
-        return saveFullSignupInternal(request, currentUser, false);
+        return saveFullSignupInternal(request, currentUser, false, false);
+    }
+
+    @Override
+    @Transactional
+    public Signup saveDraftSignup(SignupSubmissionRequest request, User currentUser) {
+        return saveFullSignupInternal(request, currentUser, false, true);
     }
 
     @Override
     @Transactional
     public Signup appendOrCreateFullSignup(SignupSubmissionRequest request, User currentUser) {
-        return saveFullSignupInternal(request, currentUser, true);
+        return saveFullSignupInternal(request, currentUser, true, false);
     }
 
-    private Signup saveFullSignupInternal(SignupSubmissionRequest request, User currentUser, boolean appendOrCreate) {
+    private Signup saveFullSignupInternal(SignupSubmissionRequest request, User currentUser, boolean appendOrCreate, boolean draftMode) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("报名信息不完整");
         }
-        if (request.getItems() == null || request.getItems().isEmpty()) {
+        if (!draftMode && (request.getItems() == null || request.getItems().isEmpty())) {
             throw new IllegalArgumentException("请至少添加一个报名项目");
         }
 
@@ -112,13 +125,29 @@ public class SignupServiceImpl implements SignupService {
         if (unitMapper.findById(request.getUnitId()) == null) {
             throw new IllegalArgumentException("报名单位不存在");
         }
-        validateUnitAdminIntentionEligibility(request, currentUser);
+        if (!draftMode) {
+            validateUnitAdminIntentionEligibility(request, currentUser);
+        }
 
         Signup existingSignup = signupMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId());
-        if (existingSignup != null && !appendOrCreate) {
-            throw new IllegalArgumentException("该单位已报名此赛事，请先撤回原报名后再重新报名");
+        if (draftMode && existingSignup != null) {
+            if ("approved".equals(existingSignup.getStatus())) {
+                throw new IllegalArgumentException("该单位报名已通过审核，不能修改草稿");
+            }
+            if ("pending".equals(existingSignup.getStatus())) {
+                throw new IllegalArgumentException("该单位已有待审核报名，请先确认重新编辑");
+            }
         }
-        if (existingSignup != null && "rejected".equals(existingSignup.getStatus())) {
+        boolean replacingExistingSubmission = existingSignup != null
+                && !appendOrCreate
+                && (draftMode ? isDraftEditableStatus(existingSignup.getStatus()) : isResubmittableStatus(existingSignup.getStatus()));
+        if (existingSignup != null && !appendOrCreate && !replacingExistingSubmission) {
+            if ("approved".equals(existingSignup.getStatus())) {
+                throw new IllegalArgumentException("该单位报名已通过审核，不能重复提交");
+            }
+            throw new IllegalArgumentException("该单位已有待审核报名，请等待审核结果");
+        }
+        if (existingSignup != null && appendOrCreate && "rejected".equals(existingSignup.getStatus())) {
             throw new IllegalArgumentException("该单位已有被驳回的正式报名，请先处理原报名后再转换");
         }
 
@@ -128,11 +157,12 @@ public class SignupServiceImpl implements SignupService {
             signup.setEventId(request.getEventId());
             signup.setUnitId(request.getUnitId());
             signup.setUserId(request.getUserId());
-            signup.setStatus("pending");
+            signup.setStatus(draftMode ? "draft" : "pending");
             signupMapper.insert(signup);
         }
 
         Long signupId = signup.getId();
+        List<SignupDetail> replacedDetails = List.of();
 
         Set<Long> existingCoachIds = new HashSet<>();
         if (appendOrCreate) {
@@ -141,6 +171,9 @@ public class SignupServiceImpl implements SignupService {
                     .filter(id -> id != null)
                     .collect(Collectors.toSet());
         } else {
+            if (replacingExistingSubmission) {
+                replacedDetails = signupDetailMapper.findBySignupId(signupId);
+            }
             signupCoachMapper.deleteBySignupId(signupId);
         }
         for (Long coachId : uniqueIds(request.getCoachIds())) {
@@ -164,17 +197,25 @@ public class SignupServiceImpl implements SignupService {
                 ? collectExistingProjectKeys(signupId)
                 : new HashSet<>();
         if (!appendOrCreate) {
+            replacedDetails = signupDetailMapper.findBySignupId(signupId);
             signupDetailMapper.deleteBySignupId(signupId);
         }
 
-        for (SignupSubmissionRequest.Item item : request.getItems()) {
+        List<SignupSubmissionRequest.Item> requestItems = request.getItems() == null ? List.of() : request.getItems();
+        for (SignupSubmissionRequest.Item item : requestItems) {
+            if (item == null) {
+                continue;
+            }
+            if (draftMode && !isCompleteSignupItem(item)) {
+                continue;
+            }
             String signupType = normalizeSignupType(item.getSignupType());
             List<Long> athleteIds = uniqueIds(item.getAthleteIds());
             List<Athlete> itemAthletes = validateSignupItem(request.getEventId(), request.getUnitId(), signupType, athleteIds, item);
             ContestGroup contestGroup = contestGroupMapper.findById(item.getContestGroupId());
             String projectKey = buildParticipantProjectKey(signupType, athleteIds, contestGroup.getContestId());
             if (!submittedProjectKeys.add(projectKey)) {
-                throw new IllegalArgumentException("同一参赛主体不能重复报名同一个项目");
+                throw new IllegalArgumentException("同一参赛人/队伍不能重复报名同一个项目");
             }
             String participantName = normalizeParticipantName(item.getParticipantName(), signupType, itemAthletes);
 
@@ -197,7 +238,51 @@ public class SignupServiceImpl implements SignupService {
             signupDetailMapper.insert(detail);
         }
 
+        if (draftMode) {
+            signupMapper.updateStatus(signupId, "draft");
+        } else if (replacingExistingSubmission) {
+            signupMapper.updateStatus(signupId, "pending");
+        }
+        if (!appendOrCreate && !replacedDetails.isEmpty()) {
+            cleanupParticipantsIfUnused(replacedDetails);
+        }
+
         return signupMapper.findById(signupId);
+    }
+
+    private boolean isResubmittableStatus(String status) {
+        return "rejected".equals(status) || "withdrawn".equals(status) || "draft".equals(status);
+    }
+
+    private boolean isDraftEditableStatus(String status) {
+        return "rejected".equals(status) || "withdrawn".equals(status) || "draft".equals(status);
+    }
+
+    private boolean isCompleteSignupItem(SignupSubmissionRequest.Item item) {
+        return item != null
+                && item.getContestGroupId() != null
+                && item.getItem() != null
+                && !item.getItem().trim().isEmpty()
+                && item.getAthleteIds() != null
+                && !uniqueIds(item.getAthleteIds()).isEmpty();
+    }
+
+    @Override
+    @Transactional
+    public Signup startEditSignup(Long id) {
+        Signup signup = signupMapper.findById(id);
+        if (signup == null) {
+            throw new IllegalArgumentException("报名记录不存在");
+        }
+        String status = signup.getStatus();
+        if ("approved".equals(status)) {
+            throw new IllegalArgumentException("报名已通过审核，不能修改");
+        }
+        if (!"pending".equals(status) && !"rejected".equals(status) && !"withdrawn".equals(status) && !"draft".equals(status)) {
+            throw new IllegalArgumentException("当前报名状态不能重新编辑");
+        }
+        signupMapper.updateStatus(id, "draft");
+        return signupMapper.findById(id);
     }
 
     @Override
@@ -259,6 +344,18 @@ public class SignupServiceImpl implements SignupService {
         result.put("pages", (total + size - 1) / size);
 
         return result;
+    }
+
+    @Override
+    public void withdrawSignup(Long id) {
+        Signup signup = signupMapper.findById(id);
+        if (signup == null) {
+            throw new IllegalArgumentException("报名记录不存在");
+        }
+        if ("withdrawn".equals(signup.getStatus())) {
+            return;
+        }
+        signupMapper.updateStatus(id, "withdrawn");
     }
 
     @Override
@@ -411,6 +508,7 @@ public class SignupServiceImpl implements SignupService {
                 if (athlete != null) {
                     athleteVO.setName(athlete.getName());
                     athleteVO.setGender(athlete.getGender());
+                    athleteVO.setBirthdate(athlete.getBirthdate());
                     athleteVO.setIdCard(athlete.getIdCard());
                     athleteVO.setPhone(athlete.getPhone());
                     athleteVO.setPhotoUrl(athlete.getPhotoUrl());
@@ -665,9 +763,87 @@ public class SignupServiceImpl implements SignupService {
             }
         }
 
+        validateContestGroupAgePolicy(contest, contestGroup, athletes);
         validateConfiguredItem(signupType, athletes, contestGroup, item.getItem().trim());
 
         return athletes;
+    }
+
+    private void validateContestGroupAgePolicy(Contest contest, ContestGroup contestGroup, List<Athlete> athletes) {
+        GroupYearRange range = parseGroupYearRange(contestGroup.getYears());
+        if (range == null || athletes == null || athletes.isEmpty()) {
+            return;
+        }
+        for (Athlete athlete : athletes) {
+            if (athlete.getBirthdate() == null) {
+                throw new IllegalArgumentException("运动员出生日期不完整，无法校验年龄组：" + athlete.getName());
+            }
+        }
+
+        if (AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR.equals(normalizeAgePolicy(contest))) {
+            boolean hasAnchor = false;
+            for (Athlete athlete : athletes) {
+                LocalDate birthdate = athlete.getBirthdate();
+                if (birthdate.isBefore(range.start())) {
+                    throw new IllegalArgumentException("所选运动员年龄超过目标组别，不能下调到低年龄组：" + athlete.getName());
+                }
+                if (!birthdate.isBefore(range.start()) && !birthdate.isAfter(range.end())) {
+                    hasAnchor = true;
+                }
+            }
+            if (!hasAnchor) {
+                throw new IllegalArgumentException("允许低龄上调的项目至少需要 1 名运动员符合所选年龄组");
+            }
+            return;
+        }
+
+        for (Athlete athlete : athletes) {
+            LocalDate birthdate = athlete.getBirthdate();
+            if (birthdate.isBefore(range.start()) || birthdate.isAfter(range.end())) {
+                throw new IllegalArgumentException("所选运动员年龄不符合组别要求：" + athlete.getName());
+            }
+        }
+    }
+
+    private String normalizeAgePolicy(Contest contest) {
+        if (contest == null || contest.getAgePolicy() == null || contest.getAgePolicy().isBlank()) {
+            return "strict";
+        }
+        return contest.getAgePolicy().trim();
+    }
+
+    private GroupYearRange parseGroupYearRange(String years) {
+        Matcher matcher = GROUP_YEAR_DATE_PATTERN.matcher(years == null ? "" : years);
+        List<String> dates = new ArrayList<>();
+        while (matcher.find()) {
+            dates.add(matcher.group());
+            if (dates.size() >= 2) {
+                break;
+            }
+        }
+        if (dates.size() < 2) {
+            return null;
+        }
+        try {
+            return new GroupYearRange(parseGroupDate(dates.get(0)), parseGroupDate(dates.get(1)));
+        } catch (RuntimeException ex) {
+            return null;
+        }
+    }
+
+    private LocalDate parseGroupDate(String value) {
+        String[] parts = value.split("-");
+        if (parts.length != 3) {
+            throw new IllegalArgumentException("年龄组日期格式不正确");
+        }
+        return LocalDate.of(
+                Integer.parseInt(parts[0]),
+                Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2])
+        );
+    }
+
+    private record GroupYearRange(LocalDate start, LocalDate end) {
     }
 
     private String buildParticipantProjectKey(String signupType, List<Long> athleteIds, Long contestId) {
@@ -681,14 +857,22 @@ public class SignupServiceImpl implements SignupService {
     private void validateConfiguredItem(String signupType, List<Athlete> athletes, ContestGroup contestGroup, String itemName) {
         List<ContestGroupItem> configuredItems = contestGroupItemMapper.findByConditions(null, contestGroup.getId(), null);
         if (configuredItems != null && !configuredItems.isEmpty()) {
-            Set<String> genderScopes = getAllowedGenderScopes(signupType, athletes);
-            boolean allowed = configuredItems.stream().anyMatch(item ->
+            Set<String> genderScopes = getAllowedGenderScopes(signupType, athletes, contestGroup);
+            List<ContestGroupItem> matchedItems = configuredItems.stream().filter(item ->
                     signupType.equals(normalizeSignupType(item.getSignupType()))
                             && containsConfiguredItem(item.getItemName(), itemName)
                             && genderScopes.contains(normalizeGenderScope(item.getGenderScope()))
-            );
-            if (!allowed) {
+            ).collect(Collectors.toList());
+            if (matchedItems.isEmpty()) {
                 throw new IllegalArgumentException("所选级别不支持当前报名类型或成员性别");
+            }
+            if ("team".equals(signupType) && matchedItems.stream().noneMatch(item -> TeamMemberRules.isSatisfied(item, athletes))) {
+                String ruleText = matchedItems.stream()
+                        .map(TeamMemberRules::describe)
+                        .filter(text -> text != null && !text.isBlank())
+                        .findFirst()
+                        .orElse("请检查团队人数和男女人数");
+                throw new IllegalArgumentException("团队报名人数不符合该级别规则：" + ruleText);
             }
             return;
         }
@@ -704,22 +888,42 @@ public class SignupServiceImpl implements SignupService {
         }
     }
 
-    private Set<String> getAllowedGenderScopes(String signupType, List<Athlete> athletes) {
+    private Set<String> getAllowedGenderScopes(String signupType, List<Athlete> athletes, ContestGroup contestGroup) {
         Set<String> scopes = new HashSet<>();
-        scopes.add("all");
         if ("mixed".equals(signupType)) {
+            scopes.add("all");
             scopes.add("mixed");
             return scopes;
         }
 
         boolean hasMale = athletes.stream().anyMatch(athlete -> "男".equals(athlete.getGender()));
         boolean hasFemale = athletes.stream().anyMatch(athlete -> "女".equals(athlete.getGender()));
+        if ("team".equals(signupType) && isPoomsaeTeamGroup(contestGroup)) {
+            if (hasMale && hasFemale) {
+                scopes.add("all");
+            } else if (hasMale) {
+                scopes.add("male");
+            } else if (hasFemale) {
+                scopes.add("female");
+            }
+            return scopes;
+        }
+
+        scopes.add("all");
         if (hasMale && !hasFemale) {
             scopes.add("male");
         } else if (hasFemale && !hasMale) {
             scopes.add("female");
         }
         return scopes;
+    }
+
+    private boolean isPoomsaeTeamGroup(ContestGroup contestGroup) {
+        if (contestGroup == null || contestGroup.getContestId() == null) {
+            return false;
+        }
+        Contest contest = contestMapper.findById(contestGroup.getContestId());
+        return contest != null && contest.getProjectCode() != null && contest.getProjectCode() == 11;
     }
 
     private String normalizeGenderScope(String genderScope) {

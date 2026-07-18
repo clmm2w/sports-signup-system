@@ -29,7 +29,7 @@ public interface SignupMapper {
     @Select("SELECT * FROM signup WHERE event_id = #{eventId}")
     List<Signup> findByEventId(Long eventId);
 
-    @Select("SELECT * FROM signup WHERE event_id = #{eventId} AND unit_id = #{unitId} ORDER BY updated_at DESC LIMIT 1")
+    @Select("SELECT * FROM signup WHERE event_id = #{eventId} AND unit_id = #{unitId} ORDER BY id DESC LIMIT 1")
     Signup findByEventIdAndUnitId(@Param("eventId") Long eventId, @Param("unitId") Long unitId);
 
     @Select("SELECT * FROM signup WHERE unit_id = #{unitId}")

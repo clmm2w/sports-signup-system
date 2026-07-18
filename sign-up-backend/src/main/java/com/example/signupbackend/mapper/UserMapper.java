@@ -92,7 +92,7 @@ public interface UserMapper {
     @Delete("<script>DELETE FROM user WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     void deleteBatch(List<Long> ids);
     
-    @Update("UPDATE user SET unit_id = NULL, updated_at = NOW() WHERE unit_id = #{unitId}")
+    @Update("UPDATE user SET unit_id = NULL, user_type = CASE WHEN user_type = 'unit_admin' OR user_type IS NULL THEN 'unit_applicant' ELSE user_type END, updated_at = NOW() WHERE unit_id = #{unitId}")
     void updateUnitIdToNullByUnitId(Long unitId);
     
     @Select("SELECT * FROM user WHERE role = #{role}")

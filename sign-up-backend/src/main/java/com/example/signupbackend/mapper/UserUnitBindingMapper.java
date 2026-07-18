@@ -35,6 +35,9 @@ public interface UserUnitBindingMapper {
     @Update("UPDATE user_unit_binding SET status = 'unbound', unbind_reason = #{reason}, updated_at = NOW() WHERE user_id = #{userId} AND status = 'active'")
     void unbindActiveByUserId(@Param("userId") Long userId, @Param("reason") String reason);
 
+    @Update("UPDATE user_unit_binding SET status = 'unbound', unbind_reason = #{reason}, updated_at = NOW() WHERE unit_id = #{unitId} AND status = 'active'")
+    void unbindActiveByUnitId(@Param("unitId") Long unitId, @Param("reason") String reason);
+
     @Update("UPDATE user_unit_binding SET status = 'unbound', unbind_reason = #{reason}, updated_at = NOW() WHERE id = #{id}")
     void unbindById(@Param("id") Long id, @Param("reason") String reason);
 

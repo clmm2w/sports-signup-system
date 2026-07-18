@@ -9,7 +9,7 @@ import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from 
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
 
 const router = useRouter()
-const { currentUser, isAuthenticated, updateProfile, updateUnit, unbindUnit, changePassword } = useAuth()
+const { currentUser, isAuthenticated, updateProfile, updateUnit, unbindUnit, clearLocalUnit, changePassword } = useAuth()
 const { showToast } = useToast()
 
 const editProfile = ref(false)
@@ -26,6 +26,8 @@ const profileForm = reactive({
   nickname: '',
   phone: '',
   idCard: '',
+  gender: '',
+  birthdate: '',
   avatarUrl: '',
 })
 
@@ -52,6 +54,8 @@ if (user.value) {
   profileForm.nickname = user.value.nickname || ''
   profileForm.phone = user.value.phone || ''
   profileForm.idCard = user.value.idCard || ''
+  profileForm.gender = user.value.gender || ''
+  profileForm.birthdate = user.value.birthdate || ''
   profileForm.avatarUrl = user.value.avatarUrl || ''
 }
 
@@ -75,20 +79,42 @@ async function loadUnitState() {
     unitCreateRequests.value = requestResponse.data || []
 
     const activeBinding = (bindingResponse.data || []).find(item => item.status === 'active')
-    if (activeBinding?.unitId && (!currentUser.value.unit || currentUser.value.unitId !== activeBinding.unitId)) {
+    if (activeBinding?.unitId) {
       const unitResponse = await unitApi.getDetail(activeBinding.unitId)
+      if (!unitResponse.data?.id) {
+        clearLocalUnit()
+        return
+      }
       saveCurrentUser({
         ...currentUser.value,
         unitId: activeBinding.unitId,
-        userType: currentUser.value.userType === 'athlete' ? 'unit_admin' : currentUser.value.userType,
+        userType: 'unit_admin',
         unit: unitResponse.data,
       })
+    } else if (currentUser.value.unitId || currentUser.value.unit) {
+      clearLocalUnit()
     }
   } catch (error) {
     console.error('获取单位状态失败:', error)
   } finally {
     unitStateLoading.value = false
   }
+}
+
+async function activateCreatedUnit(request) {
+  const unitId = request?.createdUnitId
+  if (!unitId) return false
+
+  const unitResponse = await unitApi.getDetail(unitId)
+  if (!unitResponse.data?.id) return false
+
+  saveCurrentUser({
+    ...currentUser.value,
+    unitId: unitResponse.data.id,
+    userType: 'unit_admin',
+    unit: unitResponse.data,
+  })
+  return true
 }
 
 function getCreateRequestStatusText(status) {
@@ -99,9 +125,9 @@ function getCreateRequestStatusText(status) {
 
 function getCreateRequestStatusHint(request) {
   if (!request) return ''
-  if (request.status === 'approved') return '管理员已通过，请点“刷新状态”读取单位信息。'
+  if (request.status === 'approved') return '单位已自动通过审核，请点“刷新状态”读取单位信息。'
   if (request.status === 'rejected') return request.rejectReason ? `原因：${request.rejectReason}` : '管理员未通过，可以修改资料后重新提交。'
-  return '申请已经提交，等待管理员审核。审核通过后会自动绑定单位。'
+  return '申请已提交，系统会自动创建并绑定单位。'
 }
 
 function formatDateTime(value) {
@@ -117,8 +143,17 @@ function startEditProfile() {
   profileForm.nickname = user.value?.nickname || ''
   profileForm.phone = user.value?.phone || ''
   profileForm.idCard = user.value?.idCard || ''
+  profileForm.gender = user.value?.gender || ''
+  profileForm.birthdate = user.value?.birthdate || ''
   profileForm.avatarUrl = user.value?.avatarUrl || ''
   editProfile.value = true
+}
+
+function handleProfileIdCardInput() {
+  const birthdate = getIdCardBirthdate(profileForm.idCard)
+  if (birthdate) {
+    profileForm.birthdate = birthdate
+  }
 }
 
 function openAvatarUpload() {
@@ -141,6 +176,8 @@ async function handleAvatarChange(event) {
       realName: profileForm.realName.trim() || user.value?.realName || '',
       nickname: profileForm.nickname.trim() || user.value?.nickname || '',
       idCard: normalizeIdCard(profileForm.idCard || user.value?.idCard || ''),
+      gender: profileForm.gender || user.value?.gender || '',
+      birthdate: profileForm.birthdate || user.value?.birthdate || '',
       phone: profileForm.phone.trim() || user.value?.phone || '',
       avatarUrl,
     })
@@ -168,11 +205,27 @@ async function saveProfile() {
     showToast(idCardError, 'error')
     return
   }
+  const idBirthdate = getIdCardBirthdate(idCard)
+  const birthdate = idBirthdate || profileForm.birthdate
+  if (idBirthdate && profileForm.birthdate && profileForm.birthdate !== idBirthdate) {
+    showToast('出生日期与身份证号不一致', 'error')
+    return
+  }
+  if (!profileForm.gender) {
+    showToast('请选择性别', 'error')
+    return
+  }
+  if (!birthdate) {
+    showToast('请填写出生日期', 'error')
+    return
+  }
 
   const result = await updateProfile({
     realName: profileForm.realName.trim(),
     nickname: profileForm.nickname.trim(),
     idCard,
+    gender: profileForm.gender,
+    birthdate,
     phone: profileForm.phone.trim(),
     avatarUrl: profileForm.avatarUrl || user.value?.avatarUrl || '',
   })
@@ -225,19 +278,23 @@ async function saveUnit() {
     if (isEditingUnit.value && user.value?.unit?.id) {
       await unitApi.update({ ...unitData, id: user.value.unit.id })
     } else {
-      await unitCreateRequestApi.create(unitData)
+      const createResponse = await unitCreateRequestApi.create(unitData)
+      await activateCreatedUnit(createResponse.data)
     }
 
     if (isEditingUnit.value) {
       const loginResponse = await userApi.login({ username: user.value.username, password: user.value.password })
       const { user: refreshedUser, unit } = loginResponse.data
       saveCurrentUser({ ...refreshedUser, unit })
-    } else {
+    } else if (!currentUser.value?.unitId) {
       await loadUnitState()
     }
 
     showUnitModal.value = false
-    showToast(isEditingUnit.value ? '单位信息已更新' : '新建单位申请已提交，等待管理员审核', 'success')
+    showToast(isEditingUnit.value ? '单位信息已更新' : '新建单位已自动通过审核', 'success')
+    if (!isEditingUnit.value && currentUser.value?.unitId) {
+      router.replace('/unit-detail')
+    }
   } catch (error) {
     console.error('保存单位信息失败:', error)
     showToast(error.message || '保存单位信息失败', 'error')
@@ -355,12 +412,24 @@ async function savePassword() {
             <input v-model="profileForm.nickname" type="text" />
           </label>
           <label>
-            <span>身份证号</span>
-            <input v-model="profileForm.idCard" type="text" />
+            <span>证件号</span>
+            <input v-model="profileForm.idCard" type="text" @input="handleProfileIdCardInput" />
           </label>
           <p class="form-hint" v-if="getIdCardBirthdate(profileForm.idCard)">
             性别和出生日期将由身份证号自动同步。
           </p>
+          <label>
+            <span>性别</span>
+            <select v-model="profileForm.gender">
+              <option value="">请选择</option>
+              <option value="男">男</option>
+              <option value="女">女</option>
+            </select>
+          </label>
+          <label>
+            <span>出生日期</span>
+            <input v-model="profileForm.birthdate" type="date" />
+          </label>
           <label>
             <span>手机号</span>
             <input v-model="profileForm.phone" type="text" />

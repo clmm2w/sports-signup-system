@@ -61,11 +61,11 @@ public interface ContestMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO contest (event_id, project_code, name, created_at, updated_at) VALUES (#{eventId}, #{projectCode}, #{name}, NOW(), NOW())")
+    @Insert("INSERT INTO contest (event_id, project_code, name, age_policy, created_at, updated_at) VALUES (#{eventId}, #{projectCode}, #{name}, #{agePolicy}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Contest contest);
 
-    @Update("UPDATE contest SET event_id = #{eventId}, project_code = #{projectCode}, name = #{name}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE contest SET event_id = #{eventId}, project_code = #{projectCode}, name = #{name}, age_policy = #{agePolicy}, updated_at = NOW() WHERE id = #{id}")
     void update(Contest contest);
 
     @Delete("DELETE FROM contest WHERE id = #{id}")

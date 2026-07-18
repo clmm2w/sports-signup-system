@@ -1,12 +1,14 @@
 package com.example.signupbackend.service;
 
 import com.example.signupbackend.entity.User;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
 public interface UserService {
     Map<String, Object> login(String username, String password);
-    Map<String, Object> register(String nickname, String realName, String phone, String idCard, String password);
+    Map<String, Object> getCurrentSession(User currentUser);
+    Map<String, Object> register(String nickname, String realName, String phone, String idCard, String gender, LocalDate birthdate, String password);
     Map<String, Object> registerUnitApplicant(Map<String, String> request);
     User findById(Long id);
     User findByUsernameOrPhone(String username);

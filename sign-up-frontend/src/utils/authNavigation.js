@@ -23,18 +23,23 @@ export function isUnitAdminUser(user) {
     && (user.userType === 'unit_admin' || !user.userType)
 }
 
+export function isUnitApplicantUser(user) {
+  return user?.role === 'user' && user?.userType === 'unit_applicant'
+}
+
 export function isBackofficeUser(user) {
   return user?.role === 'admin' || user?.role === 'organizer'
 }
 
 export function isAllowedWebUser(user) {
-  return isBackofficeUser(user) || isUnitAdminUser(user)
+  return isBackofficeUser(user) || isUnitAdminUser(user) || isUnitApplicantUser(user)
 }
 
 export function getRoleHomePath(user) {
   if (user?.role === 'organizer') return '/admin/org-dashboard'
   if (user?.role === 'admin') return '/admin/dashboard'
   if (isUnitAdminUser(user)) return '/unit-detail'
+  if (isUnitApplicantUser(user)) return '/profile'
   return '/login'
 }
 
@@ -63,6 +68,13 @@ export function getSafePostLoginRedirect(rawRedirect, user) {
       || rawRedirect.startsWith('/events/')
       || rawRedirect.startsWith('/profile')
       || rawRedirect.startsWith('/unit-detail')
+    return allowed ? rawRedirect : defaultPath
+  }
+
+  if (isUnitApplicantUser(user)) {
+    const allowed = rawRedirect === '/'
+      || rawRedirect.startsWith('/events/')
+      || rawRedirect.startsWith('/profile')
     return allowed ? rawRedirect : defaultPath
   }
 

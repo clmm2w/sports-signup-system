@@ -7,6 +7,7 @@ import ProfileView from '../views/user/ProfileView.vue'
 import UnitDetailView from '../views/user/UnitDetailView.vue'
 import BadgeVerifyView from '../views/user/BadgeVerifyView.vue'
 import AdminConsoleView from '../views/admin/AdminConsoleView.vue'
+import { useAuth } from '../composables/useAuth'
 import {
   getRoleHomePath,
   isAllowedWebUser,
@@ -67,8 +68,26 @@ function clearAuthCache() {
   localStorage.removeItem('boyue_auth_user')
 }
 
+function shouldRefreshRegistrationUser(user, to) {
+  if (!['event-detail', 'profile', 'unit-detail'].includes(to.name)) return false
+  if (user?.role !== 'user') return false
+  if (user.userType === 'unit_applicant') return true
+  if (user.userType === 'unit_admin' || !user.userType) {
+    return !user.unitId || !user.unit
+  }
+  return false
+}
+
+async function refreshRegistrationUserIfNeeded(user, to) {
+  if (!shouldRefreshRegistrationUser(user, to)) return user
+
+  const { refreshCurrentUser } = useAuth()
+  const result = await refreshCurrentUser()
+  return result.ok ? result.user : user
+}
+
 // 路由守卫
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   let user = null
   try {
     const raw = localStorage.getItem('boyue_auth_user')
@@ -87,6 +106,8 @@ router.beforeEach((to) => {
       replace: true,
     }
   }
+
+  user = await refreshRegistrationUserIfNeeded(user, to)
 
   if (!isAllowedWebUser(user)) {
     clearAuthCache()

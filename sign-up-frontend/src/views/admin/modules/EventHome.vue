@@ -10,7 +10,7 @@ import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, co
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
-import * as XLSX from 'xlsx'
+import { loadXlsx } from '../../../utils/xlsxLoader'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
@@ -60,12 +60,13 @@ async function loadEvents() {
 
 async function loadContestGroups(eventId) {
   try {
-    const [groupRes, contestRes] = await Promise.all([
+    const [groupRes, contestRes, itemRes] = await Promise.all([
       contestGroupApi.getList({ eventId }),
-      contestApi.getList(eventId)
+      contestApi.getList(eventId),
+      contestGroupItemApi.getList({ eventId })
     ])
 
-    adminContestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [])
+    adminContestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [], itemRes.data || [])
     if (adminContestGroups.value.length > 0) {
       adminContestOpenKeys.value = new Set(adminContestGroups.value.map((g) => g.key))
     }
@@ -73,6 +74,13 @@ async function loadContestGroups(eventId) {
     console.error('加载组别列表失败:', error)
     showToast('加载组别列表失败: ' + (error.message || '未知错误'), 'error')
     adminContestGroups.value = []
+  }
+}
+
+function getContestRowGridStyle(row, hasAction = false) {
+  const columnCount = Math.max(row?.displayCells?.length || 1, 1)
+  return {
+    '--admin-contest-grid-template': `280px repeat(${columnCount}, minmax(0, 1fr))${hasAction ? ' 80px' : ''}`
   }
 }
 
@@ -144,7 +152,8 @@ async function exportCurrentEventBadges() {
   await exportBadges({ eventId: adminEventSelectedId.value }, showToast)
 }
 
-function adminDownloadConfigTemplate() {
+async function adminDownloadConfigTemplate() {
+  const XLSX = await loadXlsx()
   downloadEventConfigTemplate(XLSX, projectCatalog.value.length ? projectCatalog.value : undefined)
   showToast('配置模板下载成功', 'success')
 }
@@ -223,9 +232,10 @@ async function onAdminConfigImportChange(event) {
     return
   }
 
-  loading.value = true
+    loading.value = true
   try {
     const arrayBuffer = await file.arrayBuffer()
+    const XLSX = await loadXlsx()
     const workbook = XLSX.read(arrayBuffer, { type: 'array' })
     const [catalog, existingContestRes] = await Promise.all([
       loadProjectCatalog(contestApi),
@@ -286,7 +296,13 @@ async function onAdminConfigImportChange(event) {
           contestGroupId: groupId,
           signupType: item.signupType,
           genderScope: item.genderScope,
-          itemName: item.itemName
+          itemName: item.itemName,
+          minMembers: item.minMembers,
+          maxMembers: item.maxMembers,
+          minMale: item.minMale,
+          maxMale: item.maxMale,
+          minFemale: item.minFemale,
+          maxFemale: item.maxFemale
         })
       }
     }
@@ -748,21 +764,15 @@ onMounted(() => {
         </div>
 
         <div class="admin-contest-table" v-show="isAdminContestOpen(group.key)">
-          <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row">
+          <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row" :style="getContestRowGridStyle(row, true)">
             <div class="admin-cell age">
               <p class="admin-group-name">{{ row.name }}</p>
             </div>
 
-            <div class="admin-cell types">
-              <p class="admin-type-title">男子组</p>
-              <p class="admin-group-years">({{ row.maleYears }})</p>
-              <p class="admin-type-value">{{ row.male }}</p>
-            </div>
-
-            <div class="admin-cell types">
-              <p class="admin-type-title">女子组</p>
-              <p class="admin-group-years">({{ row.femaleYears }})</p>
-              <p class="admin-type-value">{{ row.female }}</p>
+            <div v-for="cell in row.displayCells" :key="cell.key" class="admin-cell types">
+              <p class="admin-type-title">{{ cell.title }}</p>
+              <p class="admin-group-years">({{ cell.years }})</p>
+              <p class="admin-type-value">{{ cell.value }}</p>
             </div>
 
             <div class="admin-cell action">
@@ -1193,7 +1203,7 @@ onMounted(() => {
 .admin-delete-contest-btn:hover { background: #dc2626; }
 .admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform 0.2s ease; }
 .admin-triangle.closed { transform: rotate(-90deg); }
-.admin-contest-row { display: grid; grid-template-columns: 280px 1fr 1fr 80px; border-top: 1px solid rgba(148, 163, 184, 0.2); }
+.admin-contest-row { display: grid; grid-template-columns: var(--admin-contest-grid-template, 280px 1fr 1fr 80px); border-top: 1px solid rgba(148, 163, 184, 0.2); }
 .admin-contest-row:first-child { border-top: none; }
 .admin-cell { padding: 0.9rem 1rem; }
 .admin-cell + .admin-cell { border-left: 1px solid rgba(148, 163, 184, 0.2); }

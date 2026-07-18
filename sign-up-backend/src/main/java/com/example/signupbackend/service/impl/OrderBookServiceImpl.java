@@ -133,7 +133,7 @@ public class OrderBookServiceImpl implements OrderBookService {
 
                 for (MemberLine member : members) {
                     AthleteLine athleteLine = team.athletes.computeIfAbsent(member.key(), key ->
-                            new AthleteLine(member.athleteId, member.name, member.gender, member.idCard, member.phone));
+                            new AthleteLine(member.athleteId, member.name, member.gender, member.birthdate, member.idCard, member.phone));
                     athleteLine.projects.add(projectText);
                     athleteLine.setTaekwondoGroupName(defaultText(athlete.getGroupName(), ""));
                     if (isTaekwondoPoomsae(athlete.getProjectCode(), athlete.getContestName())) {
@@ -217,7 +217,7 @@ public class OrderBookServiceImpl implements OrderBookService {
                         athlete.name,
                         defaultText(athlete.gender, ""),
                         "运动员",
-                        formatBirthdate(athlete.idCard),
+                        formatBirthdate(athlete.birthdate, athlete.idCard),
                         defaultText(athlete.taekwondoGroupName, ""),
                         joinInline(athlete.kyorugiItems),
                         joinInline(athlete.poomsaeItems)
@@ -326,7 +326,7 @@ public class OrderBookServiceImpl implements OrderBookService {
                         athlete.name,
                         defaultText(athlete.gender, ""),
                         "运动员",
-                        formatBirthdate(athlete.idCard),
+                        formatBirthdate(athlete.birthdate, athlete.idCard),
                         defaultText(athlete.taekwondoGroupName, ""),
                         joinInline(athlete.kyorugiItems),
                         joinInline(athlete.poomsaeItems)
@@ -564,9 +564,9 @@ public class OrderBookServiceImpl implements OrderBookService {
         return text;
     }
 
-    private String formatBirthdate(String idCard) {
-        LocalDate birthdate = IdCardUtils.birthdate(idCard);
-        return birthdate == null ? "" : birthdate.toString();
+    private String formatBirthdate(LocalDate birthdate, String idCard) {
+        LocalDate resolved = birthdate == null ? IdCardUtils.birthdate(idCard) : birthdate;
+        return resolved == null ? "" : resolved.toString();
     }
 
     private String joinInline(Collection<String> values) {
@@ -667,7 +667,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             }
             addDocxPageBreak(document);
             addDocxHeading(document, getSignupTypeLabel(type) + "竞技分组表");
-            XWPFTable table = createDocxTable(document, new String[]{"竞赛项目", "组别", "级别", type.equals("individual") ? "人数" : "队数", "参赛主体", "成员", "单位"});
+            XWPFTable table = createDocxTable(document, new String[]{"竞赛项目", "组别", "级别", type.equals("individual") ? "人数" : "队数", "参赛人/队伍", "成员", "单位"});
             for (GroupedEntries group : groupEntries(entries)) {
                 List<GroupEntry> groupRows = group.entries();
                 for (int i = 0; i < groupRows.size(); i++) {
@@ -753,7 +753,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             }
             document.newPage();
             addPdfHeading(document, getSignupTypeLabel(type) + "竞技分组表");
-            PdfPTable table = createPdfTable(new float[]{1.8f, 1.5f, 1.4f, 0.8f, 2.3f, 3.0f, 2.0f}, new String[]{"竞赛项目", "组别", "级别", type.equals("individual") ? "人数" : "队数", "参赛主体", "成员", "单位"});
+            PdfPTable table = createPdfTable(new float[]{1.8f, 1.5f, 1.4f, 0.8f, 2.3f, 3.0f, 2.0f}, new String[]{"竞赛项目", "组别", "级别", type.equals("individual") ? "人数" : "队数", "参赛人/队伍", "成员", "单位"});
             for (GroupedEntries group : groupEntries(entries)) {
                 List<GroupEntry> groupRows = group.entries();
                 for (int i = 0; i < groupRows.size(); i++) {
@@ -1040,10 +1040,10 @@ public class OrderBookServiceImpl implements OrderBookService {
     private List<MemberLine> normalizeMembers(SignupFullInfoVO.AthleteInfoVO athlete) {
         List<MemberLine> members = new ArrayList<>();
         for (ParticipantMemberInfo member : safeList(athlete.getMembers())) {
-            members.add(new MemberLine(member.getAthleteId(), defaultText(member.getName(), "未知"), member.getGender(), member.getIdCard(), member.getPhone()));
+            members.add(new MemberLine(member.getAthleteId(), defaultText(member.getName(), "未知"), member.getGender(), member.getBirthdate(), member.getIdCard(), member.getPhone()));
         }
         if (members.isEmpty()) {
-            members.add(new MemberLine(athlete.getId(), defaultText(athlete.getName(), athlete.getParticipantName()), athlete.getGender(), athlete.getIdCard(), athlete.getPhone()));
+            members.add(new MemberLine(athlete.getId(), defaultText(athlete.getName(), athlete.getParticipantName()), athlete.getGender(), athlete.getBirthdate(), athlete.getIdCard(), athlete.getPhone()));
         }
         return members.stream().filter(member -> !member.name().isBlank()).collect(Collectors.toList());
     }
@@ -1177,6 +1177,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         private final Long athleteId;
         private final String name;
         private final String gender;
+        private final LocalDate birthdate;
         private final String idCard;
         private final String phone;
         private final Set<String> projects = new LinkedHashSet<>();
@@ -1184,10 +1185,11 @@ public class OrderBookServiceImpl implements OrderBookService {
         private final Set<String> kyorugiItems = new LinkedHashSet<>();
         private final Set<String> poomsaeItems = new LinkedHashSet<>();
 
-        private AthleteLine(Long athleteId, String name, String gender, String idCard, String phone) {
+        private AthleteLine(Long athleteId, String name, String gender, LocalDate birthdate, String idCard, String phone) {
             this.athleteId = athleteId;
             this.name = name;
             this.gender = gender;
+            this.birthdate = birthdate;
             this.idCard = idCard;
             this.phone = phone;
         }
@@ -1199,7 +1201,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private record MemberLine(Long athleteId, String name, String gender, String idCard, String phone) {
+    private record MemberLine(Long athleteId, String name, String gender, LocalDate birthdate, String idCard, String phone) {
         private String key() {
             return (athleteId == null ? name : String.valueOf(athleteId)) + "|" + Objects.toString(name, "");
         }

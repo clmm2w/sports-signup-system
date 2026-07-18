@@ -38,26 +38,28 @@ function saveUser(user) {
     localStorage.removeItem(STORAGE_KEY)
     return
   }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(user))
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizeUser(user)))
 }
 
 const currentUser = ref(loadUser())
 
 const isAuthenticated = computed(() => !!currentUser.value)
 
+function buildAuthenticatedUser(user, unit) {
+  return sanitizeUser({
+    ...user,
+    unit: unit || null
+  })
+}
+
 async function loginWithTestAccount({ account, password, role }) {
   try {
     const response = await userApi.login({ username: account, password })
     const { user, unit, token } = response.data
-    // 将token存储到localStorage
     if (token) {
       localStorage.setItem('token', token)
     }
-    // 将unit信息添加到user对象中
-    currentUser.value = {
-      ...user,
-      unit
-    }
+    currentUser.value = buildAuthenticatedUser(user, unit)
     saveUser(currentUser.value)
     return { ok: true, user: currentUser.value }
   } catch (error) {
@@ -65,10 +67,42 @@ async function loginWithTestAccount({ account, password, role }) {
   }
 }
 
+async function refreshCurrentUser() {
+  if (!currentUser.value) {
+    currentUser.value = loadUser()
+  }
+  if (!currentUser.value || !localStorage.getItem('token')) {
+    return { ok: false, message: '用户未登录' }
+  }
+
+  try {
+    const response = await userApi.me()
+    const { user, unit } = response.data
+    currentUser.value = buildAuthenticatedUser(user, unit)
+    saveUser(currentUser.value)
+    return { ok: true, user: currentUser.value }
+  } catch (error) {
+    console.error('刷新登录状态失败:', error)
+    return { ok: false, message: error.message || '刷新登录状态失败' }
+  }
+}
+
 function logout() {
   currentUser.value = null
   saveUser(null)
   localStorage.removeItem('token')
+}
+
+function clearLocalUnit(reasonUserType = 'unit_applicant') {
+  if (!currentUser.value) return
+
+  currentUser.value = {
+    ...currentUser.value,
+    unit: null,
+    unitId: null,
+    userType: reasonUserType,
+  }
+  saveUser(currentUser.value)
 }
 
 async function updateProfile(payload) {
@@ -184,10 +218,12 @@ export function useAuth() {
     currentUser,
     isAuthenticated,
     loginWithTestAccount,
+    refreshCurrentUser,
     logout,
     updateProfile,
     updateUnit,
     unbindUnit,
+    clearLocalUnit,
     changePassword,
   }
 }

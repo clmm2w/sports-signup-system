@@ -10,6 +10,7 @@ import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.service.ProjectCatalogService;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.ProjectCatalog;
+import com.example.signupbackend.utils.TeamMemberRules;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -86,5 +87,10 @@ public class ContestGroupItemController {
             throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 不支持报名类型：" + item.getSignupType());
         }
         item.setSignupType(signupType);
+        if (!"team".equals(signupType)) {
+            TeamMemberRules.clear(item);
+            return;
+        }
+        TeamMemberRules.validateDefinition(item);
     }
 }

@@ -5,7 +5,9 @@ import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
-import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi, athleteApi, contestGroupApi } from '../../../utils/api'
+import { buildParticipationSignupRows } from '../../../composables/useParticipationSignupStatus'
+import SignupDetailModal from '../../../components/SignupDetailModal.vue'
+import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi, athleteApi, contestGroupApi, eventUnitParticipationApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
@@ -18,6 +20,7 @@ const signups = ref([])
 const eventList = ref([])
 const unitList = ref([])
 const adminSignupContestGroups = ref([])
+const activeSignupTab = ref('audit')
 
 const signupFilter = reactive({
   eventName: '',
@@ -25,9 +28,17 @@ const signupFilter = reactive({
   status: ''
 })
 
+const participationFilter = reactive({
+  unitKeyword: '',
+  signupState: ''
+})
+
 const signupPageSize = ref(20)
 const signupCurrentPage = ref(1)
 const checkedSignupIds = ref([])
+const participationLoading = ref(false)
+const selectedParticipationEventId = ref('')
+const participationRows = ref([])
 
 const showAuditModal = ref(false)
 const currentSignup = ref(null)
@@ -46,10 +57,14 @@ onMounted(async () => {
   ])
   await loadSignups()
   applyRouteFilters()
+  initializeParticipationEventSelection()
+  await loadParticipationRows()
 })
 
-watch(() => [route.query.status, route.query.eventId], () => {
+watch(() => [route.query.status, route.query.eventId], async () => {
   applyRouteFilters()
+  initializeParticipationEventSelection()
+  await loadParticipationRows()
 })
 
 async function loadContestGroups() {
@@ -64,9 +79,7 @@ async function loadContestGroups() {
 async function loadEvents() {
   try {
     const res = await eventApi.getList()
-    console.log('赛事列表响应:', res)
     eventList.value = res.data || []
-    console.log('赛事列表:', eventList.value)
   } catch (error) {
     console.error('加载赛事列表失败:', error)
   }
@@ -75,11 +88,25 @@ async function loadEvents() {
 async function loadUnits() {
   try {
     const res = await unitApi.getList()
-    console.log('单位列表响应:', res)
     unitList.value = res.data || []
-    console.log('单位列表:', unitList.value)
   } catch (error) {
     console.error('加载单位列表失败:', error)
+  }
+}
+
+function formatSignupRow(signup) {
+  const event = eventList.value.find((item) => Number(item.id) === Number(signup.eventId))
+  const unit = unitList.value.find((item) => Number(item.id) === Number(signup.unitId))
+
+  return {
+    id: signup.id?.toString() || '',
+    eventId: signup.eventId,
+    eventName: event?.name || '未知赛事',
+    unitId: signup.unitId,
+    unitName: unit?.name || '未知单位',
+    userId: signup.userId,
+    status: signup.status || 'pending',
+    createdAt: signup.createdAt ? new Date(signup.createdAt).toLocaleString('zh-CN') : ''
   }
 }
 
@@ -87,38 +114,8 @@ async function loadSignups() {
   loading.value = true
   try {
     const res = await signupApi.getList()
-    console.log('报名列表响应:', res)
     const backendSignups = res.data || []
-    console.log('原始报名列表:', backendSignups)
-
-    const eventMap = new Map()
-    eventList.value.forEach(e => {
-      console.log('添加赛事到 map:', e.id, '->', e.name)
-      eventMap.set(e.id, e.name)
-    })
-
-    const unitMap = new Map()
-    unitList.value.forEach(u => {
-      console.log('添加单位到 map:', u.id, '->', u.name)
-      unitMap.set(u.id, u.name)
-    })
-
-    const formattedSignups = backendSignups.map(signup => {
-      console.log('处理报名:', signup)
-      return {
-        id: signup.id?.toString() || '',
-        eventId: signup.eventId,
-        eventName: eventMap.get(signup.eventId) || '未知赛事',
-        unitId: signup.unitId,
-        unitName: unitMap.get(signup.unitId) || '未知单位',
-        userId: signup.userId,
-        status: signup.status || 'pending',
-        createdAt: signup.createdAt ? new Date(signup.createdAt).toLocaleString('zh-CN') : ''
-      }
-    })
-
-    console.log('格式化后的报名列表:', formattedSignups)
-    signups.value = formattedSignups
+    signups.value = backendSignups.map(formatSignupRow)
   } catch (error) {
     console.error('加载报名列表失败:', error)
     showToast('加载报名数据失败', 'error')
@@ -147,6 +144,42 @@ const pagedSignups = computed(() => {
   return filteredSignups.value.slice(start, start + signupPageSize.value)
 })
 
+const selectedParticipationEvent = computed(() => {
+  return eventList.value.find((item) => Number(item.id) === Number(selectedParticipationEventId.value)) || null
+})
+
+const filteredParticipationRows = computed(() => {
+  const keyword = participationFilter.unitKeyword.trim().toLowerCase()
+  const signupState = participationFilter.signupState
+
+  return participationRows.value.filter((item) => {
+    const unitMatched = !keyword
+      || (item.unitName && item.unitName.toLowerCase().includes(keyword))
+      || (item.unitArea && item.unitArea.toLowerCase().includes(keyword))
+    const stateMatched = !signupState || item.formalSignupStatus === signupState
+    return unitMatched && stateMatched
+  })
+})
+
+const participationStats = computed(() => {
+  const stats = {
+    total: participationRows.value.length,
+    incomplete: 0,
+    pending: 0,
+    approved: 0,
+    rejected: 0
+  }
+
+  participationRows.value.forEach((item) => {
+    if (item.formalSignupStatus === 'incomplete' || item.formalSignupStatus === 'draft' || item.formalSignupStatus === 'withdrawn') stats.incomplete += 1
+    if (item.formalSignupStatus === 'pending') stats.pending += 1
+    if (item.formalSignupStatus === 'approved') stats.approved += 1
+    if (item.formalSignupStatus === 'rejected') stats.rejected += 1
+  })
+
+  return stats
+})
+
 const allSignupsChecked = computed(() => {
   if (pagedSignups.value.length === 0) return false
   return pagedSignups.value.every((item) => checkedSignupIds.value.includes(item.id))
@@ -173,7 +206,7 @@ function applyRouteFilters() {
 
   signupFilter.eventName = ''
   signupFilter.unitName = ''
-  signupFilter.status = ['pending', 'approved', 'rejected'].includes(status) ? status : ''
+  signupFilter.status = ['pending', 'approved', 'rejected', 'withdrawn', 'draft'].includes(status) ? status : ''
 
   if (eventId) {
     const event = eventList.value.find((item) => Number(item.id) === Number(eventId))
@@ -230,10 +263,72 @@ function onSignupPageSizeChange() {
   signupCurrentPage.value = 1
 }
 
+function initializeParticipationEventSelection() {
+  if (!eventList.value.length) {
+    selectedParticipationEventId.value = ''
+    return
+  }
+
+  const routeEventId = queryValue(route.query.eventId)
+  const routeEvent = routeEventId
+    ? eventList.value.find((item) => Number(item.id) === Number(routeEventId))
+    : null
+  const selected = getBackofficeSelectedEvent(currentUser.value)
+  const storedEvent = selected
+    ? eventList.value.find((item) => Number(item.id) === Number(selected.id))
+      || eventList.value.find((item) => item.name === selected.name)
+    : null
+  const existing = eventList.value.find((item) => Number(item.id) === Number(selectedParticipationEventId.value))
+  const target = routeEvent || existing || storedEvent || eventList.value[0]
+  selectedParticipationEventId.value = target?.id ? String(target.id) : ''
+}
+
+async function loadParticipationRows() {
+  if (!selectedParticipationEventId.value) {
+    participationRows.value = []
+    return
+  }
+
+  participationLoading.value = true
+  try {
+    const eventId = Number(selectedParticipationEventId.value)
+    const [participationRes, signupRes] = await Promise.all([
+      eventUnitParticipationApi.getByEvent(eventId),
+      signupApi.getByEventId(eventId)
+    ])
+
+    participationRows.value = buildParticipationSignupRows({
+      event: selectedParticipationEvent.value,
+      participations: participationRes.data || [],
+      signups: signupRes.data || [],
+      formatSignup: formatSignupRow
+    })
+  } catch (error) {
+    console.error('加载参赛确认单位失败:', error)
+    participationRows.value = []
+    showToast(error.message || '加载参赛确认单位失败', 'error')
+  } finally {
+    participationLoading.value = false
+  }
+}
+
+function resetParticipationFilter() {
+  participationFilter.unitKeyword = ''
+  participationFilter.signupState = ''
+}
+
 function viewSignupDetail(item) {
+  if (!canAuditSignup(item)) {
+    showToast('该报名尚未提交或已撤回，需等待单位重新提交后再审核', 'warning')
+    return
+  }
   currentSignup.value = item
   auditComment.value = ''
   showAuditModal.value = true
+}
+
+function canAuditSignup(item) {
+  return item && item.status !== 'withdrawn' && item.status !== 'draft'
 }
 
 function closeAuditModal() {
@@ -265,6 +360,7 @@ async function approveSignup() {
     if (index > -1) {
       signups.value[index].status = 'approved'
     }
+    await loadParticipationRows()
     showToast('审核通过', 'success')
     closeAuditModal()
   } catch (error) {
@@ -284,6 +380,7 @@ async function rejectSignup() {
     if (index > -1) {
       signups.value[index].status = 'rejected'
     }
+    await loadParticipationRows()
     showToast('已驳回', 'success')
     closeAuditModal()
   } catch (error) {
@@ -302,6 +399,11 @@ async function batchApprove() {
   loading.value = true
   try {
     const checkedSignups = signups.value.filter(s => checkedSignupIds.value.includes(s.id))
+    if (checkedSignups.some(item => !canAuditSignup(item))) {
+      showToast('尚未提交或已撤回的报名需等待单位重新提交后再审核', 'warning')
+      loading.value = false
+      return
+    }
     
     for (const signup of checkedSignups) {
       const existingSignups = await signupApi.getByEventId(signup.eventId)
@@ -324,6 +426,7 @@ async function batchApprove() {
         item.status = 'approved'
       }
     })
+    await loadParticipationRows()
     checkedSignupIds.value = []
     signupCurrentPage.value = 1
     showToast('批量审核通过成功', 'success')
@@ -342,12 +445,20 @@ async function batchReject() {
 
   loading.value = true
   try {
+    const checkedSignups = signups.value.filter(s => checkedSignupIds.value.includes(s.id))
+    if (checkedSignups.some(item => !canAuditSignup(item))) {
+      showToast('尚未提交或已撤回的报名需等待单位重新提交后再审核', 'warning')
+      loading.value = false
+      return
+    }
+
     await signupApi.rejectBatch(checkedSignupIds.value.map(id => parseInt(id)))
     signups.value.forEach(item => {
       if (checkedSignupIds.value.includes(item.id)) {
         item.status = 'rejected'
       }
     })
+    await loadParticipationRows()
     checkedSignupIds.value = []
     signupCurrentPage.value = 1
     showToast('批量驳回成功', 'success')
@@ -364,9 +475,27 @@ function statusLabel(status) {
       return '已通过'
     case 'rejected':
       return '已驳回'
+    case 'withdrawn':
+      return '已撤回'
+    case 'draft':
+      return '未完成报名'
     default:
       return '待审核'
   }
+}
+
+function isGroupedSignupType(type) {
+  return type === 'team' || type === 'mixed'
+}
+
+function getSignupTypeLabel(type) {
+  if (type === 'team') return '团体'
+  if (type === 'mixed') return '混双'
+  return '个人'
+}
+
+function getMemberNames(members) {
+  return (members || []).map(member => member.name).filter(Boolean).join('、')
 }
 
 async function viewFullDetail(item) {
@@ -406,16 +535,20 @@ async function viewFullDetail(item) {
     const athleteList = []
     if (currentSignupInfo && currentSignupInfo.athletes) {
       currentSignupInfo.athletes.forEach((athlete, index) => {
+        const signupType = athlete.signupType || 'individual'
+        const groupedSignup = isGroupedSignupType(signupType)
+        const memberNames = getMemberNames(athlete.members)
         athleteList.push({
           id: athlete.participantId || athlete.id || index,
           athleteId: athlete.id,
-          signupType: athlete.signupType || 'individual',
+          signupType,
           name: athlete.participantName || athlete.name || '未知',
+          contestName: athlete.contestName || athlete.matchTypeName || athlete.projectName || '',
           members: athlete.members || [],
-          memberNames: (athlete.members || []).map(member => member.name).filter(Boolean).join('、'),
-          idCard: athlete.idCard || '未知',
-          gender: athlete.signupType === 'team' ? '团队' : (athlete.signupType === 'mixed' ? '混双' : (athlete.gender || '未知')),
-          phone: athlete.phone || '未知',
+          memberNames,
+          idCard: groupedSignup ? '—' : (athlete.idCard || '未知'),
+          gender: groupedSignup ? getSignupTypeLabel(signupType) : (athlete.gender || '未知'),
+          phone: groupedSignup ? '—' : (athlete.phone || '未知'),
           groupName: athlete.groupName || '未知',
           level: athlete.level || '未知',
           athleteNumber: athlete.participantNumber || athlete.athleteNumber || ''
@@ -483,85 +616,87 @@ async function exportCurrentSignupBadges() {
     <p class="role-note">正式报名日常由编排方按负责赛事审核；管理员可查看并处理全部赛事报名。</p>
 
     <section class="query-block signup-audit-query">
-      <div class="signup-audit-query-grid">
+      <div class="participation-summary">
+        <div class="summary-card"><span>已确认单位</span><strong>{{ participationStats.total }}</strong></div>
+        <div class="summary-card warning"><span>未完成报名</span><strong>{{ participationStats.incomplete }}</strong></div>
+        <div class="summary-card pending"><span>待审核</span><strong>{{ participationStats.pending }}</strong></div>
+        <div class="summary-card pass"><span>已通过</span><strong>{{ participationStats.approved }}</strong></div>
+        <div class="summary-card reject"><span>已驳回</span><strong>{{ participationStats.rejected }}</strong></div>
+      </div>
+
+      <div class="signup-audit-query-grid participation-query-grid">
         <label>
           <span>比赛名称</span>
-          <input v-model="signupFilter.eventName" type="text" placeholder="请输入比赛名称" />
+          <select v-model="selectedParticipationEventId" @change="loadParticipationRows">
+            <option value="">请选择赛事</option>
+            <option v-for="event in eventList" :key="event.id" :value="String(event.id)">{{ event.name }}</option>
+          </select>
         </label>
         <label>
-          <span>单位名称</span>
-          <input v-model="signupFilter.unitName" type="text" placeholder="请输入单位名称" />
+          <span>单位关键词</span>
+          <input v-model="participationFilter.unitKeyword" type="text" placeholder="输入单位名称、地区搜索" />
         </label>
         <label>
-          <span>审核状态</span>
-          <select v-model="signupFilter.status">
+          <span>正式报名</span>
+          <select v-model="participationFilter.signupState">
             <option value="">全部</option>
+            <option value="incomplete">未完成报名</option>
+            <option value="draft">编辑中草稿</option>
+            <option value="missed">未报名已截止</option>
             <option value="pending">待审核</option>
             <option value="approved">已通过</option>
             <option value="rejected">已驳回</option>
+            <option value="withdrawn">已撤回</option>
           </select>
         </label>
-        <div class="query-actions vertical">
-          <button class="btn btn-primary" type="button" @click="querySignups">查询</button>
-          <button class="btn btn-muted" type="button" @click="resetSignups">重置</button>
-        </div>
       </div>
     </section>
 
     <section class="table-shell">
       <div class="table-head-actions split signup-audit-actions">
-        <button class="btn btn-primary" type="button" @click="batchApprove">批量通过</button>
-        <button class="btn btn-danger" type="button" @click="batchReject">批量驳回</button>
-        <button class="btn btn-green" type="button" @click="exportSelectedBadges">导出所选名牌</button>
+        <p class="table-hint">{{ selectedParticipationEvent?.name || '请选择赛事' }}：共 {{ filteredParticipationRows.length }} 个已确认单位</p>
       </div>
 
       <div class="table-wrap">
-        <table class="data-table signup-audit-table">
+        <table class="data-table participation-table">
           <thead>
             <tr>
-              <th class="check-col"><input type="checkbox" :checked="allSignupsChecked" @change="toggleCheckAllSignups" /></th>
               <th>比赛名称</th>
-              <th>报名单位</th>
-              <th>审核状态</th>
+              <th>单位名称</th>
+              <th>地区</th>
+              <th>单位类型</th>
+              <th>确认人</th>
+              <th>确认时间</th>
+              <th>正式报名</th>
               <th>报名时间</th>
               <th>操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in pagedSignups" :key="item.id">
-              <td class="check-col"><input type="checkbox" :checked="checkedSignupIds.includes(item.id)" @change="toggleCheckOneSignup(item.id)" /></td>
+            <tr v-for="item in filteredParticipationRows" :key="item.id">
               <td>{{ item.eventName }}</td>
               <td>{{ item.unitName }}</td>
+              <td>{{ item.unitArea || '-' }}</td>
+              <td>{{ item.unitType || '-' }}</td>
+              <td>{{ item.confirmedByName || '-' }}</td>
+              <td>{{ item.confirmedAt || '-' }}</td>
               <td>
-                <span :class="{
-                  'status-tag pending': item.status === 'pending',
-                  'status-tag pass': item.status === 'approved',
-                  'status-tag reject': item.status === 'rejected'
-                }">{{ statusLabel(item.status) }}</span>
+                <span :class="['status-tag', item.formalSignupClass]">{{ item.formalSignupLabel }}</span>
               </td>
-              <td>{{ item.createdAt }}</td>
+              <td>{{ item.signupCreatedAt || '-' }}</td>
               <td class="op-col">
-                <button class="text-op" type="button" @click="viewFullDetail(item)">查看详情</button>
-                <button v-if="item.status === 'approved'" class="text-op" type="button" @click="exportSignupBadges(item)">导出名牌</button>
-                <button class="text-op" type="button" @click="viewSignupDetail(item)">审核</button>
+                <template v-if="item.signupRow">
+                  <button class="text-op" type="button" @click="viewFullDetail(item.signupRow)">查看详情</button>
+                  <button v-if="canAuditSignup(item.signupRow)" class="text-op" type="button" @click="viewSignupDetail(item.signupRow)">审核</button>
+                  <span v-else class="muted-op">等待单位重新提交</span>
+                </template>
+                <span v-else class="muted-op">等待单位提交</span>
               </td>
             </tr>
-            <tr v-if="pagedSignups.length === 0"><td colspan="6" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="!participationLoading && filteredParticipationRows.length === 0"><td colspan="9" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="participationLoading"><td colspan="9" class="empty-cell">加载中...</td></tr>
           </tbody>
         </table>
-      </div>
-
-      <div class="pager">
-        <div class="pager-left">
-          <select v-model.number="signupPageSize" @change="onSignupPageSizeChange"><option :value="10">10条/页</option><option :value="20">20条/页</option><option :value="50">50条/页</option></select>
-          <span>共 {{ signupTotal }} 条</span>
-        </div>
-        <div class="pager-right">
-          <button type="button" class="pager-btn" @click="toSignupPage(signupCurrentPage - 1)">‹</button>
-          <span class="page-no">{{ signupCurrentPage }}</span>
-          <button type="button" class="pager-btn" @click="toSignupPage(signupCurrentPage + 1)">›</button>
-          <span>/ {{ signupTotalPages }}</span>
-        </div>
       </div>
     </section>
 
@@ -587,7 +722,8 @@ async function exportCurrentSignupBadges() {
               <span :class="{
                 'status-tag pending': currentSignup?.status === 'pending',
                 'status-tag pass': currentSignup?.status === 'approved',
-                'status-tag reject': currentSignup?.status === 'rejected'
+                'status-tag reject': currentSignup?.status === 'rejected',
+                'status-tag warning': currentSignup?.status === 'withdrawn' || currentSignup?.status === 'draft'
               }">{{ statusLabel(currentSignup?.status) }}</span>
             </div>
             <div class="audit-info-item">
@@ -598,111 +734,23 @@ async function exportCurrentSignupBadges() {
         </div>
 
         <div class="modal-actions roomy-actions">
-          <button class="btn btn-green" type="button" @click="approveSignup">审核通过</button>
-          <button class="btn btn-danger" type="button" @click="rejectSignup">驳回</button>
+          <button v-if="canAuditSignup(currentSignup)" class="btn btn-green" type="button" @click="approveSignup">审核通过</button>
+          <button v-if="canAuditSignup(currentSignup)" class="btn btn-danger" type="button" @click="rejectSignup">驳回</button>
           <button class="btn btn-outline" type="button" @click="closeAuditModal">取消</button>
         </div>
       </section>
     </div>
 
-    <div class="modal-mask" v-if="showDetailModal" @click.self="closeDetailModal">
-      <section class="detail-modal">
-        <header class="detail-head">
-          <h3>报名详情</h3>
-          <button type="button" class="modal-close" @click="closeDetailModal">×</button>
-        </header>
-
-        <div class="detail-body">
-          <div class="detail-summary">
-            <div class="summary-item">
-              <span class="summary-label">比赛名称</span>
-              <span class="summary-value">{{ currentSignup?.eventName }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">报名单位</span>
-              <span class="summary-value">{{ currentSignup?.unitName }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">审核状态</span>
-              <span :class="{
-                'status-tag pending': currentSignup?.status === 'pending',
-                'status-tag pass': currentSignup?.status === 'approved',
-                'status-tag reject': currentSignup?.status === 'rejected'
-              }">{{ statusLabel(currentSignup?.status) }}</span>
-            </div>
-            <div class="summary-item">
-              <span class="summary-label">报名时间</span>
-              <span class="summary-value">{{ currentSignup?.createdAt }}</span>
-            </div>
-          </div>
-
-          <div class="detail-section">
-            <h4 class="section-title">教练/领队信息</h4>
-            <div v-if="detailData.coaches.length === 0" class="empty-tip">暂无教练/领队信息</div>
-            <div v-else class="detail-table-wrap">
-              <table class="detail-table">
-                <thead>
-                  <tr>
-                    <th>姓名</th>
-                    <th>角色</th>
-                    <th>身份证号</th>
-                    <th>联系电话</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="coach in detailData.coaches" :key="coach.id">
-                    <td>{{ coach.name }}</td>
-                    <td>{{ coach.role }}</td>
-                    <td>{{ coach.idCard }}</td>
-                    <td>{{ coach.phone }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="detail-section">
-            <h4 class="section-title">运动员信息</h4>
-            <div v-if="detailData.athletes.length === 0" class="empty-tip">暂无运动员信息</div>
-            <div v-else class="detail-table-wrap">
-              <table class="detail-table">
-                <thead>
-                  <tr>
-                    <th>姓名</th>
-                    <th>报名类型</th>
-                    <th>成员</th>
-                    <th>性别</th>
-                    <th>运动员号码</th>
-                    <th>身份证号</th>
-                    <th>联系电话</th>
-                    <th>项目组别</th>
-                    <th>级别</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="athlete in detailData.athletes" :key="athlete.id">
-                    <td>{{ athlete.name }}</td>
-                    <td>{{ athlete.signupType === 'team' ? '团队' : (athlete.signupType === 'mixed' ? '混双' : '个人') }}</td>
-                    <td>{{ athlete.memberNames }}</td>
-                    <td>{{ athlete.gender }}</td>
-                    <td>{{ athlete.athleteNumber }}</td>
-                    <td>{{ athlete.idCard }}</td>
-                    <td>{{ athlete.phone }}</td>
-                    <td>{{ athlete.groupName }}</td>
-                    <td>{{ athlete.level }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div class="modal-actions roomy-actions">
-          <button v-if="currentSignup?.status === 'approved'" class="btn btn-green" type="button" @click="exportCurrentSignupBadges">导出名牌</button>
-          <button class="btn btn-outline" type="button" @click="closeDetailModal">关闭</button>
-        </div>
-      </section>
-    </div>
+    <SignupDetailModal
+      :visible="showDetailModal"
+      :signup="currentSignup"
+      :coaches="detailData.coaches"
+      :athletes="detailData.athletes"
+      :show-unit-name="true"
+      :can-export-badges="currentSignup?.status === 'approved'"
+      @close="closeDetailModal"
+      @export-badges="exportCurrentSignupBadges"
+    />
   </div>
 </template>
 
@@ -711,8 +759,12 @@ async function exportCurrentSignupBadges() {
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .role-note { margin-top: 0.45rem; color: #64748b; font-size: 0.92rem; line-height: 1.55; }
+.signup-tabs { display: flex; gap: 0.5rem; margin-top: 1rem; border-bottom: 1px solid #e5e7eb; }
+.tab-btn { border: none; background: transparent; color: #64748b; padding: 0.65rem 0.9rem; cursor: pointer; font-weight: 700; border-bottom: 2px solid transparent; }
+.tab-btn.active { color: #2563eb; border-bottom-color: #2563eb; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .signup-audit-query .signup-audit-query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
+.signup-audit-query .participation-query-grid { margin-top: 0.95rem; }
 .signup-audit-query .signup-audit-query-grid label { display: grid; gap: 0.35rem; }
 .signup-audit-query .signup-audit-query-grid span { font-size: 0.9rem; color: #374151; }
 .signup-audit-query .signup-audit-query-grid input, 
@@ -731,9 +783,11 @@ async function exportCurrentSignupBadges() {
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
 .table-head-actions.split { justify-content: flex-start; }
 .signup-audit-actions { gap: 0.55rem; flex-wrap: wrap; }
+.table-hint { margin: 0; color: #475569; font-weight: 700; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
 .signup-audit-table { min-width: 1000px; }
+.participation-table { min-width: 1240px; }
 .data-table th, .data-table td { border-bottom: 1px solid #e5e7eb; padding: 0.62rem 0.55rem; text-align: center; }
 .data-table th { background: #f1f5f9; color: #334155; font-weight: 620; white-space: nowrap; }
 .data-table td { color: #1f2937; }
@@ -742,7 +796,16 @@ async function exportCurrentSignupBadges() {
 .text-op { border: none; background: transparent; color: #2563eb; cursor: pointer; margin-right: 0.5rem; }
 .text-op:last-child { margin-right: 0; }
 .text-op.danger { color: #dc2626; }
+.muted-op { color: #94a3b8; font-weight: 700; }
 .empty-cell { padding: 1.3rem 0.8rem; color: #64748b; }
+.participation-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.75rem; }
+.summary-card { border: 1px solid #e5e7eb; background: #fff; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.3rem; }
+.summary-card span { color: #64748b; font-size: 0.86rem; }
+.summary-card strong { color: #0f172a; font-size: 1.35rem; }
+.summary-card.warning strong { color: #c2410c; }
+.summary-card.pending strong { color: #b45309; }
+.summary-card.pass strong { color: #166534; }
+.summary-card.reject strong { color: #991b1b; }
 .pager { margin-top: 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; }
 .pager-left { display: inline-flex; align-items: center; gap: 0.72rem; color: #475569; }
 .pager-left select { height: 36px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 8px; padding: 0 0.55rem; }
@@ -769,6 +832,7 @@ async function exportCurrentSignupBadges() {
 .status-tag.pending { background: rgba(251, 191, 36, 0.2); color: #b45309; }
 .status-tag.pass { background: rgba(34, 197, 94, 0.2); color: #166534; }
 .status-tag.reject { background: rgba(239, 68, 68, 0.2); color: #991b1b; }
+.status-tag.warning { background: #fff7ed; color: #c2410c; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
 .detail-modal { width: min(900px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; max-height: calc(100vh - 2rem); overflow: auto; }
@@ -787,6 +851,7 @@ async function exportCurrentSignupBadges() {
 .detail-table th { background: #f1f5f9; color: #334155; font-weight: 600; padding: 0.5rem 0.6rem; border-bottom: 1px solid #e5e7eb; text-align: center; }
 .detail-table td { padding: 0.45rem 0.6rem; border-bottom: 1px solid #e5e7eb; text-align: center; color: #1f2937; }
 .detail-table tr:hover td { background: #f8fafc; }
-@media (max-width: 1280px) { .signup-audit-query .signup-audit-query-grid { grid-template-columns: 1fr 1fr; } .query-actions.vertical { flex-direction: row; justify-content: flex-end; min-width: 0; } .query-actions.vertical .btn { min-width: 96px; } }
+@media (max-width: 1280px) { .signup-audit-query .signup-audit-query-grid { grid-template-columns: 1fr 1fr; } .participation-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .query-actions.vertical { flex-direction: row; justify-content: flex-end; min-width: 0; } .query-actions.vertical .btn { min-width: 96px; } }
+@media (max-width: 900px) { .participation-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } .detail-summary { grid-template-columns: 1fr; } }
 </style>

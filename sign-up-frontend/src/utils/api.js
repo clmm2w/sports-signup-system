@@ -5,6 +5,44 @@ const api = axios.create({
   timeout: 10000
 })
 
+let unauthorizedRedirecting = false
+
+function getRequestPath(config = {}) {
+  const rawUrl = config.url || ''
+  try {
+    return new URL(rawUrl, window.location.origin).pathname
+  } catch {
+    return rawUrl.split('?')[0] || ''
+  }
+}
+
+function shouldRedirectOnUnauthorized(config = {}) {
+  const path = getRequestPath(config)
+  return ![
+    '/user/login',
+    '/user/register',
+    '/user/register-unit-applicant'
+  ].includes(path)
+}
+
+function redirectToLoginAfterUnauthorized(message) {
+  if (unauthorizedRedirecting) return
+  unauthorizedRedirecting = true
+
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+  localStorage.removeItem('boyue_auth_user')
+
+  window.alert(message)
+
+  if (window.location.pathname !== '/login') {
+    const redirect = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    window.location.href = `/login?redirect=${encodeURIComponent(redirect)}`
+  } else {
+    unauthorizedRedirecting = false
+  }
+}
+
 api.interceptors.request.use(
   config => {
     const token = localStorage.getItem('token')
@@ -26,6 +64,10 @@ api.interceptors.response.use(
     }
     if (res.code !== 200) {
       console.error('API错误:', res.message)
+      if (res.code === 401 && shouldRedirectOnUnauthorized(response.config)) {
+        redirectToLoginAfterUnauthorized('未授权，请重新登录')
+        return new Promise(() => {})
+      }
       return Promise.reject(res)
     }
     return res
@@ -38,7 +80,8 @@ api.interceptors.response.use(
       switch (status) {
         case 401:
           errorMessage = '未授权，请重新登录'
-          break
+          redirectToLoginAfterUnauthorized(errorMessage)
+          return new Promise(() => {})
         case 403:
           errorMessage = '权限不足，无法访问'
           break
@@ -60,6 +103,7 @@ api.interceptors.response.use(
 
 export const userApi = {
   login: (data) => api.post('/user/login', data),
+  me: () => api.get('/user/me'),
   register: (data) => api.post('/user/register', data),
   registerUnitApplicant: (data) => api.post('/user/register-unit-applicant', data),
   getList: () => api.get('/user/list'),
@@ -117,11 +161,14 @@ export const signupApi = {
   getMySignups: () => api.get('/signup/my-signups'),
   create: (data) => api.post('/signup/create', data),
   saveFull: (data) => api.post('/signup/save-full', data),
+  saveDraft: (data) => api.post('/signup/draft', data),
+  startEdit: (id) => api.put(`/signup/start-edit/${id}`),
   update: (data) => api.put('/signup/update', data),
   getDetail: (id) => api.get(`/signup/detail/${id}`),
   getByEventId: (eventId) => api.get(`/signup/event/${eventId}`),
   getByUnitId: (unitId) => api.get(`/signup/unit/${unitId}`),
   getByUserId: (userId) => api.get(`/signup/user/${userId}`),
+  withdraw: (id) => api.put(`/signup/withdraw/${id}`),
   delete: (id) => api.delete(`/signup/delete/${id}`),
   deleteBatch: (ids) => api.delete('/signup/delete-batch', { data: ids }),
   approveBatch: (ids) => api.put('/signup/approve-batch', ids),

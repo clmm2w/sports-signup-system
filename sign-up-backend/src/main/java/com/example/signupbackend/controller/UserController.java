@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
@@ -56,15 +58,35 @@ public class UserController {
         return Response.success(data);
     }
 
+    @GetMapping("/me")
+    public Response<?> getCurrentUser(@RequestHeader(value = "Authorization", required = false) String token) {
+        User currentUser = authUserResolver.resolve(token);
+        Map<String, Object> result = userService.getCurrentSession(currentUser);
+        String error = (String) result.get("error");
+        if (error != null) {
+            if (error.equals("ACCOUNT_DISABLED")) {
+                return Response.error(403, "您的账号已被封禁，请咨询管理员");
+            }
+            return Response.error(401, "请先登录");
+        }
+
+        Map<String, Object> data = new HashMap<>();
+        data.put("user", result.get("user"));
+        data.put("unit", result.get("unit"));
+        return Response.success(data);
+    }
+
     @PostMapping("/register")
     public Response<?> register(@RequestBody Map<String, String> request) {
         String nickname = request.get("nickname");
         String realName = request.get("realName");
         String phone = request.get("phone");
         String idCard = request.get("idCard");
+        String gender = request.get("gender");
+        LocalDate birthdate = parseBirthdate(request.get("birthdate"));
         String password = request.get("password");
         
-        Map<String, Object> result = userService.register(nickname, realName, phone, idCard, password);
+        Map<String, Object> result = userService.register(nickname, realName, phone, idCard, gender, birthdate, password);
         String error = (String) result.get("error");
         
         if (error != null) {
@@ -75,6 +97,12 @@ public class UserController {
                     return Response.error(400, "真实姓名不能为空");
                 case "ID_CARD_INVALID":
                     return Response.error(400, (String) result.getOrDefault("message", "身份证号不正确"));
+                case "GENDER_EMPTY":
+                    return Response.error(400, "请选择性别");
+                case "BIRTHDATE_EMPTY":
+                    return Response.error(400, "请填写出生日期");
+                case "BIRTHDATE_MISMATCH":
+                    return Response.error(400, "出生日期与身份证号不一致");
                 case "PASSWORD_TOO_SHORT":
                     return Response.error(400, "密码长度不能少于6位");
                 case "PHONE_EXISTS":
@@ -92,6 +120,17 @@ public class UserController {
         data.put("token", token);
         data.put("user", user);
         return Response.success(data);
+    }
+
+    private LocalDate parseBirthdate(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("出生日期格式不正确");
+        }
     }
 
     @PostMapping("/register-unit-applicant")
@@ -124,8 +163,9 @@ public class UserController {
 
         Map<String, Object> data = new HashMap<>();
         data.put("user", result.get("user"));
+        data.put("unit", result.get("unit"));
         data.put("unitCreateRequest", result.get("unitCreateRequest"));
-        data.put("status", "pending");
+        data.put("status", "approved");
         return Response.success(data);
     }
 

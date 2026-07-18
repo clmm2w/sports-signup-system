@@ -1,5 +1,5 @@
 export function normalizeIdCard(value) {
-  return String(value || '').trim().toUpperCase()
+  return String(value || '').trim().toUpperCase().replace(/[\s()（）/-]/g, '')
 }
 
 function formatDate(year, month, day) {
@@ -32,22 +32,47 @@ export function getIdCardBirthdate(value) {
 
 export function isValidChineseIdCard(value) {
   const card = normalizeIdCard(value)
-  if (/^\d{15}$/.test(card)) return Boolean(getIdCardBirthdate(card))
-  if (!/^\d{17}[\dX]$/.test(card)) return false
-  return Boolean(getIdCardBirthdate(card)) && isValid18DigitChecksum(card)
+  return !getIdCardError(card)
 }
 
 export function getIdCardError(value) {
   const card = normalizeIdCard(value)
-  if (!card) return '身份证号不能为空'
-  if (!/^\d{15}$/.test(card) && !/^\d{17}[\dX]$/.test(card)) {
-    return '身份证号格式不正确，应为15位或18位身份证号'
+  if (!card) return '证件号不能为空'
+  if (/^\d{15}$/.test(card) || /^\d{17}[\dX]$/.test(card)) {
+    if (!getIdCardBirthdate(card)) return '身份证号中的出生日期无效'
+    if (card.length === 18 && !isValid18DigitChecksum(card)) return '身份证号校验位不正确'
+    return ''
   }
-  if (!getIdCardBirthdate(card)) return '身份证号中的出生日期无效'
-  if (card.length === 18 && !isValid18DigitChecksum(card)) return '身份证号校验位不正确'
-  return ''
+  if (/^[A-Z]{1,2}\d{6}[0-9A]$/.test(card)) {
+    return isValidHongKongChecksum(card) ? '' : '香港身份证号校验位不正确'
+  }
+  if (/^[157]\d{7}$/.test(card)) return ''
+  if (/^[HM]\d{8}$/.test(card)) return ''
+  return '证件号格式不正确，应为大陆居民身份证、香港身份证、澳门居民身份证或港澳居民来往内地通行证'
 }
 
 export function getBirthdateForAgeGroup(athlete) {
   return getIdCardBirthdate(athlete?.idCard) || String(athlete?.birthdate || '').split('T')[0]
+}
+
+function isValidHongKongChecksum(card) {
+  const body = card.slice(0, -1)
+  let sum = 0
+  let index = 0
+  if (body.length === 7) {
+    sum += 36 * 9
+  } else {
+    sum += letterValue(body[index++]) * 9
+  }
+  sum += letterValue(body[index++]) * 8
+  for (let weight = 7; weight >= 2; weight -= 1) {
+    sum += Number(body[index++]) * weight
+  }
+  const check = 11 - (sum % 11)
+  const expected = check === 11 ? '0' : (check === 10 ? 'A' : String(check))
+  return expected === card.at(-1)
+}
+
+function letterValue(letter) {
+  return letter.charCodeAt(0) - 55
 }

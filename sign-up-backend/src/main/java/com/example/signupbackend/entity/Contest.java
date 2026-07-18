@@ -10,6 +10,7 @@ public class Contest {
     private Long eventId;
     private Integer projectCode;
     private String name;
+    private String agePolicy;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

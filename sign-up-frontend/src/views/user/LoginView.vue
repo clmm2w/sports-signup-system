@@ -176,7 +176,7 @@ async function handleRegister() {
       contactPhone: finalContactPhone,
     })
 
-    successText.value = '单位申请已提交，审核通过后可登录管理报名'
+    successText.value = '单位账号已创建，单位已自动通过审核，可直接登录报名'
     loginForm.value.account = phone.trim()
     authMode.value = 'login'
   } catch (error) {
@@ -190,22 +190,23 @@ function isWebUnitAdmin(user) {
 }
 
 function getWebLoginRoleError(user, selectedRole) {
+  const roleMismatchMessage = '账号、密码或登录角色不正确，请核对后重试'
   if (user?.userType === 'athlete') {
     return '运动员账号请在小程序登录'
   }
   if (selectedRole === 'user') {
     if (isWebUnitAdmin(user)) return ''
-    if (user?.userType === 'unit_applicant') return '单位账号正在审核，请等待管理员审核通过后再登录'
-    return '当前账号不是报名方账号，请切换正确角色登录'
+    if (user?.userType === 'unit_applicant') return ''
+    return roleMismatchMessage
   }
   if (selectedRole === 'organizer' && user?.role !== 'organizer') {
-    return '当前账号不是编排方账号，请切换正确角色登录'
+    return roleMismatchMessage
   }
   if (selectedRole === 'admin' && user?.role !== 'admin') {
-    return '当前账号不是管理员账号，请切换正确角色登录'
+    return roleMismatchMessage
   }
   if (!['admin', 'organizer'].includes(user?.role) && !isWebUnitAdmin(user)) {
-    return '当前账号暂不允许登录 Web 端'
+    return roleMismatchMessage
   }
   return ''
 }
@@ -249,7 +250,7 @@ function getWebLoginRoleError(user, selectedRole) {
           </div>
 
           <p class="auth-note" v-if="authMode === 'login'">当前：{{ roleLabel }}登录</p>
-          <p class="auth-note" v-else>注册单位账号并提交审核，审核通过后可登录管理报名。</p>
+          <p class="auth-note" v-else>注册单位账号后，系统会自动创建单位并通过审核。</p>
         </div>
 
         <form v-if="authMode === 'login'" class="form" @submit.prevent="handleLogin">
@@ -361,7 +362,7 @@ function getWebLoginRoleError(user, selectedRole) {
           </label>
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
-          <button type="submit" class="primary-btn">提交单位申请</button>
+          <button type="submit" class="primary-btn">注册并创建单位</button>
         </form>
       </section>
     </section>

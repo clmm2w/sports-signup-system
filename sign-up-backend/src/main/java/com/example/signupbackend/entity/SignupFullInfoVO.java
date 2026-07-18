@@ -2,6 +2,7 @@ package com.example.signupbackend.entity;
 
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.util.List;
 
 @Data
@@ -38,6 +39,7 @@ public class SignupFullInfoVO {
         private Long id;
         private String name;
         private String gender;
+        private LocalDate birthdate;
         private String idCard;
         private String phone;
         private String photoUrl;

@@ -3,6 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
+import { buildSingleSignupStats } from '../../../composables/useSingleSignupStats'
 import { signupDetailApi, signupApi, eventApi, unitApi, athleteApi, contestGroupApi, contestApi } from '../../../utils/api'
 
 const { showToast } = useToast()
@@ -18,6 +19,7 @@ const contestGroupList = ref([])
 
 const singleSignupFilter = reactive({
   eventName: '',
+  unitName: '',
   matchType: '',
   gender: ''
 })
@@ -197,18 +199,21 @@ const filteredAthleteList = computed(() => {
 
 const filteredSingleSignups = computed(() => {
   const eventName = singleSignupFilter.eventName.trim().toLowerCase()
+  const unitName = singleSignupFilter.unitName.trim().toLowerCase()
   const matchType = singleSignupFilter.matchType.trim().toLowerCase()
   const gender = singleSignupFilter.gender.trim().toLowerCase()
 
   return singleSignups.value.filter((item) => {
     if (item.status !== 'approved') return false
     const eventMatched = !eventName || (item.eventName && item.eventName.toLowerCase().includes(eventName))
+    const unitMatched = !unitName || (item.unit && item.unit.toLowerCase().includes(unitName))
     const matchTypeMatched = !matchType || (item.matchType && item.matchType.toLowerCase().includes(matchType))
     const genderMatched = !gender || (item.gender && item.gender.toLowerCase().includes(gender))
-    return eventMatched && matchTypeMatched && genderMatched
+    return eventMatched && unitMatched && matchTypeMatched && genderMatched
   })
 })
 
+const singleSignupStats = computed(() => buildSingleSignupStats(filteredSingleSignups.value))
 const singleSignupTotal = computed(() => filteredSingleSignups.value.length)
 const singleSignupTotalPages = computed(() => Math.max(1, Math.ceil(singleSignupTotal.value / singleSignupPageSize.value)))
 const pagedSingleSignups = computed(() => {
@@ -237,6 +242,7 @@ function applySelectedEventFilter() {
 
 function resetSingleSignups() {
   singleSignupFilter.eventName = ''
+  singleSignupFilter.unitName = ''
   singleSignupFilter.matchType = ''
   singleSignupFilter.gender = ''
   singleSignupCurrentPage.value = 1
@@ -468,11 +474,23 @@ async function submitSingleSignupForm() {
     <p class="panel-kicker">报名管理</p>
     <h1>参赛报名</h1>
 
+    <section class="single-signup-summary">
+      <div class="summary-card primary"><span>参赛项目</span><strong>{{ singleSignupStats.totalItems }}</strong></div>
+      <div class="summary-card success"><span>参赛单位</span><strong>{{ singleSignupStats.unitCount }}</strong></div>
+      <div class="summary-card info"><span>参赛人/队伍</span><strong>{{ singleSignupStats.participantCount }}</strong></div>
+      <div class="summary-card"><span>个人报名</span><strong>{{ singleSignupStats.individualCount }}</strong></div>
+      <div class="summary-card warning"><span>团队/混双</span><strong>{{ singleSignupStats.teamMixedCount }}</strong></div>
+    </section>
+
     <section class="query-block single-signup-query">
       <div class="single-signup-query-grid">
         <label>
           <span>比赛名称</span>
           <input v-model="singleSignupFilter.eventName" type="text" placeholder="请输入比赛名称" />
+        </label>
+        <label>
+          <span>所属单位</span>
+          <input v-model="singleSignupFilter.unitName" type="text" placeholder="请输入单位名称" />
         </label>
         <label>
           <span>竞赛类型</span>
@@ -515,7 +533,7 @@ async function submitSingleSignupForm() {
               <th>报名类型</th>
               <th>性别</th>
               <th>运动员号码</th>
-              <th>参赛主体</th>
+              <th>参赛人/队伍</th>
               <th>成员</th>
               <th>操作</th>
             </tr>
@@ -624,8 +642,16 @@ async function submitSingleSignupForm() {
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
+.single-signup-summary { margin-top: 1rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.75rem; }
+.summary-card { border: 1px solid #e5e7eb; background: #fff; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.35rem; }
+.summary-card span { color: #64748b; font-size: 0.86rem; }
+.summary-card strong { color: #0f172a; font-size: 1.38rem; line-height: 1.15; }
+.summary-card.primary strong { color: #2563eb; }
+.summary-card.success strong { color: #166534; }
+.summary-card.info strong { color: #0369a1; }
+.summary-card.warning strong { color: #c2410c; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
-.single-signup-query .single-signup-query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
+.single-signup-query .single-signup-query-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 0.85rem; align-items: end; }
 .single-signup-query .single-signup-query-grid label { display: grid; gap: 0.35rem; }
 .single-signup-query .single-signup-query-grid span { font-size: 0.9rem; color: #374151; }
 .single-signup-query .single-signup-query-grid input,
@@ -690,6 +716,7 @@ async function submitSingleSignupForm() {
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
-@media (max-width: 1280px) { .single-signup-query .single-signup-query-grid { grid-template-columns: 1fr 1fr; } .query-actions.vertical { flex-direction: row; justify-content: flex-end; min-width: 0; } .query-actions.vertical .btn { min-width: 96px; } .single-op-body { grid-template-columns: 1fr; } }
+@media (max-width: 1280px) { .single-signup-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .single-signup-query .single-signup-query-grid { grid-template-columns: 1fr 1fr; } .query-actions.vertical { flex-direction: row; justify-content: flex-end; min-width: 0; } .query-actions.vertical .btn { min-width: 96px; } .single-op-body { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .single-signup-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } }
 </style>

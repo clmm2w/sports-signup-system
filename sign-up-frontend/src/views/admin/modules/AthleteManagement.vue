@@ -3,7 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { athleteApi, unitApi, fileApi } from '../../../utils/api'
 import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
-import * as XLSX from 'xlsx'
+import { loadXlsx } from '../../../utils/xlsxLoader'
 
 const { showToast } = useToast()
 
@@ -196,43 +196,6 @@ function downloadAthleteTemplate() {
   showToast('模板下载已触发', 'success')
 }
 
-function formatDateParts(year, month, day) {
-  const date = new Date(year, month - 1, day)
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return ''
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
-}
-
-function normalizeDateValue(value) {
-  if (value === undefined || value === null || String(value).trim() === '') return ''
-
-  const raw = String(value).trim()
-  const excelSerial = Number(raw)
-  if (Number.isFinite(excelSerial) && excelSerial > 0 && excelSerial < 60000) {
-    const parsed = XLSX.SSF.parse_date_code(excelSerial)
-    if (parsed) return formatDateParts(parsed.y, parsed.m, parsed.d)
-  }
-
-  const dateMatch = raw.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/)
-  if (dateMatch) {
-    return formatDateParts(
-      Number(dateMatch[1]),
-      Number(dateMatch[2]),
-      Number(dateMatch[3])
-    )
-  }
-
-  const compactMatch = raw.match(/^(\d{4})(\d{2})(\d{2})$/)
-  if (compactMatch) {
-    return formatDateParts(
-      Number(compactMatch[1]),
-      Number(compactMatch[2]),
-      Number(compactMatch[3])
-    )
-  }
-
-  return ''
-}
-
 function importAthletes() {
   const input = document.createElement('input')
   input.type = 'file'
@@ -244,9 +207,10 @@ function importAthletes() {
     loading.value = true
     try {
       const arrayBuffer = await file.arrayBuffer()
+      const XLSX = await loadXlsx()
       const workbook = XLSX.read(arrayBuffer, { type: 'array' })
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]]
-      const jsonData = XLSX.utils.sheet_to_json(firstSheet)
+      const expectedHeaders = ['运动员名称', '所属单位', '性别', '联系方式', '身份证号', '头像']
+      const hasContent = (row) => row.some((cell) => String(cell || '').trim() !== '')
 
       const getCell = (row, keys) => {
         for (const key of keys) {
@@ -260,50 +224,79 @@ function importAthletes() {
 
       const athletesToImport = []
       const importErrors = []
-      for (const [index, row] of jsonData.entries()) {
-        const rowNumber = index + 2
-        const unitName = getCell(row, ['所属单位', '单位名称', '单位'])
-        const unit = unitList.value.find(u => u.name === unitName)
-        if (!unit) {
-          importErrors.push(`第 ${rowNumber} 行所属单位不存在：${unitName || '空'}`)
+      let nonEmptySheetCount = 0
+
+      if (!workbook.SheetNames.length) {
+        showToast('导入失败：文件中没有可用工作表', 'error')
+        loading.value = false
+        return
+      }
+
+      for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName]
+        const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' })
+        if (!rows.some(hasContent)) continue
+        nonEmptySheetCount += 1
+
+        const actualHeaders = (rows[0] || []).map((item) => String(item || '').trim())
+        const hasBirthdateHeader = actualHeaders.some((value) => ['出生日期', '生日'].includes(value))
+        const hasGenericIdHeader = actualHeaders.some((value) => value === '证件号')
+        const isExpectedTemplate = expectedHeaders.every((header, index) => actualHeaders[index] === header)
+        if (!isExpectedTemplate || hasBirthdateHeader || hasGenericIdHeader) {
+          importErrors.push(`【${sheetName}】表头不匹配，请下载最新模板后填写`)
           continue
         }
 
-        const name = getCell(row, ['运动员名称', '姓名', '名称'])
-        const gender = getCell(row, ['性别'])
-        const idCard = normalizeIdCard(getCell(row, ['身份证号', '身份证']))
-        const phone = getCell(row, ['联系方式', '手机号', '联系电话', '电话'])
-        const explicitBirthdate = normalizeDateValue(getCell(row, ['出生日期', '生日']))
-        const idBirthdate = getIdCardBirthdate(idCard)
-        const birthdate = explicitBirthdate || idBirthdate
-        const idCardError = getIdCardError(idCard)
-        const missingFields = []
-        if (!name) missingFields.push('运动员名称')
-        if (!gender) missingFields.push('性别')
-        if (!idCard) missingFields.push('身份证号')
-        if (!birthdate) missingFields.push('出生日期或可解析出生日期的身份证号')
+        const jsonData = XLSX.utils.sheet_to_json(sheet, { defval: '' })
+        for (const [index, row] of jsonData.entries()) {
+          const rowNumber = index + 2
+          const rowLabel = `【${sheetName}】第 ${rowNumber} 行`
+          const unitName = getCell(row, ['所属单位', '单位名称', '单位'])
+          const unit = unitList.value.find(u => u.name === unitName)
+          if (!unit) {
+            importErrors.push(`${rowLabel}所属单位不存在：${unitName || '空'}`)
+            continue
+          }
 
-        if (missingFields.length > 0) {
-          importErrors.push(`第 ${rowNumber} 行缺少：${missingFields.join('、')}`)
-          continue
-        }
-        if (idCardError) {
-          importErrors.push(`第 ${rowNumber} 行：${idCardError}`)
-          continue
-        }
-        if (explicitBirthdate && idBirthdate && explicitBirthdate !== idBirthdate) {
-          importErrors.push(`第 ${rowNumber} 行：出生日期与身份证号不一致`)
-          continue
-        }
+          const name = getCell(row, ['运动员名称', '姓名', '名称'])
+          const gender = getCell(row, ['性别'])
+          const idCard = normalizeIdCard(getCell(row, ['身份证号', '身份证']))
+          const phone = getCell(row, ['联系方式', '手机号', '联系电话', '电话'])
+          const idBirthdate = getIdCardBirthdate(idCard)
+          const idCardError = getIdCardError(idCard)
+          const missingFields = []
+          if (!name) missingFields.push('运动员名称')
+          if (!gender) missingFields.push('性别')
+          if (!idCard) missingFields.push('身份证号')
 
-        athletesToImport.push({
-          name,
-          gender,
-          idCard,
-          unitId: unit.id,
-          phone,
-          birthdate
-        })
+          if (missingFields.length > 0) {
+            importErrors.push(`${rowLabel}缺少：${missingFields.join('、')}`)
+            continue
+          }
+          if (idCardError) {
+            importErrors.push(`${rowLabel}：${idCardError}`)
+            continue
+          }
+          if (!idBirthdate) {
+            importErrors.push(`${rowLabel}：批量导入仅支持大陆居民身份证`)
+            continue
+          }
+
+          athletesToImport.push({
+            name,
+            gender,
+            idCard,
+            unitId: unit.id,
+            phone,
+            birthdate: idBirthdate
+          })
+        }
+      }
+
+      if (!nonEmptySheetCount) {
+        showToast('导入失败：模板内容为空', 'error')
+        loading.value = false
+        return
       }
 
       if (importErrors.length > 0) {
@@ -363,6 +356,10 @@ async function saveAthleteDetail() {
   const birthdate = athleteForm.birthdate || idBirthdate
   if (athleteForm.birthdate && idBirthdate && athleteForm.birthdate !== idBirthdate) {
     showToast('出生日期与身份证号不一致', 'error')
+    return
+  }
+  if (!birthdate) {
+    showToast('请填写出生日期', 'error')
     return
   }
 
