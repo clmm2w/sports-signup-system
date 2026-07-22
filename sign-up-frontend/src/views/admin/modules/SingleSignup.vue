@@ -3,28 +3,32 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
-import { buildSingleSignupStats } from '../../../composables/useSingleSignupStats'
-import { signupDetailApi, signupApi, eventApi, unitApi, athleteApi, contestGroupApi, contestApi } from '../../../utils/api'
+import { signupDetailApi, signupApi, eventApi, athleteApi, contestGroupApi, contestApi } from '../../../utils/api'
+import SingleSignupGroupedList from '../../../components/SingleSignupGroupedList.vue'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 
 const loading = ref(false)
+const loadError = ref('')
 const singleSignups = ref([])
 const eventList = ref([])
-const unitList = ref([])
 const athleteList = ref([])
 const contestList = ref([])
 const contestGroupList = ref([])
 
 const singleSignupFilter = reactive({
-  eventName: '',
+  eventId: '',
   unitName: '',
-  matchType: '',
+  contestId: '',
   gender: ''
 })
-const singleSignupPageSize = ref(20)
-const singleSignupCurrentPage = ref(1)
+const singleSignupStats = reactive({
+  unitCount: 0,
+  athleteCount: 0,
+  individualCount: 0,
+  teamMixedCount: 0
+})
 const checkedSingleSignupIds = ref([])
 
 const showSingleSignupModal = ref(false)
@@ -50,13 +54,14 @@ const singleSignupForm = reactive({
 onMounted(async () => {
   await Promise.all([
     loadEvents(),
-    loadUnits(),
     loadAthletes(),
     loadContests(),
     loadContestGroups()
   ])
-  await loadSingleSignupsFromBackend()
   applySelectedEventFilter()
+  if (singleSignupFilter.eventId) {
+    await loadSingleSignupsFromBackend()
+  }
 })
 
 async function loadEvents() {
@@ -65,15 +70,6 @@ async function loadEvents() {
     eventList.value = res.data || []
   } catch (error) {
     console.error('加载赛事列表失败:', error)
-  }
-}
-
-async function loadUnits() {
-  try {
-    const res = await unitApi.getList()
-    unitList.value = res.data || []
-  } catch (error) {
-    console.error('加载单位列表失败:', error)
   }
 }
 
@@ -105,66 +101,76 @@ async function loadContests() {
 }
 
 async function loadSingleSignupsFromBackend() {
+  if (!singleSignupFilter.eventId) {
+    resetPageData()
+    loadError.value = ''
+    return
+  }
+
   loading.value = true
+  loadError.value = ''
   try {
-    const res = await signupDetailApi.getFullList()
-    const backendSignups = res.data || []
-
-    const eventMap = new Map()
-    eventList.value.forEach(e => eventMap.set(e.id, e.name))
-
-    const unitMap = new Map()
-    unitList.value.forEach(u => unitMap.set(u.id, u.name))
-
-    const athleteMap = new Map()
-    athleteList.value.forEach(a => athleteMap.set(a.id, a))
-
-    const groupMap = new Map()
-    contestGroupList.value.forEach(g => groupMap.set(g.id, g))
-
-    const contestMap = new Map()
-    contestList.value.forEach(c => contestMap.set(c.id, c))
-
-    const formattedSignups = backendSignups.map(signup => {
-      const athlete = athleteMap.get(signup.athleteId) || {}
-      const contestGroup = groupMap.get(signup.contestGroupId) || {}
-      const contest = contestMap.get(contestGroup.contestId) || {}
-
-      return {
+    const res = await signupDetailApi.getGroupedList({
+      eventId: Number(singleSignupFilter.eventId),
+      unitName: singleSignupFilter.unitName.trim() || undefined,
+      contestId: singleSignupFilter.contestId ? Number(singleSignupFilter.contestId) : undefined,
+      gender: singleSignupFilter.gender || undefined
+    })
+    const pageResult = res.data || {}
+    singleSignups.value = (pageResult.items || []).map(signup => ({
         id: signup.id?.toString() || '',
         signupId: signup.signupId?.toString() || '',
         eventId: signup.eventId,
-        eventName: eventMap.get(signup.eventId) || signup.eventName || '未知赛事',
+        eventName: signup.eventName || '未知赛事',
         unitId: signup.unitId,
-        unit: unitMap.get(signup.unitId) || signup.unitName || '未知单位',
+        unit: signup.unitName || '未知单位',
         athleteId: signup.athleteId,
         signupType: signup.signupType || 'individual',
         participantName: signup.participantName || '',
         members: signup.members || [],
-        athlete: signup.participantName || athlete.name || signup.athleteName || '未知运动员',
-        gender: signup.signupType === 'team' ? '团队' : (signup.signupType === 'mixed' ? '混双' : (athlete.gender || signup.athleteGender || '')),
+        athlete: signup.participantName || signup.athleteName || '未知运动员',
+        gender: signup.signupType === 'team' ? '团队' : (signup.signupType === 'mixed' ? '混双' : (signup.athleteGender || '')),
         athleteNumber: signup.participantNumber || signup.athleteNumber || '',
         memberNames: (signup.members || []).map(member => member.name).filter(Boolean).join('、'),
+        contestId: signup.contestId,
         contestGroupId: signup.contestGroupId,
-        contestGroupName: contestGroup.name || signup.contestGroupName || '未知组别',
-        matchType: signup.matchTypeName || contest.name || '竞技',
+        contestGroupName: signup.contestGroupName || '未知组别',
+        matchType: signup.matchTypeName || '竞技',
         levelName: signup.levelRange || signup.item || '无级别',
         item: signup.item || '',
-        status: signup.status || 'pending',
+        status: signup.status || 'approved',
         createdAt: signup.createdAt ? new Date(signup.createdAt).toLocaleString('zh-CN') : ''
-      }
+      }))
+    Object.assign(singleSignupStats, {
+      unitCount: Number(pageResult.stats?.unitCount) || 0,
+      athleteCount: Number(pageResult.stats?.athleteCount) || 0,
+      individualCount: Number(pageResult.stats?.individualCount) || 0,
+      teamMixedCount: Number(pageResult.stats?.teamMixedCount) || 0
     })
-
-    singleSignups.value = formattedSignups.filter(s => s.status === 'approved')
   } catch (error) {
     console.error('加载参赛报名列表失败:', error)
+    loadError.value = error.message || '加载参赛数据失败'
     showToast('加载参赛数据失败', 'error')
   } finally {
     loading.value = false
   }
 }
 
+function resetPageData() {
+  singleSignups.value = []
+  Object.assign(singleSignupStats, {
+    unitCount: 0,
+    athleteCount: 0,
+    individualCount: 0,
+    teamMixedCount: 0
+  })
+}
+
 const eventOptions = computed(() => eventList.value.map(e => e.name))
+const filterContestOptions = computed(() => {
+  if (!singleSignupFilter.eventId) return []
+  return contestList.value.filter(c => Number(c.eventId) === Number(singleSignupFilter.eventId))
+})
 const contestOptions = computed(() => {
   if (!singleSignupForm.eventId) return []
   return contestList.value.filter(c => c.eventId === singleSignupForm.eventId).map(c => c.name)
@@ -191,36 +197,15 @@ const filteredAthleteList = computed(() => {
   return athleteList.value.filter(a => a.gender === singleSignupForm.gender)
 })
 
-const filteredSingleSignups = computed(() => {
-  const eventName = singleSignupFilter.eventName.trim().toLowerCase()
-  const unitName = singleSignupFilter.unitName.trim().toLowerCase()
-  const matchType = singleSignupFilter.matchType.trim().toLowerCase()
-  const gender = singleSignupFilter.gender.trim().toLowerCase()
+const pagedSingleSignups = computed(() => singleSignups.value)
 
-  return singleSignups.value.filter((item) => {
-    const eventMatched = !eventName || (item.eventName && item.eventName.toLowerCase().includes(eventName))
-    const unitMatched = !unitName || (item.unit && item.unit.toLowerCase().includes(unitName))
-    const matchTypeMatched = !matchType || (item.matchType && item.matchType.toLowerCase().includes(matchType))
-    const genderMatched = !gender || (item.gender && item.gender.toLowerCase().includes(gender))
-    return eventMatched && unitMatched && matchTypeMatched && genderMatched
-  })
-})
-
-const singleSignupStats = computed(() => buildSingleSignupStats(filteredSingleSignups.value))
-const singleSignupTotal = computed(() => filteredSingleSignups.value.length)
-const singleSignupTotalPages = computed(() => Math.max(1, Math.ceil(singleSignupTotal.value / singleSignupPageSize.value)))
-const pagedSingleSignups = computed(() => {
-  const start = (singleSignupCurrentPage.value - 1) * singleSignupPageSize.value
-  return filteredSingleSignups.value.slice(start, start + singleSignupPageSize.value)
-})
-const allSingleSignupsChecked = computed(() => {
-  if (pagedSingleSignups.value.length === 0) return false
-  return pagedSingleSignups.value.every((item) => checkedSingleSignupIds.value.includes(item.id))
-})
-
-function querySingleSignups() {
-  singleSignupCurrentPage.value = 1
+async function querySingleSignups() {
+  if (!singleSignupFilter.eventId) {
+    showToast('请先选择赛事', 'warning')
+    return
+  }
   checkedSingleSignupIds.value = []
+  await loadSingleSignupsFromBackend()
 }
 
 function applySelectedEventFilter() {
@@ -229,22 +214,28 @@ function applySelectedEventFilter() {
   const event = eventList.value.find((item) => Number(item.id) === Number(selected.id))
     || eventList.value.find((item) => item.name === selected.name)
   if (!event) return
-  singleSignupFilter.eventName = event.name
-  querySingleSignups()
+  singleSignupFilter.eventId = Number(event.id)
 }
 
-function resetSingleSignups() {
-  singleSignupFilter.eventName = ''
+async function resetSingleSignups() {
   singleSignupFilter.unitName = ''
-  singleSignupFilter.matchType = ''
+  singleSignupFilter.contestId = ''
   singleSignupFilter.gender = ''
-  singleSignupCurrentPage.value = 1
   checkedSingleSignupIds.value = []
+  await loadSingleSignupsFromBackend()
 }
 
-function toggleCheckAllSingleSignups() {
-  const ids = pagedSingleSignups.value.map((item) => item.id)
-  if (allSingleSignupsChecked.value) {
+function onFilterEventChange() {
+  singleSignupFilter.contestId = ''
+  checkedSingleSignupIds.value = []
+  loadError.value = ''
+  resetPageData()
+}
+
+function toggleCheckAllSingleSignups(ids = []) {
+  if (!ids.length) return
+  const allChecked = ids.every((id) => checkedSingleSignupIds.value.includes(id))
+  if (allChecked) {
     checkedSingleSignupIds.value = checkedSingleSignupIds.value.filter((id) => !ids.includes(id))
     return
   }
@@ -257,15 +248,6 @@ function toggleCheckOneSingleSignup(id) {
     return
   }
   checkedSingleSignupIds.value = [...checkedSingleSignupIds.value, id]
-}
-
-function toSingleSignupPage(page) {
-  if (page < 1 || page > singleSignupTotalPages.value) return
-  singleSignupCurrentPage.value = page
-}
-
-function onSingleSignupPageSizeChange() {
-  singleSignupCurrentPage.value = 1
 }
 
 function addSingleSignup() {
@@ -344,10 +326,8 @@ async function deleteSingleSignups() {
   loading.value = true
   try {
     await signupDetailApi.deleteBatch(checkedSingleSignupIds.value.map(id => parseInt(id)))
-    const newList = singleSignups.value.filter((item) => !checkedSingleSignupIds.value.includes(item.id))
-    singleSignups.value = newList
     checkedSingleSignupIds.value = []
-    singleSignupCurrentPage.value = 1
+    await loadSingleSignupsFromBackend()
     showToast('删除成功', 'success')
   } catch (error) {
     showToast(error.message || '删除失败', 'error')
@@ -468,18 +448,20 @@ async function submitSingleSignupForm() {
     <h1>参赛报名</h1>
 
     <section class="single-signup-summary">
-      <div class="summary-card primary"><span>参赛项目</span><strong>{{ singleSignupStats.totalItems }}</strong></div>
       <div class="summary-card success"><span>参赛单位</span><strong>{{ singleSignupStats.unitCount }}</strong></div>
-      <div class="summary-card info"><span>参赛人/队伍</span><strong>{{ singleSignupStats.participantCount }}</strong></div>
-      <div class="summary-card"><span>个人报名</span><strong>{{ singleSignupStats.individualCount }}</strong></div>
-      <div class="summary-card warning"><span>团队/混双</span><strong>{{ singleSignupStats.teamMixedCount }}</strong></div>
+      <div class="summary-card info"><span>运动员人数</span><strong>{{ singleSignupStats.athleteCount }}</strong></div>
+      <div class="summary-card"><span>个人项目数</span><strong>{{ singleSignupStats.individualCount }}</strong></div>
+      <div class="summary-card warning"><span>团队/混双项目数</span><strong>{{ singleSignupStats.teamMixedCount }}</strong></div>
     </section>
 
     <section class="query-block single-signup-query">
       <div class="single-signup-query-grid">
         <label>
           <span>比赛名称</span>
-          <input v-model="singleSignupFilter.eventName" type="text" placeholder="请输入比赛名称" />
+          <select v-model.number="singleSignupFilter.eventId" @change="onFilterEventChange">
+            <option value="">请选择赛事</option>
+            <option v-for="event in eventList" :key="event.id" :value="event.id">{{ event.name }}</option>
+          </select>
         </label>
         <label>
           <span>所属单位</span>
@@ -487,9 +469,9 @@ async function submitSingleSignupForm() {
         </label>
         <label>
           <span>竞赛类型</span>
-          <select v-model="singleSignupFilter.matchType">
+          <select v-model.number="singleSignupFilter.contestId" :disabled="!singleSignupFilter.eventId">
             <option value="">全部</option>
-            <option v-for="contest in contestList" :key="contest.id" :value="contest.name">{{ contest.name }}</option>
+            <option v-for="contest in filterContestOptions" :key="contest.id" :value="contest.id">{{ contest.name }}</option>
           </select>
         </label>
         <label>
@@ -506,6 +488,11 @@ async function submitSingleSignupForm() {
       </div>
     </section>
 
+    <div v-if="loadError" class="query-error">
+      <span>{{ loadError }}</span>
+      <button type="button" class="text-op" @click="loadSingleSignupsFromBackend">重试</button>
+    </div>
+
     <section class="table-shell">
       <div class="table-head-actions split single-signup-actions">
         <button class="btn btn-primary" type="button" @click="addSingleSignup" disabled>添加</button>
@@ -513,63 +500,23 @@ async function submitSingleSignupForm() {
         <button class="btn btn-danger" type="button" @click="deleteSingleSignups">删除</button>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table single-signup-table">
-          <thead>
-            <tr>
-              <th class="check-col"><input type="checkbox" :checked="allSingleSignupsChecked" @change="toggleCheckAllSingleSignups" /></th>
-              <th>比赛名称</th>
-              <th>比赛类型</th>
-              <th>组别</th>
-              <th>级别</th>
-              <th>所属单位</th>
-              <th>报名类型</th>
-              <th>性别</th>
-              <th>运动员号码</th>
-              <th>参赛人/队伍</th>
-              <th>成员</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in pagedSingleSignups" :key="item.id">
-              <td class="check-col"><input type="checkbox" :checked="checkedSingleSignupIds.includes(item.id)" @change="toggleCheckOneSingleSignup(item.id)" /></td>
-              <td>{{ item.eventName }}</td>
-              <td>{{ item.matchType }}</td>
-              <td>{{ item.contestGroupName }}</td>
-              <td>{{ item.levelName }}</td>
-              <td>{{ item.unit }}</td>
-              <td>{{ item.signupType === 'team' ? '团队' : (item.signupType === 'mixed' ? '混双' : '个人') }}</td>
-              <td>{{ item.gender }}</td>
-              <td>{{ item.athleteNumber }}</td>
-              <td>{{ item.athlete }}</td>
-              <td>{{ item.memberNames }}</td>
-              <td class="op-col"><button class="text-op" type="button" @click="editSingleSignup(item)">编辑</button></td>
-            </tr>
-            <tr v-if="pagedSingleSignups.length === 0"><td colspan="12" class="empty-cell">暂无匹配数据</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <SingleSignupGroupedList
+        :items="pagedSingleSignups"
+        :checked-ids="checkedSingleSignupIds"
+        :loading="loading"
+        :has-event="Boolean(singleSignupFilter.eventId)"
+        @toggle-all="toggleCheckAllSingleSignups"
+        @toggle-one="toggleCheckOneSingleSignup"
+        @edit="editSingleSignup"
+      />
 
-      <div class="pager">
-        <div class="pager-left">
-          <select v-model.number="singleSignupPageSize" @change="onSingleSignupPageSizeChange"><option :value="10">10条/页</option><option :value="20">20条/页</option><option :value="50">50条/页</option></select>
-          <span>共 {{ singleSignupTotal }} 条</span>
-        </div>
-        <div class="pager-right">
-          <button type="button" class="pager-btn" @click="toSingleSignupPage(singleSignupCurrentPage - 1)">‹</button>
-          <span class="page-no">{{ singleSignupCurrentPage }}</span>
-          <button type="button" class="pager-btn" @click="toSingleSignupPage(singleSignupCurrentPage + 1)">›</button>
-          <span>/ {{ singleSignupTotalPages }}</span>
-        </div>
-      </div>
     </section>
 
     <div class="modal-mask" v-if="showSingleSignupModal" @click.self="closeSingleSignupModal">
       <section class="single-op-modal">
         <header class="single-op-head">
           <h3>参赛报名_操作页</h3>
-          <button type="button" class="modal-close" @click="closeSingleSignupModal">×</button>
+          <button type="button" class="modal-close" @click="closeSingleSignupModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="single-op-body">
@@ -635,7 +582,7 @@ async function submitSingleSignupForm() {
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
 .panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .panel-card h1 { font-size: 1.6rem; color: #0f172a; }
-.single-signup-summary { margin-top: 1rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.75rem; }
+.single-signup-summary { margin-top: 1rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
 .summary-card { border: 1px solid #e5e7eb; background: #fff; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.35rem; }
 .summary-card span { color: #64748b; font-size: 0.86rem; }
 .summary-card strong { color: #0f172a; font-size: 1.38rem; line-height: 1.15; }
@@ -644,8 +591,8 @@ async function submitSingleSignupForm() {
 .summary-card.info strong { color: #0369a1; }
 .summary-card.warning strong { color: #c2410c; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
-.single-signup-query .single-signup-query-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 0.85rem; align-items: end; }
-.single-signup-query .single-signup-query-grid label { display: grid; gap: 0.35rem; }
+.single-signup-query .single-signup-query-grid { display: grid; grid-template-columns: minmax(260px, 1.55fr) minmax(160px, 0.9fr) minmax(160px, 0.9fr) minmax(120px, 0.65fr); gap: 0.85rem; align-items: end; }
+.single-signup-query .single-signup-query-grid label { min-width: 0; display: grid; gap: 0.35rem; }
 .single-signup-query .single-signup-query-grid span { font-size: 0.9rem; color: #374151; }
 .single-signup-query .single-signup-query-grid input, 
 .single-signup-query .single-signup-query-grid select { 
@@ -655,39 +602,28 @@ async function submitSingleSignupForm() {
   background: #fff; 
   padding: 0 0.72rem; 
   font: inherit;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 .query-actions { display: inline-flex; gap: 0.55rem; }
-.query-actions.vertical { flex-direction: column; align-items: stretch; min-width: 104px; }
+.query-actions.vertical { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; align-items: stretch; min-width: 0; }
 .query-actions.vertical .btn { min-width: 104px; }
+.query-error { margin-top: 0.75rem; display: flex; align-items: center; gap: 0.65rem; color: #b91c1c; }
 .table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
 .table-head-actions.split { justify-content: flex-start; }
 .single-signup-actions { gap: 0.55rem; flex-wrap: wrap; }
-.table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
-.data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
-.single-signup-table { min-width: 1240px; }
-.data-table th, .data-table td { border-bottom: 1px solid #e5e7eb; padding: 0.62rem 0.55rem; text-align: center; }
-.data-table th { background: #f1f5f9; color: #334155; font-weight: 620; white-space: nowrap; }
-.data-table td { color: #1f2937; }
-.check-col { width: 42px; }
-.op-col { white-space: nowrap; }
 .text-op { border: none; background: transparent; color: #2563eb; cursor: pointer; margin-right: 0.5rem; }
 .text-op:last-child { margin-right: 0; }
 .text-op.danger { color: #dc2626; }
-.empty-cell { padding: 1.3rem 0.8rem; color: #64748b; }
-.pager { margin-top: 0.8rem; display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; }
-.pager-left { display: inline-flex; align-items: center; gap: 0.72rem; color: #475569; }
-.pager-left select { height: 36px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 8px; padding: 0 0.55rem; }
-.pager-right { display: inline-flex; align-items: center; gap: 0.5rem; color: #475569; }
-.page-no { min-width: 28px; text-align: center; color: #2563eb; font-weight: 620; }
-.pager-btn { width: 30px; height: 30px; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 8px; background: #fff; color: #334155; cursor: pointer; }
 .btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .btn-primary { background: #2563eb; }
 .btn-muted { background: #64748b; }
 .btn-danger { background: #dc2626; }
 .btn-green { background: #16a34a; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .single-op-modal { width: min(860px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; max-height: calc(100vh - 2rem); overflow: auto; }
 .single-op-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .single-op-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }
@@ -709,7 +645,8 @@ async function submitSingleSignupForm() {
 }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
-@media (max-width: 1280px) { .single-signup-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .single-signup-query .single-signup-query-grid { grid-template-columns: 1fr 1fr; } .query-actions.vertical { flex-direction: row; justify-content: flex-end; min-width: 0; } .query-actions.vertical .btn { min-width: 96px; } .single-op-body { grid-template-columns: 1fr; } }
+@media (max-width: 1500px) { .single-signup-query .single-signup-query-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); } }
+@media (max-width: 1280px) { .single-signup-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .query-actions.vertical .btn { min-width: 96px; } .single-op-body { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .single-signup-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 700px) { .single-signup-query .single-signup-query-grid { grid-template-columns: 1fr; } .query-actions.vertical { display: grid; grid-template-columns: 1fr 1fr; } .query-actions.vertical .btn { width: 100%; } }
 </style>

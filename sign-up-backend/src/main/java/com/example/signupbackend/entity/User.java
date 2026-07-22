@@ -13,6 +13,8 @@ public class User {
     private String nickname;
     private String realName;
     private String phone;
+    private String identityType;
+    private String issuingCountry;
     private String idCard;
     private String gender;
     private LocalDate birthdate;

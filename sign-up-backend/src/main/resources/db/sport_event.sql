@@ -25,10 +25,13 @@ CREATE TABLE `athlete`  (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `unit_id` bigint NOT NULL,
   `name` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
-  `id_card` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `identity_type` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `issuing_country` char(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `id_card` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `gender` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `birthdate` date NOT NULL,
+  `photo_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
@@ -40,8 +43,8 @@ CREATE TABLE `athlete`  (
 -- ----------------------------
 -- Records of athlete
 -- ----------------------------
-INSERT INTO `athlete` VALUES (8, 6, 't的队员', '3589', '549878963', '男', '2026-05-08', '2026-05-01 11:47:32', '2026-05-01 11:47:32');
-INSERT INTO `athlete` VALUES (9, 6, 't的队员2', '6543', '3645', '女', '2026-05-23', '2026-05-01 11:55:56', '2026-05-01 11:55:56');
+INSERT INTO `athlete` (`id`, `unit_id`, `name`, `identity_type`, `issuing_country`, `id_card`, `phone`, `gender`, `birthdate`, `created_at`, `updated_at`) VALUES (8, 6, 't的队员', 'LEGACY_UNKNOWN', 'CN', '3589', '549878963', '男', '2026-05-08', '2026-05-01 11:47:32', '2026-05-01 11:47:32');
+INSERT INTO `athlete` (`id`, `unit_id`, `name`, `identity_type`, `issuing_country`, `id_card`, `phone`, `gender`, `birthdate`, `created_at`, `updated_at`) VALUES (9, 6, 't的队员2', 'LEGACY_UNKNOWN', 'CN', '6543', '3645', '女', '2026-05-23', '2026-05-01 11:55:56', '2026-05-01 11:55:56');
 
 -- ----------------------------
 -- Table structure for coach
@@ -334,8 +337,16 @@ CREATE TABLE `user`  (
   `username` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `password` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
   `nickname` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `real_name` varchar(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `phone` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `identity_type` varchar(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `issuing_country` char(2) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `id_card` varchar(50) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `gender` varchar(10) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
+  `birthdate` date NULL DEFAULT NULL,
+  `avatar_url` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `role` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  `user_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NULL DEFAULT NULL,
   `unit_id` bigint NULL DEFAULT NULL,
   `enabled` tinyint(1) NULL DEFAULT 1,
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
@@ -343,6 +354,7 @@ CREATE TABLE `user`  (
   PRIMARY KEY (`id`) USING BTREE,
   UNIQUE INDEX `username`(`username` ASC) USING BTREE,
   UNIQUE INDEX `phone`(`phone` ASC) USING BTREE,
+  UNIQUE INDEX `uk_user_id_card`(`id_card` ASC) USING BTREE,
   INDEX `unit_id`(`unit_id` ASC) USING BTREE,
   CONSTRAINT `user_ibfk_1` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 7 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
@@ -350,11 +362,11 @@ CREATE TABLE `user`  (
 -- ----------------------------
 -- Records of user
 -- ----------------------------
-INSERT INTO `user` VALUES (1, 'admin', '123456', '系统管理员2', '18777777777', 'admin', NULL, 1, '2026-04-29 01:10:08', '2026-04-29 23:24:52');
-INSERT INTO `user` VALUES (2, 'test', '123456', '测试用户', '18555555555', 'user', 7, 1, '2026-04-29 01:10:08', '2026-05-01 14:17:23');
-INSERT INTO `user` VALUES (3, 'organizer', '123456', '测试编排方', '18888888888', 'organizer', NULL, 1, '2026-04-29 17:50:08', '2026-04-29 17:50:08');
-INSERT INTO `user` VALUES (4, 'admin2', '123456', '12', '12', 'admin', NULL, 1, '2026-04-29 23:56:34', '2026-04-29 23:56:34');
-INSERT INTO `user` VALUES (5, 't', 't', 't', 't', 'user', 6, 1, '2026-04-30 00:05:02', '2026-05-01 11:40:22');
-INSERT INTO `user` VALUES (6, 'organizer2', '1', 'oo', 'oo', 'organizer', NULL, 1, '2026-04-30 21:36:45', '2026-04-30 21:36:45');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (1, 'admin', '123456', '系统管理员2', '18777777777', 'admin', NULL, 1, '2026-04-29 01:10:08', '2026-04-29 23:24:52');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (2, 'test', '123456', '测试用户', '18555555555', 'user', 7, 1, '2026-04-29 01:10:08', '2026-05-01 14:17:23');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (3, 'organizer', '123456', '测试编排方', '18888888888', 'organizer', NULL, 1, '2026-04-29 17:50:08', '2026-04-29 17:50:08');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (4, 'admin2', '123456', '12', '12', 'admin', NULL, 1, '2026-04-29 23:56:34', '2026-04-29 23:56:34');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (5, 't', 't', 't', 't', 'user', 6, 1, '2026-04-30 00:05:02', '2026-05-01 11:40:22');
+INSERT INTO `user` (`id`, `username`, `password`, `nickname`, `phone`, `role`, `unit_id`, `enabled`, `created_at`, `updated_at`) VALUES (6, 'organizer2', '1', 'oo', 'oo', 'organizer', NULL, 1, '2026-04-30 21:36:45', '2026-04-30 21:36:45');
 
 SET FOREIGN_KEY_CHECKS = 1;

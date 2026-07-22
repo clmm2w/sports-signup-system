@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @RestController
 @RequestMapping("/signup-detail")
@@ -54,73 +55,95 @@ public class SignupDetailController {
 
     @GetMapping("/full-list")
     public Response<List<SignupDetailVO>> getSignupDetailFullList() {
-        List<SignupDetail> details = signupDetailService.findAll();
-        List<SignupDetailVO> voList = new ArrayList<>();
+        return Response.success(signupDetailService.findFullList());
+    }
 
-        for (SignupDetail detail : details) {
-            SignupDetailVO vo = new SignupDetailVO();
-            vo.setId(detail.getId());
-            vo.setSignupId(detail.getSignupId());
-            vo.setItem(detail.getItem());
-            vo.setCreatedAt(detail.getCreatedAt());
-            vo.setUpdatedAt(detail.getUpdatedAt());
-            vo.setParticipantId(detail.getParticipantId());
-            vo.setSignupType(detail.getSignupType());
-            vo.setParticipantName(detail.getParticipantName());
-            vo.setParticipantNumber(detail.getParticipantNumber());
-            vo.setPhotoUrl(detail.getPhotoUrl());
-            vo.setMembers(detail.getMembers());
-            vo.setAthleteNumber(firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber()));
-
-            Signup signup = signupService.getSignupById(detail.getSignupId());
-            if (signup != null) {
-                vo.setEventId(signup.getEventId());
-                vo.setUnitId(signup.getUnitId());
-                vo.setStatus(signup.getStatus());
-
-                Event event = eventService.findById(signup.getEventId());
-                if (event != null) {
-                    vo.setEventName(event.getName());
-                }
-
-                Unit unit = unitService.findById(signup.getUnitId());
-                if (unit != null) {
-                    vo.setUnitName(unit.getName());
-                }
-            }
-
-            Athlete athlete = detail.getAthleteId() == null ? null : athleteService.findById(detail.getAthleteId());
-            String gender = null;
-            if (athlete != null) {
-                vo.setAthleteId(athlete.getId());
-                vo.setAthleteName(athlete.getName());
-                vo.setAthleteGender(athlete.getGender());
-                vo.setPhotoUrl(athlete.getPhotoUrl());
-                gender = athlete.getGender();
-            } else {
-                vo.setAthleteId(detail.getAthleteId());
-                vo.setAthleteName(firstNonBlank(detail.getParticipantName(), getMemberNames(detail.getMembers())));
-                vo.setAthleteGender(getSignupTypeLabel(detail.getSignupType()));
-            }
-
-            ContestGroup contestGroup = contestGroupService.findById(detail.getContestGroupId());
-            if (contestGroup != null) {
-                vo.setContestGroupId(contestGroup.getId());
-                vo.setContestGroupName(contestGroup.getName());
-                vo.setLevelName(contestGroup.getName());
-
-                Contest contest = contestService.findById(contestGroup.getContestId());
-                if (contest != null) {
-                    vo.setMatchTypeName(contest.getName());
-                }
-                
-                vo.setLevelRange(calculateLevelRange(detail.getItem(), gender, contestGroup.getMaleItems(), contestGroup.getFemaleItems()));
-            }
-
-            voList.add(vo);
+    @GetMapping("/page")
+    public Response<?> getSignupDetailPage(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam Long eventId,
+            @RequestParam(required = false) String unitName,
+            @RequestParam(required = false) Long contestId,
+            @RequestParam(required = false) String gender,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        User user = resolveCurrentUser(token);
+        if (!isBackoffice(user)) {
+            return Response.error(403, "无权限");
+        }
+        if (eventId == null || eventId <= 0) {
+            return Response.error(400, "请选择赛事");
+        }
+        if (page < 1) {
+            return Response.error(400, "页码必须大于等于 1");
+        }
+        if (size < 1 || size > 100) {
+            return Response.error(400, "每页数量必须在 1 到 100 之间");
+        }
+        if (contestId != null && contestId <= 0) {
+            return Response.error(400, "竞赛类型参数不正确");
+        }
+        if (gender != null && !gender.isBlank() && !"男".equals(gender.trim()) && !"女".equals(gender.trim())) {
+            return Response.error(400, "性别只能是男或女");
         }
 
-        return Response.success(voList);
+        Event event = eventService.findById(eventId);
+        if (event == null) {
+            return Response.error(404, "赛事不存在");
+        }
+
+        Long organizerId = null;
+        if ("organizer".equals(user.getRole())) {
+            boolean ownsEvent = Objects.equals(event.getOrganizerId(), user.getId())
+                    || (event.getOrganizerId() == null && Objects.equals(event.getCreatorId(), user.getId()));
+            if (!ownsEvent) {
+                return Response.error(403, "无权查看该赛事");
+            }
+            organizerId = user.getId();
+        }
+
+        return Response.success(signupDetailService.findPage(
+                eventId, unitName, contestId, gender, page, size, organizerId));
+    }
+
+    @GetMapping("/grouped-list")
+    public Response<?> getSignupDetailGroupedList(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam Long eventId,
+            @RequestParam(required = false) String unitName,
+            @RequestParam(required = false) Long contestId,
+            @RequestParam(required = false) String gender) {
+        User user = resolveCurrentUser(token);
+        if (!isBackoffice(user)) {
+            return Response.error(403, "无权限");
+        }
+        if (eventId == null || eventId <= 0) {
+            return Response.error(400, "请选择赛事");
+        }
+        if (contestId != null && contestId <= 0) {
+            return Response.error(400, "竞赛类型参数不正确");
+        }
+        if (gender != null && !gender.isBlank() && !"男".equals(gender.trim()) && !"女".equals(gender.trim())) {
+            return Response.error(400, "性别只能是男或女");
+        }
+
+        Event event = eventService.findById(eventId);
+        if (event == null) {
+            return Response.error(404, "赛事不存在");
+        }
+
+        Long organizerId = null;
+        if ("organizer".equals(user.getRole())) {
+            boolean ownsEvent = Objects.equals(event.getOrganizerId(), user.getId())
+                    || (event.getOrganizerId() == null && Objects.equals(event.getCreatorId(), user.getId()));
+            if (!ownsEvent) {
+                return Response.error(403, "无权查看该赛事");
+            }
+            organizerId = user.getId();
+        }
+
+        return Response.success(signupDetailService.findGroupedList(
+                eventId, unitName, contestId, gender, organizerId));
     }
 
     @GetMapping("/detail/{id}")

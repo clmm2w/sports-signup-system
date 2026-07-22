@@ -1,5 +1,359 @@
-﻿@import './base.css';
+@import './base.css';
+
+:root {
+  --canvas: #f6f7f9;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-soft: #edf1f6;
+  --surface-blue: #edf4ff;
+  --ink: #101828;
+  --text-secondary: #475467;
+  --text-muted: #667085;
+  --line: #d7dce4;
+  --line-soft: #e8ebf0;
+  --brand: #2166f3;
+  --brand-strong: #174fbd;
+  --brand-soft: #e7efff;
+  --finish: #b8f238;
+  --finish-ink: #375400;
+  --coral: #ff5a4f;
+  --success: #1f7a47;
+  --warning: #a15c08;
+  --danger: #d92d20;
+  --info: #2166f3;
+  --focus-ring: rgba(33, 102, 243, 0.28);
+  --shadow-card: 0 8px 28px rgba(16, 24, 40, 0.07);
+  --shadow-lift: 0 18px 46px rgba(16, 24, 40, 0.12);
+  --shadow-material: 0 24px 70px rgba(16, 24, 40, 0.18);
+  --radius-control: 12px;
+  --radius-card: 16px;
+  --radius-panel: 20px;
+  --radius-hero: 28px;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-press: 140ms;
+  --duration-fast: 160ms;
+  --duration-base: 200ms;
+  --duration-panel: 240ms;
+  --font-body: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
+  --font-data: 'SFMono-Regular', 'Cascadia Mono', 'Roboto Mono', ui-monospace, monospace;
+  --z-header: 100;
+  --z-drawer: 500;
+  --z-modal: 1000;
+  --z-modal-nested: 1200;
+  --z-popover: 1300;
+  --z-toast: 2000;
+}
 
 #app {
   min-height: 100vh;
+}
+
+body {
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+body.has-app-modal {
+  overflow: hidden;
+}
+
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  text-wrap: balance;
+}
+
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+:where(button, [role='button']) {
+  transition: transform var(--duration-press) var(--ease-out);
+}
+
+:where(button, [role='button']):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: #98a2b3;
+}
+
+/* Shared data-workspace language. The higher shell specificity intentionally
+   wins over legacy scoped styles while each screen is migrated to primitives. */
+.admin-console .workspace-content {
+  background:
+    linear-gradient(90deg, rgba(33, 102, 243, 0.035) 1px, transparent 1px),
+    linear-gradient(rgba(33, 102, 243, 0.035) 1px, transparent 1px),
+    var(--canvas);
+  background-size: 32px 32px;
+}
+
+.admin-console .panel-card,
+.admin-console .table-shell,
+.admin-console .info-card,
+.admin-console .glass-card,
+.admin-console .panel {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.admin-console .panel-card {
+  min-height: calc(100vh - 112px);
+  padding: clamp(1rem, 2vw, 1.5rem);
+}
+
+.admin-console .panel-kicker,
+.admin-console .section-kicker {
+  color: var(--brand);
+  font-family: var(--font-data);
+  font-size: 0.7rem;
+  font-weight: 760;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.admin-console .panel-card > h1,
+.admin-console .panel-card .section-heading h1 {
+  color: var(--ink);
+  font-size: clamp(1.45rem, 2vw, 1.85rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+}
+
+.admin-console .summary-card,
+.admin-console .summary-item {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-card);
+  background: #f9fafc;
+  box-shadow: none;
+}
+
+.admin-console .summary-card strong,
+.admin-console .summary-value {
+  color: var(--ink);
+  font-family: var(--font-data);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+
+.admin-console .table-shell {
+  margin-top: 1rem;
+  overflow: hidden;
+}
+
+.admin-console .table-head-actions {
+  min-height: 64px;
+  padding: 0.85rem 1rem;
+  border-bottom: 1px solid var(--line-soft);
+  background: #fbfcfd;
+}
+
+.admin-console .table-wrap {
+  overflow: auto;
+  scrollbar-color: #b9c2cf transparent;
+}
+
+.admin-console .data-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: var(--text-secondary);
+}
+
+.admin-console .data-table th {
+  min-height: 48px;
+  padding: 0.82rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+  background: #f3f5f8;
+  color: #596579;
+  font-size: 0.75rem;
+  font-weight: 760;
+  letter-spacing: 0.03em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.admin-console .data-table td {
+  padding: 0.88rem 0.9rem;
+  border-bottom: 1px solid var(--line-soft);
+  background: #fff;
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  vertical-align: middle;
+}
+
+.admin-console .data-table tbody tr:hover td {
+  background: #f7faff;
+}
+
+.admin-console :is(input, select, textarea),
+.admin-console :is(.query-block, .form-field) :is(input, select, textarea) {
+  min-height: 42px;
+  border: 1px solid #cbd2dc;
+  border-radius: var(--radius-control);
+  background: #fff;
+  color: var(--ink);
+  transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.admin-console :is(input, select, textarea):focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 4px var(--focus-ring);
+  outline: none;
+}
+
+.admin-console :is(.btn, .btn-primary, .btn-outline, .btn-muted, .btn-green, .btn-orange, .btn-danger, .small-btn, .pager-btn, .text-op) {
+  min-height: 38px;
+  border-radius: 10px;
+  font-weight: 680;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.admin-console :is(.btn-primary, .btn.primary, .btn-green, .next-btn) {
+  border-color: var(--brand);
+  background: var(--brand);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(33, 102, 243, 0.18);
+}
+
+.admin-console :is(.btn-outline, .btn-muted, .prev-btn, .pager-btn) {
+  border-color: var(--line);
+  background: #fff;
+  color: var(--text-secondary);
+}
+
+.admin-console :is(.btn-danger, .danger) {
+  border-color: #ffc9c5;
+  background: #fff2f1;
+  color: var(--danger);
+}
+
+.admin-console .pager {
+  min-height: 62px;
+  padding: 0.8rem 1rem;
+  border-top: 1px solid var(--line-soft);
+  background: #fbfcfd;
+}
+
+.admin-console .page-no {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--brand);
+  color: #fff;
+  font-family: var(--font-data);
+}
+
+.admin-console :is(.modal-mask, .admin-modal-overlay) {
+  background: rgba(9, 16, 29, 0.5);
+  backdrop-filter: blur(8px) saturate(120%);
+}
+
+.admin-console :is(.event-modal, .single-op-modal, .account-modal, .password-modal, .op-modal, .group-op-modal, .unit-detail-modal, .user-edit-modal, .admin-signup-modal, .order-book-format-modal) {
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: var(--shadow-material);
+}
+
+.admin-console .modal-close,
+.admin-console .admin-close-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--surface-soft);
+  color: var(--ink);
+}
+
+.admin-console :is(.empty-cell, .empty-tip, .admin-empty-state, .inline-empty) {
+  color: var(--text-muted);
+}
+
+.admin-console .info-content p {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.admin-console .info-content p svg {
+  color: var(--brand);
+}
+
+/* Public and registration screens share the same calm canvas even before their
+   large legacy views are fully decomposed. */
+:where(.detail-page, .unit-page, .profile-page, .login-page) {
+  --accent-red: var(--coral);
+  --accent-orange: var(--brand);
+  min-height: 100vh;
+  color: var(--ink);
+}
+
+:where(.detail-page, .unit-page, .profile-page) :is(.glass, .card, .panel, .section-card) {
+  border-color: var(--line-soft);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 720px) {
+  .admin-console .panel-card {
+    min-height: auto;
+    padding: 0.9rem;
+    border-radius: 18px;
+  }
+
+  .admin-console .table-shell {
+    border-radius: 16px;
+  }
+
+  .admin-console .table-head-actions {
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+  }
+  :where(button, [role='button']):active:not(:disabled) { transform: none !important; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :where(.glass, .workspace-header, .top-nav, .dialog-head, .dialog-footer) {
+    background: #fff !important;
+    backdrop-filter: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root { --line: #8893a3; --line-soft: #a8b1bd; --text-muted: #3f4b5c; }
+  :where(button, input, select, textarea, .panel-card, .table-shell) { border-color: var(--line) !important; }
 }

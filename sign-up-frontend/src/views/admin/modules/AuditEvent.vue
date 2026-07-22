@@ -285,7 +285,7 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
     <section class="single-op-modal">
       <div class="single-op-head">
         <h3>赛事审核详情</h3>
-        <button class="modal-close" type="button" @click="closeAuditModal">×</button>
+        <button class="modal-close" type="button" @click="closeAuditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
       </div>
       <div class="single-op-body">
         <label>
@@ -381,7 +381,7 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
 .status-badge.pending { color: #92400e; background: rgba(251, 146, 60, 0.16); }
 .status-badge.pass { color: #166534; background: rgba(34, 197, 94, 0.16); }
 .status-badge.reject { color: #991b1b; background: rgba(239, 68, 68, 0.16); }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .single-op-modal { width: min(620px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; max-height: calc(100vh - 2rem); overflow: auto; }
 .single-op-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .single-op-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }

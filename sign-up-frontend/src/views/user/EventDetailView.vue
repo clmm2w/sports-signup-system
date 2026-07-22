@@ -1,20 +1,24 @@
 <script setup>
 import { computed, reactive, ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Building2, CalendarDays, FileText, MapPin, Trophy } from '@lucide/vue'
 import { eventApi, signupApi, contestGroupApi, contestGroupItemApi, contestApi, coachApi, signupDetailApi, signupCoachApi, athleteApi, eventUnitParticipationApi, fileApi } from '../../utils/api'
 import { useAuth } from '../../composables/useAuth'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { parseUserAthleteImportWorkbook } from '../../utils/athleteImport'
-import { getBirthdateForAgeGroup, getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
+import { getBirthdateForAgeGroup, getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../utils/idCard'
 import { buildContestDisplayGroups, formatTeamMemberRule, isTeamMemberRuleSatisfied } from '../../utils/projectCatalog'
 import { useEventRegulation } from '../../composables/useEventRegulation'
+import { useToast } from '../../composables/useToast'
 import { loadXlsx } from '../../utils/xlsxLoader'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
+import BrandMark from '../../components/ui/BrandMark.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { currentUser, isAuthenticated } = useAuth()
 const { formatFileSize, formatUploadedAt, previewRegulation } = useEventRegulation()
+const { showToast } = useToast()
 const AGE_POLICY_STRICT = 'strict'
 const AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = 'allow_younger_with_anchor'
 
@@ -27,6 +31,7 @@ const eventParticipation = ref(null)
 const currentUnitSignup = ref(null)
 const isResubmittingSignup = ref(false)
 const isReeditingSubmittedSignup = ref(false)
+const existingSignupDetailsLoaded = ref(false)
 
 async function openEventRegulation() {
   if (!eventData.value?.id || !eventData.value?.hasRegulation) return
@@ -566,6 +571,7 @@ function buildSignupSubmissionPayload() {
     unitId: Number(selectedUnit.value?.id),
     userId: Number(currentUser.value?.id),
     coachIds: selectedCoaches.map(coach => coach.id),
+    existingDetailsLoaded: existingSignupDetailsLoaded.value,
     items: signupItems.value.map(item => ({
       signupType: item.signupType,
       participantName: item.participantName,
@@ -597,6 +603,7 @@ async function saveServerSignupDraft({ notify = false } = {}) {
     const savedSignup = response.data || null
     if (savedSignup) {
       currentUnitSignup.value = savedSignup
+      existingSignupDetailsLoaded.value = true
     }
     lastServerDraftSavedAt.value = new Date().toISOString()
     if (notify) {
@@ -1346,7 +1353,7 @@ async function loadExistingSignupItems() {
     const existingSignup = (signupsRes.data || [])
       .filter(item => Number(item.unitId) === Number(selectedUnit.value?.id))
       .sort((a, b) => Number(b.id) - Number(a.id))[0]
-    if (!existingSignup) return
+    if (!existingSignup) return false
 
     const [detailRes, coachRes] = await Promise.all([
       signupDetailApi.getBySignupId(existingSignup.id),
@@ -1401,8 +1408,12 @@ async function loadExistingSignupItems() {
       item.athleteIds.forEach(id => existingAthleteIds.add(Number(id)))
     })
     selectedEventAthleteIds.value = Array.from(existingAthleteIds)
+    existingSignupDetailsLoaded.value = true
+    return true
   } catch (error) {
     console.error('加载已有报名失败:', error)
+    existingSignupDetailsLoaded.value = false
+    return false
   }
 }
 
@@ -1470,7 +1481,7 @@ function openInlineAthleteModal(mode = 'add', athlete = null) {
     const idNumber = normalizeIdCard(athlete.idCard)
     inlineAthleteForm.id = athlete.id
     inlineAthleteForm.name = athlete.name || ''
-    inlineAthleteForm.gender = athlete.gender || '男'
+    inlineAthleteForm.gender = getIdCardGender(idNumber) || athlete.gender || '男'
     inlineAthleteForm.birthDate = getIdCardBirthdate(idNumber) || athlete.birthdate || ''
     inlineAthleteForm.idNumber = idNumber
     inlineAthleteForm.phone = athlete.phone || ''
@@ -1494,8 +1505,10 @@ function syncInlineAthleteIdNumber(value) {
   const idNumber = normalizeIdCard(value)
   inlineAthleteForm.idNumber = idNumber
   const idBirthdate = getIdCardBirthdate(idNumber)
-  if (idBirthdate) {
+  const idGender = getIdCardGender(idNumber)
+  if (idGender) {
     inlineAthleteForm.birthDate = idBirthdate
+    inlineAthleteForm.gender = idGender
   }
 }
 
@@ -1509,10 +1522,11 @@ const inlineAthleteBirthDateHint = computed(() => {
   const idCardError = getIdCardError(idNumber)
   if (idCardError) return idCardError
   const idBirthdate = getIdCardBirthdate(idNumber)
-  if (idBirthdate) return `已自动识别：${idBirthdate}`
+  if (idBirthdate) return '根据身份证自动识别'
   if (inlineAthleteForm.birthDate) return `已填写：${inlineAthleteForm.birthDate}`
   return '该证件号无法自动识别出生日期，请手动填写'
 })
+const inlineAthleteIdentityAutoDetected = computed(() => Boolean(getIdCardGender(inlineAthleteForm.idNumber)))
 
 function openInlineAthletePhotoUpload() {
   inlineAthletePhotoInput.value?.click()
@@ -1777,6 +1791,7 @@ async function openSignup() {
   signupUnits.value = [currentUser.value.unit]
   selectedUnit.value = currentUser.value.unit
   isReeditingSubmittedSignup.value = false
+  existingSignupDetailsLoaded.value = false
 
   try {
     await loadParticipationStatus()
@@ -1864,7 +1879,16 @@ async function openSignup() {
   await loadTeamMembersForUnit(currentUser.value.unit.id)
   await loadAthletesForUnit(currentUser.value.unit.id)
   if (isResubmittingSignup.value) {
-    await loadExistingSignupItems()
+    const existingDetailsLoaded = await loadExistingSignupItems()
+    if (!existingDetailsLoaded) {
+      alert('原报名数据加载失败，为避免覆盖原数据，本次未进入编辑，请刷新页面后重试。')
+      return
+    }
+    if (isReeditingSubmittedSignup.value && signupItems.value.length === 0) {
+      existingSignupDetailsLoaded.value = false
+      alert('原报名项目为空或加载不完整，为避免覆盖原数据，本次未进入编辑，请联系管理员处理。')
+      return
+    }
     if (draftToRestore) {
       restoreSignupDraft(draftToRestore)
     }
@@ -1908,6 +1932,7 @@ function closeSignup() {
   signupContestGroupItems.value = []
   isResubmittingSignup.value = false
   isReeditingSubmittedSignup.value = false
+  existingSignupDetailsLoaded.value = false
   resetDraft(false)
 }
 
@@ -2056,6 +2081,8 @@ function prevStep() {
 }
 
 async function submitSignup() {
+  if (loading.value) return
+
   if (!selectedId.value || !selectedUnit.value) {
     alert('请先选择赛事和单位')
     return
@@ -2080,9 +2107,10 @@ async function submitSignup() {
     clearSignupDraft(currentUser.value.id, selectedId.value, selectedUnit.value.id)
     await loadCurrentUnitSignup()
 
-    alert(isReeditingSubmittedSignup.value ? '报名已重新提交，等待审核' : '报名成功')
+    showToast(isReeditingSubmittedSignup.value ? '报名已重新提交，等待审核' : '报名成功')
     isResubmittingSignup.value = false
     isReeditingSubmittedSignup.value = false
+    existingSignupDetailsLoaded.value = false
     currentStep.value = 6
   } catch (error) {
     console.error('提交报名失败:', error)
@@ -2095,13 +2123,13 @@ async function submitSignup() {
 
 <template>
   <main class="detail-page">
-    <button type="button" class="back-up" @click="goBack" aria-label="返回上级">←</button>
+    <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
     <div class="backdrop backdrop-left" aria-hidden="true"></div>
     <div class="backdrop backdrop-right" aria-hidden="true"></div>
 
     <section class="layout">
       <header class="top-card glass">
-        <h1>赛事主页</h1>
+        <div class="detail-brand"><BrandMark compact /><div><p>EVENT ACCESS</p><h1>赛事主页</h1></div></div>
         <div class="event-picker">
           <label for="eventId">赛事名称</label>
           <select id="eventId" v-model="selectedId">
@@ -2113,12 +2141,12 @@ async function submitSignup() {
       <section class="hero-card glass">
         <div class="hero-logo" aria-hidden="true">
           <img v-if="eventData?.coverUrl" :src="eventData.coverUrl" alt="" />
-          <span v-else>赛事图</span>
+          <Trophy v-else :size="34" />
         </div>
         <h2>{{ eventData?.name }}</h2>
         <div class="hero-meta">
-          <span>◴ 开赛时间：{{ eventData?.date }}</span>
-          <span>⌖ 赛事地址：{{ eventData?.location }}</span>
+          <span><CalendarDays :size="17" />开赛时间：{{ eventData?.date }}</span>
+          <span><MapPin :size="17" />赛事地址：{{ eventData?.location }}</span>
         </div>
 
         <div class="hero-actions">
@@ -2154,7 +2182,7 @@ async function submitSignup() {
 
       <section class="info-grid">
         <article class="panel glass">
-          <h3>组织机构</h3>
+          <h3><Building2 :size="18" />组织机构</h3>
           <div class="field-grid">
             <p class="label">主办单位</p>
             <p class="value">{{ eventData?.host }}</p>
@@ -2178,7 +2206,7 @@ async function submitSignup() {
 
       <section class="public-regulation glass">
         <div>
-          <h3>赛事规程</h3>
+          <h3><FileText :size="18" />赛事规程</h3>
           <template v-if="eventData?.hasRegulation">
             <p class="public-regulation-name">{{ eventData.regulationFileName }}</p>
             <p class="public-regulation-meta">
@@ -2223,9 +2251,7 @@ async function submitSignup() {
           class="draft-confirm-close"
           aria-label="关闭"
           @click="resolveSignupDraftConfirm('close')"
-        >
-          ×
-        </button>
+        ><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         <h3 id="draft-confirm-title">检测到未提交的报名草稿</h3>
         <p>
           该赛事有未提交的报名草稿<span v-if="signupDraftConfirmUpdatedAt">（{{ signupDraftConfirmUpdatedAt }} 保存）</span>。
@@ -2238,12 +2264,13 @@ async function submitSignup() {
       </section>
     </div>
 
+    <Transition name="signup-modal-motion">
     <div v-if="showSignupModal" class="modal-overlay" @click.self="closeSignup">
       <div class="signup-modal glass" :class="{ fullscreen: isSignupFullscreen, 'signup-step-four': currentStep === 4 }">
         <div class="modal-header">
           <h2>报名流程</h2>
           <div class="modal-header-actions">
-            <button type="button" class="close-btn" @click="closeSignup" aria-label="关闭报名流程">×</button>
+            <button type="button" class="close-btn" @click="closeSignup" aria-label="关闭报名流程"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
           </div>
         </div>
 
@@ -2280,6 +2307,8 @@ async function submitSignup() {
         </div>
 
         <div class="modal-content" :class="{ 'signup-modal-content': currentStep === 4 }">
+          <Transition name="signup-step" mode="out-in">
+          <div :key="currentStep" class="signup-step-frame">
           <div v-if="currentStep === 1" class="step-content">
             <h3>选择单位</h3>
             <div v-if="signupUnits.length === 0" class="empty-state">
@@ -2307,7 +2336,7 @@ async function submitSignup() {
                     <span class="field-value">{{ unit.type }}</span>
                   </div>
                 </div>
-                <div class="unit-check" v-if="selectedUnit?.id === unit.id">✓</div>
+                <div class="unit-check" v-if="selectedUnit?.id === unit.id"><IconCheck :size="18" aria-hidden="true" /></div>
               </div>
             </div>
           </div>
@@ -2522,7 +2551,7 @@ async function submitSignup() {
                       class="member-chip"
                       @click="removeDraftMember(athlete.id)"
                     >
-                      {{ athlete.name }} · {{ athlete.gender }} ×
+                      {{ athlete.name }} · {{ athlete.gender }} <IconX :size="14" aria-hidden="true" />
                     </button>
                   </div>
 
@@ -2661,6 +2690,7 @@ async function submitSignup() {
               </section>
             </div>
 
+            <Transition name="signup-drawer">
             <div
               v-if="showSignupListDrawer"
               class="signup-list-drawer-overlay"
@@ -2672,7 +2702,7 @@ async function submitSignup() {
                     <h3 id="signup-list-drawer-title">已添加报名项目</h3>
                     <p>{{ currentSignupTypeLabel }} {{ currentSignupItems.length }} 项，总计 {{ signupItems.length }} 项</p>
                   </div>
-                  <button type="button" class="signup-list-drawer-close" @click="showSignupListDrawer = false">×</button>
+                  <button type="button" class="signup-list-drawer-close" @click="showSignupListDrawer = false"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
                 </div>
 
                 <div v-if="currentSignupItems.length === 0" class="empty-state signup-list-drawer-empty">
@@ -2704,6 +2734,7 @@ async function submitSignup() {
                 </div>
               </section>
             </div>
+            </Transition>
           </div>
 
           <div v-if="currentStep === 5" class="step-content">
@@ -2772,11 +2803,13 @@ async function submitSignup() {
           </div>
 
           <div v-if="currentStep === 6" class="step-content complete-step">
-            <div class="complete-icon">✓</div>
+            <div class="complete-icon"><IconCheck :size="18" aria-hidden="true" /></div>
             <h3>报名完成</h3>
             <p>您的报名信息已成功提交</p>
             <button type="button" class="complete-btn" @click="closeSignup">完成</button>
           </div>
+          </div>
+          </Transition>
         </div>
 
         <input
@@ -2797,7 +2830,7 @@ async function submitSignup() {
               <div class="inline-maintenance-actions">
                 <button v-if="inlineAthleteMode === 'add'" type="button" class="inline-secondary-btn" @click="exportInlineAthleteTemplate">导出模板</button>
                 <button v-if="inlineAthleteMode === 'add'" type="button" class="inline-secondary-btn" @click="openInlineAthleteImport">批量导入</button>
-                <button type="button" class="inline-close-btn" @click="showInlineAthleteModal = false">×</button>
+                <button type="button" class="inline-close-btn" @click="showInlineAthleteModal = false"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
               </div>
             </div>
 
@@ -2821,10 +2854,11 @@ async function submitSignup() {
 
               <label>
                 <span>* 性别</span>
-                <select v-model="inlineAthleteForm.gender">
+                <select v-model="inlineAthleteForm.gender" :disabled="inlineAthleteIdentityAutoDetected" class="readonly-input">
                   <option>男</option>
                   <option>女</option>
                 </select>
+                <p v-if="inlineAthleteIdentityAutoDetected" class="inline-form-hint">根据身份证自动识别</p>
               </label>
 
               <label>
@@ -2839,7 +2873,7 @@ async function submitSignup() {
 
               <label>
                 <span>* 出生日期</span>
-                <input v-model="inlineAthleteForm.birthDate" type="date" />
+                <input v-model="inlineAthleteForm.birthDate" type="date" :disabled="inlineAthleteIdentityAutoDetected" class="readonly-input" />
                 <p class="inline-form-hint" :class="{ error: inlineAthleteForm.idNumber && !inlineAthleteForm.birthDate }">
                   {{ inlineAthleteBirthDateHint }}
                 </p>
@@ -2865,7 +2899,7 @@ async function submitSignup() {
                 <h3>新增带队成员</h3>
                 <p>保存后会刷新教练、领队和工作人员列表，请再手动勾选。</p>
               </div>
-              <button type="button" class="inline-close-btn" @click="showInlineTeamModal = false">×</button>
+              <button type="button" class="inline-close-btn" @click="showInlineTeamModal = false"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
             </div>
 
             <button class="inline-avatar-upload" type="button" @click="openInlineTeamPhotoUpload">
@@ -2937,23 +2971,25 @@ async function submitSignup() {
             v-if="currentStep === 5"
             type="button"
             class="nav-btn next-btn"
+            :disabled="loading"
             @click="submitSignup"
           >
-            {{ isReeditingSubmittedSignup ? '重新提交报名' : '提交报名' }}
+            {{ loading ? '提交中...' : (isReeditingSubmittedSignup ? '重新提交报名' : '提交报名') }}
           </button>
         </div>
       </div>
     </div>
+    </Transition>
   </main>
 </template>
 
 <style scoped>
 .detail-page {
   --accent-red: #ff3b30;
-  --accent-orange: #ff6a00;
+  --accent-orange: #2166f3;
   min-height: 100vh;
   background:
-    radial-gradient(circle at 6% 8%, rgba(255, 106, 0, 0.17) 0%, transparent 34%),
+    radial-gradient(circle at 6% 8%, rgba(33, 102, 243, 0.17) 0%, transparent 34%),
     radial-gradient(circle at 92% 12%, rgba(255, 59, 48, 0.13) 0%, transparent 31%),
     linear-gradient(180deg, #f8f8f9 0%, #eeeff2 100%);
   padding: 1rem;
@@ -2972,7 +3008,7 @@ async function submitSignup() {
   height: 260px;
   top: -90px;
   left: -80px;
-  background: rgba(255, 106, 0, 0.28);
+  background: rgba(33, 102, 243, 0.28);
 }
 
 .backdrop-right {
@@ -2994,7 +3030,7 @@ async function submitSignup() {
 
 .glass {
   background: rgba(255, 255, 255, 0.78);
-  border: 1px solid rgba(255, 106, 0, 0.16);
+  border: 1px solid rgba(33, 102, 243, 0.16);
   border-radius: 22px;
   box-shadow: 0 14px 30px rgba(15, 23, 42, 0.07);
 }
@@ -3014,7 +3050,7 @@ async function submitSignup() {
 .event-picker select {
   height: 44px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 106, 0, 0.28);
+  border: 1px solid rgba(33, 102, 243, 0.28);
   padding: 0 0.75rem;
   background: rgba(255, 255, 255, 0.95);
   color: #1e293b;
@@ -3032,7 +3068,7 @@ async function submitSignup() {
   height: 72px;
   border-radius: 14px;
   background: linear-gradient(145deg, #fff2e8, #fff8f3);
-  border: 1px solid rgba(255, 106, 0, 0.25);
+  border: 1px solid rgba(33, 102, 243, 0.25);
   color: #c2410c;
   display: grid;
   place-items: center;
@@ -3071,7 +3107,7 @@ async function submitSignup() {
 
 
 .download-btn {
-  border: 1px solid rgba(255, 106, 0, 0.35);
+  border: 1px solid rgba(33, 102, 243, 0.35);
   border-radius: 12px;
   padding: 0.6rem 1rem;
   background: rgba(255, 255, 255, 0.95);
@@ -3156,9 +3192,9 @@ async function submitSignup() {
 }
 
 .draft-confirm-btn.primary {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
-  box-shadow: 0 8px 18px rgba(255, 106, 0, 0.2);
+  box-shadow: 0 8px 18px rgba(33, 102, 243, 0.2);
 }
 
 .info-grid {
@@ -3184,7 +3220,7 @@ async function submitSignup() {
 .label { color: #374151; font-weight: 560; }
 .value {
   padding: 0.65rem 0.75rem;
-  border: 1px solid rgba(255, 106, 0, 0.22);
+  border: 1px solid rgba(33, 102, 243, 0.22);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.94);
   color: #475569;
@@ -3207,7 +3243,7 @@ async function submitSignup() {
   color: #7c2d12;
   background: linear-gradient(90deg, rgba(255, 243, 237, 0.95), rgba(255, 255, 255, 0.9));
   border: none;
-  border-bottom: 1px solid rgba(255, 106, 0, 0.18);
+  border-bottom: 1px solid rgba(33, 102, 243, 0.18);
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -3217,7 +3253,7 @@ async function submitSignup() {
 
 .triangle {
   font-size: 1rem;
-  transition: transform 0.2s ease;
+  transition: transform var(--duration-base) var(--ease-in-out);
 }
 
 .triangle.closed {
@@ -3227,12 +3263,12 @@ async function submitSignup() {
 .contest-row {
   display: grid;
   grid-template-columns: var(--contest-grid-template, 320px 1fr 1fr);
-  border-top: 1px solid rgba(255, 106, 0, 0.14);
+  border-top: 1px solid rgba(33, 102, 243, 0.14);
 }
 
 .contest-row:first-child { border-top: none; }
 .cell { padding: 1rem 1.1rem; }
-.cell + .cell { border-left: 1px solid rgba(255, 106, 0, 0.14); }
+.cell + .cell { border-left: 1px solid rgba(33, 102, 243, 0.14); }
 
 .group-name {
   font-size: 1.7rem;
@@ -3250,7 +3286,7 @@ async function submitSignup() {
   color: #374151;
   font-weight: 600;
   margin-bottom: 0.6rem;
-  border-bottom: 1px dashed rgba(255, 106, 0, 0.24);
+  border-bottom: 1px dashed rgba(33, 102, 243, 0.24);
   padding-bottom: 0.45rem;
 }
 
@@ -3276,7 +3312,7 @@ async function submitSignup() {
   .info-grid { grid-template-columns: 1fr; }
   .public-regulation { align-items: flex-start; flex-direction: column; }
   .contest-row { grid-template-columns: 1fr; }
-  .cell + .cell { border-left: none; border-top: 1px solid rgba(255, 106, 0, 0.14); }
+  .cell + .cell { border-left: none; border-top: 1px solid rgba(33, 102, 243, 0.14); }
   .event-picker { grid-template-columns: 1fr; }
 }
 .back-up {
@@ -3284,7 +3320,7 @@ async function submitSignup() {
   top: 1.05rem;
   left: 1.05rem;
   z-index: 30;
-  border: 1px solid rgba(255, 106, 0, 0.38);
+  border: 1px solid rgba(33, 102, 243, 0.38);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.92);
   color: #9a3412;
@@ -3294,23 +3330,18 @@ async function submitSignup() {
 }
 
 .back-up:hover {
-  background: rgba(255, 106, 0, 0.12);
+  background: rgba(33, 102, 243, 0.12);
 }
 
 .signup-btn {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
   border: none;
   border-radius: 12px;
   padding: 0.6rem 1.2rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
-}
-
-.signup-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(255, 59, 48, 0.3);
+  transition: transform 180ms var(--ease-out), box-shadow var(--duration-base) ease;
 }
 
 .signup-btn.disabled {
@@ -3333,7 +3364,7 @@ async function submitSignup() {
   gap: 0.5rem;
   margin-top: 0.9rem;
   padding: 0.66rem 0.9rem;
-  border: 1px solid rgba(255, 106, 0, 0.36);
+  border: 1px solid rgba(33, 102, 243, 0.36);
   border-radius: 12px;
   background: #fff7ed;
   color: #7c2d12;
@@ -3352,13 +3383,7 @@ async function submitSignup() {
   color: #1d4ed8;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
-}
-
-.participation-btn:hover {
-  background: #dbeafe;
-  transform: translateY(-2px);
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.16);
+  transition: transform 180ms var(--ease-out), box-shadow var(--duration-base) ease, background var(--duration-base) ease;
 }
 
 .participation-btn.confirmed {
@@ -3400,13 +3425,27 @@ async function submitSignup() {
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 106, 0, 0.16);
+  border: 1px solid rgba(33, 102, 243, 0.16);
   box-shadow: 0 14px 30px rgba(15, 23, 42, 0.1);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+.signup-modal-motion-enter-active { transition: opacity var(--duration-base) var(--ease-out); }
+.signup-modal-motion-leave-active { transition: opacity var(--duration-fast) var(--ease-out); }
+.signup-modal-motion-enter-active .signup-modal { transition: transform var(--duration-panel) var(--ease-out), opacity var(--duration-base) var(--ease-out); }
+.signup-modal-motion-leave-active .signup-modal { transition: transform 180ms var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+.signup-modal-motion-enter-from, .signup-modal-motion-leave-to { opacity: 0; }
+.signup-modal-motion-enter-from .signup-modal, .signup-modal-motion-leave-to .signup-modal { opacity: 0; transform: translateY(12px) scale(.98); }
+
+.signup-step-frame { min-height: 100%; }
+.signup-modal-content .signup-step-frame { min-height: 0; flex: 1; display: flex; flex-direction: column; }
+.signup-step-enter-active { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
+.signup-step-leave-active { transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out); }
+.signup-step-enter-from { opacity: 0; transform: translateY(8px); }
+.signup-step-leave-to { opacity: 0; transform: translateY(-4px); }
 
 .signup-modal.fullscreen {
   position: fixed;
@@ -3434,7 +3473,7 @@ async function submitSignup() {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+  border-bottom: 1px solid rgba(33, 102, 243, 0.15);
   position: relative;
   z-index: 2;
   flex-shrink: 0;
@@ -3457,7 +3496,7 @@ async function submitSignup() {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  border: 1px solid rgba(255, 106, 0, 0.3);
+  border: 1px solid rgba(33, 102, 243, 0.3);
   background: rgba(255, 255, 255, 0.9);
   font-size: 1.5rem;
   color: #7c2d12;
@@ -3476,7 +3515,7 @@ async function submitSignup() {
 
 .modal-icon-btn:hover,
 .close-btn:hover {
-  background: rgba(255, 106, 0, 0.1);
+  background: rgba(33, 102, 243, 0.1);
 }
 
 .progress-steps {
@@ -3505,12 +3544,12 @@ async function submitSignup() {
   background: #e5e7eb;
   color: #6b7280;
   border: 2px solid #d1d5db;
-  transition: all 0.3s ease;
+  transition: background-color var(--duration-base) ease, border-color var(--duration-base) ease, color var(--duration-base) ease;
 }
 
 .step.active .step-circle,
 .step.completed .step-circle {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
   border-color: transparent;
 }
@@ -3536,7 +3575,7 @@ async function submitSignup() {
 }
 
 .step-line.active {
-  background: linear-gradient(90deg, #ff3b30, #ff6a00);
+  background: linear-gradient(90deg, #ff3b30, #2166f3);
 }
 
 .modal-content {
@@ -3914,6 +3953,13 @@ async function submitSignup() {
   overflow: hidden;
 }
 
+.signup-drawer-enter-active { transition: opacity var(--duration-base) var(--ease-out); }
+.signup-drawer-leave-active { transition: opacity var(--duration-fast) var(--ease-out); }
+.signup-drawer-enter-active .signup-list-drawer { transition: transform 260ms var(--ease-drawer); }
+.signup-drawer-leave-active .signup-list-drawer { transition: transform 180ms var(--ease-out); }
+.signup-drawer-enter-from, .signup-drawer-leave-to { opacity: 0; }
+.signup-drawer-enter-from .signup-list-drawer, .signup-drawer-leave-to .signup-list-drawer { transform: translateY(100%); }
+
 .signup-list-drawer-head {
   flex: 0 0 auto;
   display: flex;
@@ -4089,24 +4135,24 @@ async function submitSignup() {
 
 .unit-item {
   padding: 1rem;
-  border: 2px solid rgba(255, 106, 0, 0.2);
+  border: 2px solid rgba(33, 102, 243, 0.2);
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.9);
   cursor: pointer;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  transition: all 0.2s ease;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .unit-item:hover {
-  border-color: rgba(255, 106, 0, 0.4);
-  background: rgba(255, 106, 0, 0.05);
+  border-color: rgba(33, 102, 243, 0.4);
+  background: rgba(33, 102, 243, 0.05);
 }
 
 .unit-item.selected {
-  border-color: #ff6a00;
-  background: rgba(255, 106, 0, 0.1);
+  border-color: #2166f3;
+  background: rgba(33, 102, 243, 0.1);
 }
 
 .unit-info {
@@ -4137,7 +4183,7 @@ async function submitSignup() {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
   display: grid;
   place-items: center;
@@ -4155,7 +4201,7 @@ async function submitSignup() {
   align-items: center;
   margin-bottom: 0.8rem;
   padding-bottom: 0.6rem;
-  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+  border-bottom: 1px solid rgba(33, 102, 243, 0.15);
 }
 
 .section-title {
@@ -4182,7 +4228,7 @@ async function submitSignup() {
 
 .member-item {
   padding: 1rem;
-  border: 1px solid rgba(255, 106, 0, 0.2);
+  border: 1px solid rgba(33, 102, 243, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   min-width: 140px;
@@ -4291,9 +4337,9 @@ async function submitSignup() {
 }
 
 .inline-action-btn {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
-  box-shadow: 0 8px 16px rgba(255, 106, 0, 0.18);
+  box-shadow: 0 8px 16px rgba(33, 102, 243, 0.18);
 }
 
 .inline-secondary-btn {
@@ -4308,7 +4354,7 @@ async function submitSignup() {
   gap: 0.6rem;
   padding: 1.2rem;
   margin: 0.8rem;
-  border: 1px dashed rgba(255, 106, 0, 0.42);
+  border: 1px dashed rgba(33, 102, 243, 0.42);
   border-radius: 12px;
   background: #fff7ed;
   color: #7c2d12;
@@ -4499,16 +4545,16 @@ async function submitSignup() {
 .type-tab {
   padding: 0.6rem 1.2rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 106, 0, 0.3);
+  border: 1px solid rgba(33, 102, 243, 0.3);
   background: rgba(255, 255, 255, 0.9);
   color: #7c2d12;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
 .type-tab.active {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
   border-color: transparent;
 }
@@ -5123,7 +5169,7 @@ async function submitSignup() {
   align-items: center;
   gap: 1rem;
   padding: 0.8rem 0;
-  border-bottom: 1px solid rgba(255, 106, 0, 0.15);
+  border-bottom: 1px solid rgba(33, 102, 243, 0.15);
 }
 
 .form-label {
@@ -5175,7 +5221,7 @@ async function submitSignup() {
 
 .selected-member {
   padding: 0.8rem 1rem;
-  border: 1px solid rgba(255, 106, 0, 0.2);
+  border: 1px solid rgba(33, 102, 243, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
@@ -5202,7 +5248,7 @@ async function submitSignup() {
   min-width: 200px;
   padding: 0.7rem 1rem;
   border-radius: 10px;
-  border: 1px solid rgba(255, 106, 0, 0.3);
+  border: 1px solid rgba(33, 102, 243, 0.3);
   background: rgba(255, 255, 255, 0.95);
   font-size: 1rem;
   color: #111827;
@@ -5231,7 +5277,7 @@ async function submitSignup() {
 
 .registered-item {
   padding: 1rem;
-  border: 1px solid rgba(255, 106, 0, 0.2);
+  border: 1px solid rgba(33, 102, 243, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
@@ -5284,6 +5330,12 @@ async function submitSignup() {
   display: grid;
   place-items: center;
   margin: 0 auto 1.5rem;
+  animation: completion-mark 240ms var(--ease-out) both;
+}
+
+@keyframes completion-mark {
+  from { opacity: 0; transform: scale(.95); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .complete-step h3 {
@@ -5300,7 +5352,7 @@ async function submitSignup() {
   padding: 0.8rem 2rem;
   border-radius: 12px;
   border: none;
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
   font-size: 1.1rem;
   font-weight: 700;
@@ -5369,7 +5421,7 @@ async function submitSignup() {
 .inline-avatar-upload {
   width: 86px;
   height: 86px;
-  border: 1px dashed rgba(255, 106, 0, 0.5);
+  border: 1px dashed rgba(33, 102, 243, 0.5);
   border-radius: 18px;
   background: #fff7ed;
   color: #c2410c;
@@ -5413,8 +5465,8 @@ async function submitSignup() {
 
 .inline-form-grid input:focus,
 .inline-form-grid select:focus {
-  border-color: rgba(255, 106, 0, 0.66);
-  box-shadow: 0 0 0 3px rgba(255, 106, 0, 0.12);
+  border-color: rgba(33, 102, 243, 0.66);
+  box-shadow: 0 0 0 3px rgba(33, 102, 243, 0.12);
 }
 
 .readonly-input {
@@ -5447,7 +5499,7 @@ async function submitSignup() {
   align-items: center;
   gap: 0.65rem;
   flex-wrap: wrap;
-  border-top: 1px solid rgba(255, 106, 0, 0.15);
+  border-top: 1px solid rgba(33, 102, 243, 0.15);
   position: relative;
   z-index: 2;
   flex-shrink: 0;
@@ -5460,7 +5512,7 @@ async function submitSignup() {
   font-weight: 600;
   font-size: 1rem;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .prev-btn {
@@ -5469,7 +5521,7 @@ async function submitSignup() {
 }
 
 .next-btn {
-  background: linear-gradient(145deg, #ff3b30, #ff6a00);
+  background: linear-gradient(145deg, #ff3b30, #2166f3);
   color: #fff;
 }
 
@@ -5494,9 +5546,10 @@ async function submitSignup() {
   color: #b91c1c;
 }
 
-.nav-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+@media (hover: hover) and (pointer: fine) {
+  .signup-btn:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(255, 59, 48, 0.3); }
+  .participation-btn:hover { background: #dbeafe; transform: translateY(-2px); box-shadow: 0 8px 20px rgba(37, 99, 235, 0.16); }
+  .nav-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15); }
 }
 
 .spacer {
@@ -5591,7 +5644,7 @@ async function submitSignup() {
   padding: 2rem;
   text-align: center;
   background: rgba(255, 255, 255, 0.8);
-  border: 1px dashed rgba(255, 106, 0, 0.2);
+  border: 1px dashed rgba(33, 102, 243, 0.2);
   border-radius: 12px;
   color: #6b7280;
 }
@@ -5613,7 +5666,7 @@ async function submitSignup() {
 
 .registered-athlete-item {
   padding: 1rem;
-  border: 1px solid rgba(255, 106, 0, 0.2);
+  border: 1px solid rgba(33, 102, 243, 0.2);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.9);
   display: flex;
@@ -5645,7 +5698,7 @@ async function submitSignup() {
 .athlete-select {
   padding: 0.5rem 0.7rem;
   border-radius: 8px;
-  border: 1px solid rgba(255, 106, 0, 0.3);
+  border: 1px solid rgba(33, 102, 243, 0.3);
   background: rgba(255, 255, 255, 0.95);
   font-size: 0.9rem;
   color: #111827;
@@ -5670,7 +5723,7 @@ async function submitSignup() {
   justify-content: space-between;
   align-items: center;
   padding: 0.8rem 1rem;
-  background: rgba(255, 106, 0, 0.05);
+  background: rgba(33, 102, 243, 0.05);
   border-radius: 8px;
   margin-bottom: 0.5rem;
 }
@@ -5709,7 +5762,7 @@ async function submitSignup() {
   display: grid;
   grid-template-columns: 1fr 1.5fr 80px 60px;
   padding: 0.8rem 1rem;
-  background: rgba(255, 106, 0, 0.05);
+  background: rgba(33, 102, 243, 0.05);
   border-radius: 8px;
   font-weight: 600;
   color: #374151;
@@ -5720,12 +5773,12 @@ async function submitSignup() {
   display: grid;
   grid-template-columns: 1fr 1.5fr 80px 60px;
   padding: 0.8rem 1rem;
-  border-bottom: 1px solid rgba(255, 106, 0, 0.1);
+  border-bottom: 1px solid rgba(33, 102, 243, 0.1);
   align-items: center;
 }
 
 .athlete-select-row:hover {
-  background: rgba(255, 106, 0, 0.03);
+  background: rgba(33, 102, 243, 0.03);
 }
 
 .select-col-name {
@@ -5746,4 +5799,54 @@ async function submitSignup() {
 .select-col-action {
   text-align: center;
 }
+</style>
+
+<style scoped>
+/* Digital event-pass presentation layered over the existing registration flow. */
+.detail-page {
+  --accent-red: var(--coral);
+  --accent-orange: var(--brand);
+  min-height: 100vh;
+  padding: 1rem;
+  background:
+    radial-gradient(circle at 88% 5%, rgba(33,102,243,.1), transparent 25%),
+    linear-gradient(90deg, rgba(33,102,243,.035) 1px, transparent 1px),
+    linear-gradient(rgba(33,102,243,.035) 1px, transparent 1px),
+    var(--canvas);
+  background-size: auto, 40px 40px, 40px 40px, auto;
+  color: var(--ink);
+}
+.backdrop { display: none; }
+.back-up { top: 1rem; left: 1rem; width: 44px; height: 44px; border: 1px solid var(--line); background: rgba(255,255,255,.9); color: var(--ink); box-shadow: var(--shadow-card); backdrop-filter: blur(16px); transition: transform var(--duration-press) var(--ease-out), background var(--duration-fast) ease; }.back-up:hover { background: #fff; }
+.layout { width: min(1180px, calc(100% - 5rem)); gap: 1rem; }
+.glass { border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: rgba(255,255,255,.96); box-shadow: var(--shadow-card); backdrop-filter: none; }
+.top-card { position: sticky; top: .75rem; z-index: 20; min-height: 70px; padding: .72rem .85rem; border-color: rgba(255,255,255,.9); display: flex; align-items: center; justify-content: space-between; gap: 1rem; background: rgba(255,255,255,.8); backdrop-filter: blur(20px) saturate(160%); box-shadow: 0 12px 34px rgba(16,24,40,.08); }
+.detail-brand { display: flex; align-items: center; gap: .58rem; }.detail-brand p { margin: 0; color: var(--brand); font: 760 .58rem/1 var(--font-data); letter-spacing: .1em; }.detail-brand h1 { margin: .3rem 0 0; color: var(--ink); font-size: 1.03rem; letter-spacing: -.02em; }
+.event-picker { min-width: min(460px,60%); display: flex; align-items: center; gap: .65rem; }.event-picker label { color: var(--text-muted); font-size: .76rem; }.event-picker select { min-height: 44px; flex: 1; border: 1px solid var(--line); border-radius: 12px; padding: 0 .75rem; background: #fff; color: var(--ink); }
+.hero-card { position: relative; min-height: 300px; padding: clamp(1.3rem,4vw,2.5rem) clamp(1.3rem,5vw,3.5rem); display: grid; grid-template-columns: 104px minmax(0,1fr); align-content: center; column-gap: 1.5rem; overflow: hidden; background: #101828; color: #fff; box-shadow: 0 22px 54px rgba(16,24,40,.16); }.hero-card::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 11px; background: linear-gradient(var(--brand) 0 54%,var(--finish) 54% 77%,var(--coral) 77%); }.hero-card::after { content: 'EVENT / ACCESS'; position: absolute; right: 1.3rem; top: 1.1rem; color: rgba(255,255,255,.28); font: 730 .62rem/1 var(--font-data); letter-spacing: .12em; }
+.hero-logo { grid-row: 1 / span 4; align-self: center; width: 104px; height: 104px; border: 1px solid rgba(255,255,255,.16); border-radius: 24px; display: grid; place-items: center; background: rgba(255,255,255,.08); color: var(--finish); overflow: hidden; }.hero-logo img { width: 100%; height: 100%; object-fit: cover; }
+.hero-card h2 { margin: 0; color: #fff; font-size: clamp(1.8rem,4vw,3.15rem); line-height: 1.08; letter-spacing: -.045em; }.hero-meta { margin-top: .85rem; display: flex; flex-wrap: wrap; gap: .55rem 1rem; color: rgba(255,255,255,.68); }.hero-meta span { display: inline-flex; align-items: center; gap: .35rem; }
+.hero-actions { margin-top: 1.35rem; display: flex; flex-wrap: wrap; gap: .65rem; }.hero-actions button { min-height: 46px; border-radius: 12px; padding: 0 1rem; font-weight: 730; transition: transform var(--duration-press) var(--ease-out), background var(--duration-fast) ease, border-color var(--duration-fast) ease; }.participation-btn { border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.08); color: #fff; }.participation-btn.confirmed { border-color: rgba(184,242,56,.5); color: var(--finish); }.signup-btn { border: 0; background: var(--brand); color: #fff; box-shadow: 0 9px 22px rgba(33,102,243,.25); }.signup-btn:hover:not(:disabled) { background: #3477ff; }
+.hero-card .signup-warning { grid-column: 2; border: 1px solid rgba(255,184,178,.3); border-radius: 12px; background: rgba(255,90,79,.12); color: #ffd6d2; }.hero-card .signup-warning strong { color: #fff; }
+.info-grid { gap: 1rem; }.panel { padding: 1.15rem; }.panel h3,.public-regulation h3 { display: flex; align-items: center; gap: .5rem; color: var(--ink); }.panel h3 svg,.public-regulation h3 svg { color: var(--brand); }.field-grid { padding: .85rem 0; border-top: 1px solid var(--line-soft); grid-template-columns: 105px minmax(0,1fr); }.field-grid .label { color: var(--text-muted); }.field-grid .value { align-self: center; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); font-weight: 650; }
+.public-regulation { padding: 1rem 1.15rem; }.regulation-preview-btn { min-height: 42px; border: 0; border-radius: 11px; background: var(--brand); color: #fff; font-weight: 700; }
+.section-title { color: var(--ink); font-size: 1.35rem; letter-spacing: -.025em; }.contest-card { overflow: hidden; }.contest-head { min-height: 58px; padding: 0 1rem; background: #f8f9fb; color: var(--ink); }.triangle { color: var(--brand); }.contest-row,.cell + .cell { border-color: var(--line-soft); }.cell { background: #fff; }.type-title,.group-name { color: var(--ink); }
+.modal-overlay,.draft-confirm-overlay { background: rgba(9,16,29,.52); backdrop-filter: blur(8px); }.signup-modal,.draft-confirm-modal,.signup-list-drawer { border: 1px solid rgba(255,255,255,.82); border-radius: 24px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-material); }.modal-header { background: rgba(255,255,255,.88); backdrop-filter: blur(18px); }.step-circle.active,.step-line.active { background: var(--brand); }.step-circle.completed { background: var(--success); }.next-btn,.draft-confirm-btn.primary { background: var(--brand); color: #fff; }.prev-btn,.draft-confirm-btn.secondary { border-color: var(--line); background: #fff; color: var(--text-secondary); }
+
+@media (max-width: 760px) { .detail-page { padding: .5rem; padding-top: 4.3rem; }.back-up { position: fixed; }.layout { width: 100%; }.top-card { top: .5rem; }.detail-brand :deep(.brand-symbol) { width: 32px; height: 32px; }.event-picker { min-width: 0; flex: 1; }.event-picker label { display: none; }.hero-card { min-height: 0; grid-template-columns: 1fr; padding: 1.3rem 1rem 1.15rem 1.35rem; }.hero-logo { grid-row: auto; width: 70px; height: 70px; margin-bottom: 1rem; border-radius: 18px; }.hero-card h2,.hero-meta,.hero-actions,.hero-card .signup-warning { grid-column: 1; }.hero-actions { display: grid; grid-template-columns: 1fr; }.hero-actions button { width: 100%; }.hero-card .signup-warning { margin-top: .65rem; }.info-grid { grid-template-columns: 1fr; }.signup-modal { border-radius: 22px 22px 0 0; }.hero-card::after { display: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .back-up,.hero-actions button { transition: none; }
+  .triangle { transition: none; }
+  .signup-btn:hover, .participation-btn:hover, .nav-btn:hover { transform: none; box-shadow: none; }
+  .signup-modal-motion-enter-active, .signup-modal-motion-leave-active,
+  .signup-modal-motion-enter-active .signup-modal, .signup-modal-motion-leave-active .signup-modal,
+  .signup-step-enter-active, .signup-step-leave-active,
+  .signup-drawer-enter-active, .signup-drawer-leave-active,
+  .signup-drawer-enter-active .signup-list-drawer, .signup-drawer-leave-active .signup-list-drawer { transition: opacity 120ms var(--ease-out); }
+  .signup-modal-motion-enter-from .signup-modal, .signup-modal-motion-leave-to .signup-modal,
+  .signup-step-enter-from, .signup-step-leave-to,
+  .signup-drawer-enter-from .signup-list-drawer, .signup-drawer-leave-to .signup-list-drawer { transform: none; }
+  .complete-icon { animation: completion-mark-reduced var(--duration-base) var(--ease-out) both; }
+}
+@keyframes completion-mark-reduced { from { opacity: 0; } to { opacity: 1; } }
 </style>

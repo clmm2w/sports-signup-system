@@ -710,7 +710,7 @@ function closeParticipationModal() {
       <div class="order-book-format-modal" role="dialog" aria-modal="true" aria-labelledby="order-book-format-title">
         <div class="order-book-format-header">
           <h2 id="order-book-format-title">导出秩序册</h2>
-          <button type="button" class="modal-close" @click="closeOrderBookFormatModal">×</button>
+          <button type="button" class="modal-close" @click="closeOrderBookFormatModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
         <div class="order-book-format-body">
           <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('docx')">
@@ -729,7 +729,7 @@ function closeParticipationModal() {
       <section class="event-modal">
         <header class="event-modal-head">
           <h3>赛事操作</h3>
-          <button type="button" class="modal-close" @click="closeEventModal">×</button>
+          <button type="button" class="modal-close" @click="closeEventModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="event-modal-content">
@@ -846,7 +846,7 @@ function closeParticipationModal() {
       <section class="event-modal">
         <header class="event-modal-head">
           <h3>确认参赛单位</h3>
-          <button type="button" class="modal-close" @click="closeParticipationModal">×</button>
+          <button type="button" class="modal-close" @click="closeParticipationModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="event-modal-content">
@@ -936,7 +936,7 @@ function closeParticipationModal() {
 .event-form-grid input:disabled, .event-form-grid select:disabled { background: #f3f4f6; color: #6b7280; cursor: not-allowed; }
 
 /* 弹窗样式 */
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .event-modal { width: min(900px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
 .event-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .event-modal-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }

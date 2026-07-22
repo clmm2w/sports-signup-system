@@ -3,7 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { unitApi, coachApi, athleteApi, unitCreateRequestApi, fileApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
-import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
+import { getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../../utils/idCard'
 
 const { showToast } = useToast()
 
@@ -100,6 +100,7 @@ const unitAthleteForm = reactive({
   birthdate: '',
   photoUrl: '',
 })
+const unitAthleteIdentityAutoDetected = computed(() => Boolean(getIdCardGender(unitAthleteForm.idCard)))
 
 const filteredUnits = computed(() => {
   const name = unitFilter.name.trim().toLowerCase()
@@ -426,19 +427,31 @@ function openAddUnitAthleteModal() {
 }
 
 function openEditUnitAthleteModal(athlete) {
+  const idGender = getIdCardGender(athlete.idCard)
+  const idBirthdate = getIdCardBirthdate(athlete.idCard)
   unitAthleteModalMode.value = 'edit'
   unitAthleteForm.id = athlete.id
   unitAthleteForm.name = athlete.name
   unitAthleteForm.phone = athlete.phone || ''
-  unitAthleteForm.gender = athlete.gender || ''
+  unitAthleteForm.gender = idGender || athlete.gender || ''
   unitAthleteForm.idCard = athlete.idCard || ''
-  unitAthleteForm.birthdate = athlete.birthdate ? String(athlete.birthdate).split('T')[0] : ''
+  unitAthleteForm.birthdate = idBirthdate || (athlete.birthdate ? String(athlete.birthdate).split('T')[0] : '')
   unitAthleteForm.photoUrl = athlete.photoUrl || ''
   showUnitAthleteModal.value = true
 }
 
 function closeUnitAthleteModal() {
   showUnitAthleteModal.value = false
+}
+
+function handleUnitAthleteIdCardInput(event) {
+  const idCard = event.target.value
+  const gender = getIdCardGender(idCard)
+  const birthdate = getIdCardBirthdate(idCard)
+  if (gender) {
+    unitAthleteForm.gender = gender
+    unitAthleteForm.birthdate = birthdate
+  }
 }
 
 async function saveUnitAthlete() {
@@ -792,92 +805,94 @@ async function auditUnitCreateRequest(item, status) {
       <section class="unit-detail-modal">
         <header class="unit-detail-head">
           <h3>单位管理_详情页</h3>
-          <button type="button" class="modal-close" @click="closeUnitEditModal">×</button>
+          <button type="button" class="modal-close" @click="closeUnitEditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
-        <div class="unit-detail-form-grid add-unit-grid">
-          <label>
-            <span class="required">单位名称</span>
-            <input v-model="unitEditForm.name" type="text" />
-          </label>
-          <label>
-            <span>单位地区</span>
-            <RegionPicker v-model="unitEditForm.region" />
-          </label>
-          <label>
-            <span>详细地址</span>
-            <input v-model="unitEditForm.address" type="text" />
-          </label>
-          <label>
-            <span>单位类型</span>
-            <select v-model="unitEditForm.type">
-              <option value="">请选择</option>
-              <option v-for="type in unitTypeOptions" :key="type" :value="type">{{ type }}</option>
-            </select>
-          </label>
-          <label>
-            <span>联系人</span>
-            <input v-model="unitEditForm.contactPerson" type="text" />
-          </label>
-          <label>
-            <span>联系电话</span>
-            <input v-model="unitEditForm.contactPhone" type="text" />
-          </label>
+        <div class="unit-detail-scroll">
+          <div class="unit-detail-form-grid add-unit-grid">
+            <label>
+              <span class="required">单位名称</span>
+              <input v-model="unitEditForm.name" type="text" />
+            </label>
+            <label>
+              <span>单位地区</span>
+              <RegionPicker v-model="unitEditForm.region" />
+            </label>
+            <label>
+              <span>详细地址</span>
+              <input v-model="unitEditForm.address" type="text" />
+            </label>
+            <label>
+              <span>单位类型</span>
+              <select v-model="unitEditForm.type">
+                <option value="">请选择</option>
+                <option v-for="type in unitTypeOptions" :key="type" :value="type">{{ type }}</option>
+              </select>
+            </label>
+            <label>
+              <span>联系人</span>
+              <input v-model="unitEditForm.contactPerson" type="text" />
+            </label>
+            <label>
+              <span>联系电话</span>
+              <input v-model="unitEditForm.contactPhone" type="text" />
+            </label>
+          </div>
+
+          <section class="unit-logo-section add-unit-logo">
+            <h4>单位头像</h4>
+            <div class="unit-logo-box">
+              <img v-if="unitEditForm.logoUrl" :src="unitEditForm.logoUrl" alt="单位头像" />
+              <span v-else>image</span>
+            </div>
+            <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">上传</button>
+            <input
+              ref="unitLogoInput"
+              class="hidden-file-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              @change="handleUnitLogoChange"
+            />
+          </section>
+
+          <section class="unit-member-block">
+            <div class="unit-member-head">
+              <h4>带队成员</h4>
+              <button class="btn btn-primary" type="button" @click="openAddUnitMemberModal">添加成员</button>
+            </div>
+
+            <div class="unit-member-list">
+              <article class="unit-member-card" v-for="member in unitMembers" :key="member.id">
+                <p class="member-name">{{ member.name }}</p>
+                <p class="member-role">{{ member.role }}</p>
+                <div class="member-ops">
+                  <button class="text-op" type="button" @click="openEditUnitMemberModal(member)">编辑</button>
+                  <button class="text-op danger" type="button" @click="deleteUnitMember(member.id)">删除</button>
+                </div>
+              </article>
+              <p v-if="unitMembers.length === 0" class="empty-bind">暂无成员</p>
+            </div>
+          </section>
+
+          <section class="unit-athlete-block">
+            <div class="unit-member-head">
+              <h4>运动员</h4>
+              <button class="btn btn-primary" type="button" @click="openAddUnitAthleteModal">添加运动员</button>
+            </div>
+
+            <div class="unit-member-list">
+              <article class="unit-member-card" v-for="athlete in unitAthletes" :key="athlete.id">
+                <p class="member-name">{{ athlete.name }}</p>
+                <p class="member-role">{{ athlete.gender === '男' ? '男' : athlete.gender === '女' ? '女' : '' }}</p>
+                <div class="member-ops">
+                  <button class="text-op" type="button" @click="openEditUnitAthleteModal(athlete)">编辑</button>
+                  <button class="text-op danger" type="button" @click="deleteUnitAthlete(athlete.id)">删除</button>
+                </div>
+              </article>
+              <p v-if="unitAthletes.length === 0" class="empty-bind">暂无运动员</p>
+            </div>
+          </section>
         </div>
-
-        <section class="unit-logo-section add-unit-logo">
-          <h4>单位头像</h4>
-          <div class="unit-logo-box">
-            <img v-if="unitEditForm.logoUrl" :src="unitEditForm.logoUrl" alt="单位头像" />
-            <span v-else>image</span>
-          </div>
-          <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">上传</button>
-          <input
-            ref="unitLogoInput"
-            class="hidden-file-input"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            @change="handleUnitLogoChange"
-          />
-        </section>
-
-        <section class="unit-member-block">
-          <div class="unit-member-head">
-            <h4>带队成员</h4>
-            <button class="btn btn-primary" type="button" @click="openAddUnitMemberModal">添加成员</button>
-          </div>
-
-          <div class="unit-member-list">
-            <article class="unit-member-card" v-for="member in unitMembers" :key="member.id">
-              <p class="member-name">{{ member.name }}</p>
-              <p class="member-role">{{ member.role }}</p>
-              <div class="member-ops">
-                <button class="text-op" type="button" @click="openEditUnitMemberModal(member)">编辑</button>
-                <button class="text-op danger" type="button" @click="deleteUnitMember(member.id)">删除</button>
-              </div>
-            </article>
-            <p v-if="unitMembers.length === 0" class="empty-bind">暂无成员</p>
-          </div>
-        </section>
-
-        <section class="unit-athlete-block">
-          <div class="unit-member-head">
-            <h4>运动员</h4>
-            <button class="btn btn-primary" type="button" @click="openAddUnitAthleteModal">添加运动员</button>
-          </div>
-
-          <div class="unit-member-list">
-            <article class="unit-member-card" v-for="athlete in unitAthletes" :key="athlete.id">
-              <p class="member-name">{{ athlete.name }}</p>
-              <p class="member-role">{{ athlete.gender === '男' ? '男' : athlete.gender === '女' ? '女' : '' }}</p>
-              <div class="member-ops">
-                <button class="text-op" type="button" @click="openEditUnitAthleteModal(athlete)">编辑</button>
-                <button class="text-op danger" type="button" @click="deleteUnitAthlete(athlete.id)">删除</button>
-              </div>
-            </article>
-            <p v-if="unitAthletes.length === 0" class="empty-bind">暂无运动员</p>
-          </div>
-        </section>
 
         <div class="modal-actions roomy-actions">
           <button class="btn btn-primary" type="button" @click="saveUnitEdit">{{ unitModalMode.value === 'add' ? '添加' : '保存' }}</button>
@@ -890,7 +905,7 @@ async function auditUnitCreateRequest(item, status) {
       <section class="unit-member-modal">
         <header class="unit-detail-head">
           <h3>单位管理_成员操作</h3>
-          <button type="button" class="modal-close" @click="closeUnitMemberModal">×</button>
+          <button type="button" class="modal-close" @click="closeUnitMemberModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="unit-member-form-grid">
@@ -940,7 +955,7 @@ async function auditUnitCreateRequest(item, status) {
       <section class="unit-member-modal">
         <header class="unit-detail-head">
           <h3>单位管理_运动员操作</h3>
-          <button type="button" class="modal-close" @click="closeUnitAthleteModal">×</button>
+          <button type="button" class="modal-close" @click="closeUnitAthleteModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="unit-member-form-grid">
@@ -966,15 +981,20 @@ async function auditUnitCreateRequest(item, status) {
             <label><span>运动员姓名</span><input v-model="unitAthleteForm.name" type="text" placeholder="请输入运动员姓名" /></label>
             <label>
               <span>性别</span>
-              <select v-model="unitAthleteForm.gender">
+              <select v-model="unitAthleteForm.gender" :disabled="unitAthleteIdentityAutoDetected">
                 <option value="">请选择</option>
                 <option value="男">男</option>
                 <option value="女">女</option>
               </select>
+              <small v-if="unitAthleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
             </label>
             <label><span>联系方式</span><input v-model="unitAthleteForm.phone" type="text" placeholder="请输入联系电话" /></label>
-            <label><span>身份证号码</span><input v-model="unitAthleteForm.idCard" type="text" placeholder="请输入身份证号码" /></label>
-            <label><span>出生日期</span><input v-model="unitAthleteForm.birthdate" type="date" /></label>
+            <label><span>身份证号码</span><input v-model="unitAthleteForm.idCard" type="text" placeholder="请输入身份证号码" @input="handleUnitAthleteIdCardInput" /></label>
+            <label>
+              <span>出生日期</span>
+              <input v-model="unitAthleteForm.birthdate" type="date" :disabled="unitAthleteIdentityAutoDetected" />
+              <small v-if="unitAthleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
+            </label>
           </div>
         </div>
 
@@ -1027,11 +1047,13 @@ async function auditUnitCreateRequest(item, status) {
 .btn-muted { background: #64748b; }
 .btn-danger { background: #dc2626; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
-.unit-detail-modal { width: min(1100px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
-.unit-detail-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
+.modal-mask ~ .modal-mask { z-index: var(--z-modal-nested); }
+.unit-detail-modal { width: min(1100px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; overflow: hidden; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
+.unit-detail-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .unit-detail-head h3 { margin: 0; font-size: 1.1rem; color: #0f172a; }
 .modal-close { border: none; background: transparent; font-size: 1.8rem; line-height: 1; color: #6b7280; cursor: pointer; }
+.unit-detail-scroll { min-height: 0; flex: 1; overflow: auto; }
 .unit-detail-form-grid { padding: 1.2rem 1.2rem 0.6rem; display: grid; grid-template-columns: 1fr 1fr; gap: 1rem 2.4rem; }
 .add-unit-grid { align-items: start; }
 .unit-detail-form-grid label { display: grid; gap: 0.38rem; }
@@ -1050,8 +1072,8 @@ async function auditUnitCreateRequest(item, status) {
 .member-name { margin: 0; font-size: 1.02rem; color: #111827; }
 .member-role { margin: 0; color: #0ea5e9; }
 .member-ops { display: inline-flex; gap: 0.7rem; }
-.unit-member-modal { width: min(930px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
-.unit-member-form-grid { padding: 1.2rem; display: grid; grid-template-columns: 320px 1fr; gap: 1.4rem; }
+.unit-member-modal { width: min(930px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
+.unit-member-form-grid { min-height: 0; padding: 1.2rem; display: grid; grid-template-columns: 320px 1fr; gap: 1.4rem; overflow: auto; }
 .unit-member-left { display: grid; align-content: start; gap: 0.65rem; }
 .meta-label { margin: 0; color: #111827; font-size: 1.05rem; }
 .meta-value { margin: 0; color: #111827; font-size: 2rem; font-weight: 600; }
@@ -1061,11 +1083,13 @@ async function auditUnitCreateRequest(item, status) {
 .unit-member-right label { display: grid; gap: 0.34rem; }
 .unit-member-right span { color: #111827; font-size: 0.92rem; }
 .unit-member-right input, .unit-member-right select { height: 46px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.75rem; font-size: 1rem; }
+.unit-member-right :is(input, select):disabled { color: #64748b; background: #f1f5f9; cursor: not-allowed; opacity: 1; }
+.field-hint { color: #64748b; font-size: 0.78rem; line-height: 1.35; }
 .empty-bind { margin: 0; color: #64748b; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
-.roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
+.roomy-actions { flex: 0 0 auto; padding: 0.8rem 1.2rem 1.2rem; border-top: 1px solid #e5e7eb; background: #fff; }
 .required::before { content: '*'; color: #dc2626; margin-right: 4px; }
 
-@media (max-width: 980px) { .info-card { grid-template-columns: 1fr; } .actions { flex-wrap: wrap; } }
-@media (max-width: 700px) { .query-grid { grid-template-columns: 1fr; } .query-actions { justify-content: flex-start; } .pager { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 980px) { .info-card { grid-template-columns: 1fr; } .actions { flex-wrap: wrap; } .unit-member-form-grid { grid-template-columns: minmax(210px, 260px) minmax(0, 1fr); } }
+@media (max-width: 700px) { .query-grid, .unit-detail-form-grid, .unit-member-form-grid { grid-template-columns: 1fr; } .query-actions { justify-content: flex-start; } .pager { flex-direction: column; align-items: flex-start; } .modal-mask { padding: .5rem; align-items: end; } .unit-detail-modal, .unit-member-modal { max-height: calc(100vh - 1rem); border-radius: 18px 18px 12px 12px; } .unit-detail-form-grid, .unit-member-form-grid { padding: 1rem; } .add-unit-logo { width: 100%; padding-inline: 1rem; } .unit-member-block, .unit-athlete-block { margin-inline: 1rem; } .unit-member-head { align-items: flex-start; gap: .75rem; } .unit-member-card { width: 100%; } .meta-value { font-size: 1.35rem; overflow-wrap: anywhere; } .roomy-actions { padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); } }
 </style>

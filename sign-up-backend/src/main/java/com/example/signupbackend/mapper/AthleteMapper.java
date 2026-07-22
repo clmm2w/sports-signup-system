@@ -45,11 +45,11 @@ public interface AthleteMapper {
             "</script>")
     int countByConditions(@Param("unitId") Long unitId, @Param("gender") String gender, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO athlete (unit_id, name, id_card, phone, gender, birthdate, photo_url, created_at, updated_at) VALUES (#{unitId}, #{name}, #{idCard}, #{phone}, #{gender}, #{birthdate}, #{photoUrl}, NOW(), NOW())")
+    @Insert("INSERT INTO athlete (unit_id, name, identity_type, issuing_country, id_card, phone, gender, birthdate, photo_url, created_at, updated_at) VALUES (#{unitId}, #{name}, #{identityType}, #{issuingCountry}, #{idCard}, #{phone}, #{gender}, #{birthdate}, #{photoUrl}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Athlete athlete);
 
-    @Update("UPDATE athlete SET unit_id = #{unitId}, name = #{name}, id_card = #{idCard}, phone = #{phone}, gender = #{gender}, birthdate = #{birthdate}, photo_url = #{photoUrl}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE athlete SET unit_id = #{unitId}, name = #{name}, identity_type = #{identityType}, issuing_country = #{issuingCountry}, id_card = #{idCard}, phone = #{phone}, gender = #{gender}, birthdate = #{birthdate}, photo_url = #{photoUrl}, updated_at = NOW() WHERE id = #{id}")
     int update(Athlete athlete);
 
     @Delete("DELETE FROM athlete WHERE id = #{id}")

@@ -1,5 +1,6 @@
 package com.example.signupbackend.entity;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -24,9 +25,14 @@ public class SignupDetailVO {
     private Long contestGroupId;
     private String contestGroupName;
     private String levelName;
+    private Long contestId;
     private String matchTypeName;
     private String item;
     private String levelRange;
+    @JsonIgnore
+    private String maleItems;
+    @JsonIgnore
+    private String femaleItems;
     private String status;
     private String athleteNumber;
     private LocalDateTime createdAt;

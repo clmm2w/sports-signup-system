@@ -278,7 +278,7 @@ function deleteAccount(id, name) {
       <section class="account-modal">
         <header class="account-modal-head">
           <h3>账号管理_操作页</h3>
-          <button type="button" class="modal-close" @click="closeAccountModal">×</button>
+          <button type="button" class="modal-close" @click="closeAccountModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="account-modal-content">
@@ -361,7 +361,7 @@ function deleteAccount(id, name) {
 @media (max-width: 700px) { .pager { flex-direction: column; align-items: flex-start; } }
 
 /* 弹窗样式 */
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .account-modal { width: min(900px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
 .account-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .account-modal-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }
@@ -392,7 +392,7 @@ function deleteAccount(id, name) {
   background: #cbd5e1;
   position: relative;
   cursor: pointer;
-  transition: background 0.18s ease;
+  transition: background var(--duration-fast) ease;
 }
 .switch-btn.on {
   background: #2563eb;
@@ -405,7 +405,7 @@ function deleteAccount(id, name) {
   position: absolute;
   top: 2px;
   left: 2px;
-  transition: transform 0.18s ease;
+  transition: transform 180ms var(--ease-in-out);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
 }
 .switch-btn.on .switch-dot {
@@ -417,4 +417,5 @@ function deleteAccount(id, name) {
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
 
 @media (max-width: 700px) { .account-form-grid.two-col { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .switch-dot { transition: none; } }
 </style>

@@ -504,7 +504,7 @@ async function removeTeamMember(id) {
 
 <template>
   <main class="unit-page">
-    <button type="button" class="back-up" @click="goBack" aria-label="返回上级">←</button>
+    <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><IconArrowLeft :size="20" aria-hidden="true" /></button>
 
     <section class="container" v-if="unit">
       <header class="summary-card glass">

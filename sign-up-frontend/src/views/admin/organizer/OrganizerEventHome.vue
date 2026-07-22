@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue'
+import { CalendarDays, MapPin } from '@lucide/vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
@@ -16,7 +17,7 @@ const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
 const { exportGeneratedOrderBook } = useOrderBook()
-const { exportBadges } = useBadgeExport()
+const { exportBadges, badgeExporting, badgeExportLabel } = useBadgeExport()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -292,13 +293,15 @@ onMounted(() => {
       </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
       <div class="admin-event-meta">
-        <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
-        <span>⌖ 赛事地址：{{ adminSelectedEvent.location }}</span>
+        <span><CalendarDays :size="17" />开赛时间：{{ adminSelectedEvent.date }}</span>
+        <span><MapPin :size="17" />赛事地址：{{ adminSelectedEvent.location }}</span>
       </div>
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
         <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
-        <button type="button" class="btn btn-outline" @click="exportCurrentEventBadges">导出全部名牌</button>
+        <button type="button" class="btn btn-outline" :disabled="badgeExporting" @click="exportCurrentEventBadges">
+          {{ badgeExportLabel }}
+        </button>
       </div>
     </section>
 
@@ -373,7 +376,7 @@ onMounted(() => {
       <div class="order-book-format-modal" role="dialog" aria-modal="true" aria-labelledby="order-book-format-title">
         <div class="order-book-format-header">
           <h2 id="order-book-format-title">导出秩序册</h2>
-          <button type="button" class="order-book-format-close" @click="closeOrderBookFormatModal">×</button>
+          <button type="button" class="order-book-format-close" @click="closeOrderBookFormatModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
         <div class="order-book-format-body">
           <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('docx')">
@@ -421,7 +424,7 @@ onMounted(() => {
 .admin-contest-card { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 10px; overflow: hidden; background: #fff; margin-bottom: 0.65rem; }
 .admin-contest-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(148, 163, 184, 0.2); }
 .admin-contest-toggle { flex: 1; border: none; background: #f8fafc; text-align: left; padding: 0.7rem 0.9rem; font-size: 1.2rem; font-weight: 650; color: #1f2937; display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
-.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform 0.2s ease; }
+.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform var(--duration-base) var(--ease-in-out); }
 .admin-triangle.closed { transform: rotate(-90deg); }
 .admin-contest-row { display: grid; grid-template-columns: var(--admin-contest-grid-template, 280px 1fr 1fr); border-top: 1px solid rgba(148, 163, 184, 0.2); }
 .admin-contest-row:first-child { border-top: none; }
@@ -440,7 +443,7 @@ onMounted(() => {
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
 .admin-event-hero-actions { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: 0.8rem; justify-content: center; }
 .hidden-upload { display: none; }
-.admin-modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 1rem; }
+.admin-modal-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.48); display: flex; align-items: center; justify-content: center; z-index: var(--z-modal); padding: 1rem; }
 .order-book-format-modal { width: min(420px, 100%); border-radius: 16px; background: #fff; border: 1px solid rgba(148, 163, 184, 0.24); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.18); overflow: hidden; }
 .order-book-format-header { padding: 1rem 1.15rem; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid rgba(148, 163, 184, 0.18); }
 .order-book-format-header h2 { margin: 0; color: #0f172a; font-size: 1.15rem; }
@@ -453,4 +456,5 @@ onMounted(() => {
 .order-book-format-ext { color: #64748b; font-size: 0.86rem; font-weight: 600; }
 
 @media (max-width: 980px) { .admin-event-info-grid { grid-template-columns: 1fr; } .admin-event-picker { grid-template-columns: 1fr; } .admin-event-picker-main { grid-template-columns: 1fr; } .admin-contest-row { grid-template-columns: 1fr; } .admin-cell + .admin-cell { border-left: none; border-top: 1px solid rgba(148, 163, 184, 0.2); } }
+@media (prefers-reduced-motion: reduce) { .admin-triangle { transition: none; } }
 </style>

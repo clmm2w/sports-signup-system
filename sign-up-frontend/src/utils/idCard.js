@@ -30,6 +30,18 @@ export function getIdCardBirthdate(value) {
   return ''
 }
 
+export function getIdCardGender(value) {
+  const card = normalizeIdCard(value)
+  if (getIdCardError(card)) return ''
+  if (/^\d{17}[\dX]$/.test(card)) {
+    return Number(card[16]) % 2 === 0 ? '女' : '男'
+  }
+  if (/^\d{15}$/.test(card)) {
+    return Number(card[14]) % 2 === 0 ? '女' : '男'
+  }
+  return ''
+}
+
 export function isValidChineseIdCard(value) {
   const card = normalizeIdCard(value)
   return !getIdCardError(card)

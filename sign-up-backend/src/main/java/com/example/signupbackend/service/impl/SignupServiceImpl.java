@@ -151,6 +151,19 @@ public class SignupServiceImpl implements SignupService {
             throw new IllegalArgumentException("该单位已有被驳回的正式报名，请先处理原报名后再转换");
         }
 
+        List<SignupSubmissionRequest.Item> requestItems = request.getItems() == null ? List.of() : request.getItems();
+        List<SignupDetail> existingDetails = replacingExistingSubmission
+                ? signupDetailMapper.findBySignupId(existingSignup.getId())
+                : List.of();
+        if (replacingExistingSubmission && !existingDetails.isEmpty()) {
+            if (!Boolean.TRUE.equals(request.getExistingDetailsLoaded())) {
+                throw new IllegalArgumentException("原报名项目尚未完整加载，为避免覆盖原数据，本次保存已取消，请刷新后重试");
+            }
+            if (draftMode && requestItems.stream().noneMatch(this::isCompleteSignupItem)) {
+                throw new IllegalArgumentException("原报名包含项目，不能用空草稿覆盖，请刷新后重试");
+            }
+        }
+
         Signup signup = existingSignup;
         if (signup == null) {
             signup = new Signup();
@@ -172,7 +185,7 @@ public class SignupServiceImpl implements SignupService {
                     .collect(Collectors.toSet());
         } else {
             if (replacingExistingSubmission) {
-                replacedDetails = signupDetailMapper.findBySignupId(signupId);
+                replacedDetails = existingDetails;
             }
             signupCoachMapper.deleteBySignupId(signupId);
         }
@@ -197,11 +210,10 @@ public class SignupServiceImpl implements SignupService {
                 ? collectExistingProjectKeys(signupId)
                 : new HashSet<>();
         if (!appendOrCreate) {
-            replacedDetails = signupDetailMapper.findBySignupId(signupId);
+            replacedDetails = existingDetails;
             signupDetailMapper.deleteBySignupId(signupId);
         }
 
-        List<SignupSubmissionRequest.Item> requestItems = request.getItems() == null ? List.of() : request.getItems();
         for (SignupSubmissionRequest.Item item : requestItems) {
             if (item == null) {
                 continue;
@@ -428,115 +440,123 @@ public class SignupServiceImpl implements SignupService {
     @Override
     public List<SignupFullInfoVO> getFullInfosByEventId(Long eventId) {
         List<SignupFullInfoVO> result = new ArrayList<>();
-        
         List<Signup> signups = signupMapper.findByEventId(eventId);
         Event event = eventMapper.findById(eventId);
-        
+
         for (Signup signup : signups) {
-            SignupFullInfoVO vo = new SignupFullInfoVO();
-            vo.setId(signup.getId());
-            vo.setEventId(signup.getEventId());
-            vo.setUnitId(signup.getUnitId());
-            vo.setStatus(signup.getStatus());
-            
-            if (event != null) {
-                vo.setEventName(event.getName());
-            }
-            
-            Unit unit = unitMapper.findById(signup.getUnitId());
-            if (unit != null) {
-                vo.setUnitName(unit.getName());
-                vo.setUnitContact(unit.getContactPerson());
-                vo.setUnitContactPhone(unit.getContactPhone());
-                vo.setUnitArea(unit.getArea());
-            }
-            
-            List<SignupCoach> signupCoaches = signupCoachService.findBySignupId(signup.getId());
-            List<SignupFullInfoVO.CoachInfoVO> headCoaches = new ArrayList<>();
-            List<SignupFullInfoVO.CoachInfoVO> assistantCoaches = new ArrayList<>();
-            List<SignupFullInfoVO.CoachInfoVO> leaders = new ArrayList<>();
-            List<SignupFullInfoVO.CoachInfoVO> staff = new ArrayList<>();
-            
-            for (SignupCoach sc : signupCoaches) {
-                Coach coach = coachMapper.findById(sc.getCoachId());
-                if (coach != null) {
-                    SignupFullInfoVO.CoachInfoVO coachVO = new SignupFullInfoVO.CoachInfoVO();
-                    coachVO.setId(coach.getId());
-                    coachVO.setName(coach.getName());
-                    coachVO.setPhone(coach.getPhone());
-                    coachVO.setIdCard(coach.getIdNumber());
-                    coachVO.setRole(coach.getRole());
-                    coachVO.setPhotoUrl(coach.getPhotoUrl());
-                    
-                    switch (coach.getRole()) {
-                        case "教练":
-                            headCoaches.add(coachVO);
-                            break;
-                        case "领队":
-                            leaders.add(coachVO);
-                            break;
-                        case "工作人员":
-                            staff.add(coachVO);
-                            break;
-                    }
-                }
-            }
-            
-            vo.setHeadCoaches(headCoaches);
-            vo.setAssistantCoaches(assistantCoaches);
-            vo.setLeaders(leaders);
-            vo.setStaff(staff);
-            
-            List<SignupDetail> signupDetails = signupDetailMapper.findBySignupId(signup.getId());
-            List<SignupFullInfoVO.AthleteInfoVO> athletes = new ArrayList<>();
-            
-            for (SignupDetail detail : signupDetails) {
-                SignupFullInfoVO.AthleteInfoVO athleteVO = new SignupFullInfoVO.AthleteInfoVO();
-                athleteVO.setId(detail.getAthleteId());
-                athleteVO.setParticipantId(detail.getParticipantId());
-                athleteVO.setSignupType(normalizeSignupType(detail.getSignupType()));
-                athleteVO.setParticipantName(detail.getParticipantName());
-
-                String participantNumber = firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber());
-                athleteVO.setParticipantNumber(participantNumber);
-                athleteVO.setAthleteNumber(participantNumber);
-
-                List<ParticipantMemberInfo> members = signupParticipantService.findMemberInfos(detail.getParticipantId());
-                athleteVO.setMembers(members);
-                
-                Athlete athlete = detail.getAthleteId() == null ? null : athleteMapper.findById(detail.getAthleteId());
-                if (athlete != null) {
-                    athleteVO.setName(athlete.getName());
-                    athleteVO.setGender(athlete.getGender());
-                    athleteVO.setBirthdate(athlete.getBirthdate());
-                    athleteVO.setIdCard(athlete.getIdCard());
-                    athleteVO.setPhone(athlete.getPhone());
-                    athleteVO.setPhotoUrl(athlete.getPhotoUrl());
-                } else {
-                    athleteVO.setName(detail.getParticipantName());
-                    athleteVO.setGender(getSignupTypeLabel(detail.getSignupType()));
-                    athleteVO.setPhotoUrl(detail.getPhotoUrl());
-                }
-                
-                ContestGroup group = contestGroupMapper.findById(detail.getContestGroupId());
-                if (group != null) {
-                    athleteVO.setGroupName(group.getName());
-                    Contest contest = contestMapper.findById(group.getContestId());
-                    if (contest != null) {
-                        athleteVO.setProjectCode(contest.getProjectCode());
-                        athleteVO.setContestName(contest.getName());
-                    }
-                }
-                
-                athleteVO.setLevel(detail.getItem());
-                athletes.add(athleteVO);
-            }
-            
-            vo.setAthletes(athletes);
-            result.add(vo);
+            result.add(buildFullInfo(signup, event));
         }
-        
+
         return result;
+    }
+
+    @Override
+    public SignupFullInfoVO getFullInfoBySignupId(Long signupId) {
+        Signup signup = signupMapper.findById(signupId);
+        if (signup == null) {
+            return null;
+        }
+        return buildFullInfo(signup, eventMapper.findById(signup.getEventId()));
+    }
+
+    private SignupFullInfoVO buildFullInfo(Signup signup, Event event) {
+        SignupFullInfoVO vo = new SignupFullInfoVO();
+        vo.setId(signup.getId());
+        vo.setEventId(signup.getEventId());
+        vo.setUnitId(signup.getUnitId());
+        vo.setStatus(signup.getStatus());
+
+        if (event != null) {
+            vo.setEventName(event.getName());
+        }
+
+        Unit unit = unitMapper.findById(signup.getUnitId());
+        if (unit != null) {
+            vo.setUnitName(unit.getName());
+            vo.setUnitContact(unit.getContactPerson());
+            vo.setUnitContactPhone(unit.getContactPhone());
+            vo.setUnitArea(unit.getArea());
+        }
+
+        List<SignupCoach> signupCoaches = signupCoachService.findBySignupId(signup.getId());
+        List<SignupFullInfoVO.CoachInfoVO> headCoaches = new ArrayList<>();
+        List<SignupFullInfoVO.CoachInfoVO> assistantCoaches = new ArrayList<>();
+        List<SignupFullInfoVO.CoachInfoVO> leaders = new ArrayList<>();
+        List<SignupFullInfoVO.CoachInfoVO> staff = new ArrayList<>();
+
+        for (SignupCoach sc : signupCoaches) {
+            Coach coach = coachMapper.findById(sc.getCoachId());
+            if (coach == null) {
+                continue;
+            }
+            SignupFullInfoVO.CoachInfoVO coachVO = new SignupFullInfoVO.CoachInfoVO();
+            coachVO.setId(coach.getId());
+            coachVO.setName(coach.getName());
+            coachVO.setPhone(coach.getPhone());
+            coachVO.setIdCard(coach.getIdNumber());
+            coachVO.setRole(coach.getRole());
+            coachVO.setPhotoUrl(coach.getPhotoUrl());
+
+            switch (coach.getRole()) {
+                case "教练" -> headCoaches.add(coachVO);
+                case "领队" -> leaders.add(coachVO);
+                case "工作人员" -> staff.add(coachVO);
+                default -> assistantCoaches.add(coachVO);
+            }
+        }
+
+        vo.setHeadCoaches(headCoaches);
+        vo.setAssistantCoaches(assistantCoaches);
+        vo.setLeaders(leaders);
+        vo.setStaff(staff);
+
+        List<SignupDetail> signupDetails = signupDetailMapper.findBySignupId(signup.getId());
+        List<SignupFullInfoVO.AthleteInfoVO> athletes = new ArrayList<>();
+
+        for (SignupDetail detail : signupDetails) {
+            SignupFullInfoVO.AthleteInfoVO athleteVO = new SignupFullInfoVO.AthleteInfoVO();
+            athleteVO.setId(detail.getAthleteId());
+            athleteVO.setParticipantId(detail.getParticipantId());
+            athleteVO.setSignupType(normalizeSignupType(detail.getSignupType()));
+            athleteVO.setParticipantName(detail.getParticipantName());
+
+            String participantNumber = firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber());
+            athleteVO.setParticipantNumber(participantNumber);
+            athleteVO.setAthleteNumber(participantNumber);
+
+            List<ParticipantMemberInfo> members = signupParticipantService.findMemberInfos(detail.getParticipantId());
+            athleteVO.setMembers(members);
+
+            Athlete athlete = detail.getAthleteId() == null ? null : athleteMapper.findById(detail.getAthleteId());
+            if (athlete != null) {
+                athleteVO.setName(athlete.getName());
+                athleteVO.setGender(athlete.getGender());
+                athleteVO.setBirthdate(athlete.getBirthdate());
+                athleteVO.setIdCard(athlete.getIdCard());
+                athleteVO.setPhone(athlete.getPhone());
+                athleteVO.setPhotoUrl(athlete.getPhotoUrl());
+            } else {
+                athleteVO.setName(detail.getParticipantName());
+                athleteVO.setGender(getSignupTypeLabel(detail.getSignupType()));
+                athleteVO.setPhotoUrl(detail.getPhotoUrl());
+            }
+
+            ContestGroup group = contestGroupMapper.findById(detail.getContestGroupId());
+            if (group != null) {
+                athleteVO.setGroupName(group.getName());
+                Contest contest = contestMapper.findById(group.getContestId());
+                if (contest != null) {
+                    athleteVO.setProjectCode(contest.getProjectCode());
+                    athleteVO.setContestName(contest.getName());
+                }
+            }
+
+            athleteVO.setLevel(detail.getItem());
+            athletes.add(athleteVO);
+        }
+
+        vo.setAthletes(athletes);
+        return vo;
     }
 
     @Override

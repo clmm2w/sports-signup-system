@@ -161,7 +161,7 @@ onMounted(loadProjects)
       <div class="modal-card">
         <div class="modal-head">
           <h2>{{ modalTitle }}</h2>
-          <button class="close-btn" type="button" @click="closeModal">×</button>
+          <button class="close-btn" type="button" @click="closeModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
 
         <div class="form-grid">
@@ -322,7 +322,7 @@ onMounted(loadProjects)
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1000;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;

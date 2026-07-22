@@ -1,13 +1,16 @@
 package com.example.signupbackend.service.impl;
 
 import com.example.signupbackend.entity.BadgeExportRequest;
+import com.example.signupbackend.entity.BadgeExportSnapshot;
+import com.example.signupbackend.entity.BadgeAthleteRow;
+import com.example.signupbackend.entity.BadgeCoachRow;
+import com.example.signupbackend.entity.BadgePerson;
 import com.example.signupbackend.entity.BadgeVerifyVO;
 import com.example.signupbackend.entity.Event;
-import com.example.signupbackend.entity.SignupFullInfoVO;
 import com.example.signupbackend.entity.User;
+import com.example.signupbackend.mapper.BadgeExportDataMapper;
 import com.example.signupbackend.service.BadgeExportService;
 import com.example.signupbackend.service.EventService;
-import com.example.signupbackend.service.SignupService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.zxing.BarcodeFormat;
@@ -16,6 +19,7 @@ import com.google.zxing.client.j2se.MatrixToImageConfig;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -33,12 +37,18 @@ import java.awt.Shape;
 import java.awt.geom.RoundRectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -52,6 +62,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
+import java.util.stream.Collectors;
+import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -74,7 +91,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     private EventService eventService;
 
     @Autowired
-    private SignupService signupService;
+    private BadgeExportDataMapper badgeExportDataMapper;
 
     @Value("${app.frontend.base-url:http://localhost:5173}")
     private String frontendBaseUrl;
@@ -82,45 +99,107 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     @Value("${app.badge.verify-secret:badge-verify-secret}")
     private String verifySecret;
 
+    @Value("${aliyun.oss.public-base-url:}")
+    private String ossPublicBaseUrl;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ExecutorService photoExecutor = Executors.newFixedThreadPool(8, runnable -> {
+        Thread thread = new Thread(runnable, "badge-photo-downloader");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final HttpClient httpClient = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(3))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build();
 
     @Override
     public ExportFile exportBadges(BadgeExportRequest request, User currentUser) {
+        try {
+            BadgeExportSnapshot snapshot = prepareSnapshot(request, currentUser);
+            if (request.getSignupIds() == null || request.getSignupIds().size() != 1 || snapshot.getPeople().size() > 50) {
+                throw new IllegalArgumentException("全量名牌请使用后台导出");
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            writeArchive(snapshot, output, progress -> { });
+            return new ExportFile(output.toByteArray(), fileName(snapshot), "application/zip");
+        } catch (IllegalArgumentException | SecurityException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IllegalStateException("生成名牌失败: " + e.getMessage(), e);
+        }
+    }
+
+    public BadgeExportSnapshot prepareSnapshot(BadgeExportRequest request, User currentUser) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("赛事ID不能为空");
         }
-        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
-            throw new SecurityException("请先登录");
-        }
+        requireEnabledUser(currentUser);
 
         Event event = eventService.findById(request.getEventId());
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
-
-        List<SignupFullInfoVO> signups = filterSignups(event, request, currentUser);
+        Long unitScope = resolveUnitScope(event, currentUser);
+        List<Long> signupIds = normalizeSignupIds(request.getSignupIds());
         Set<String> roles = normalizeRoles(request.getRoles());
-        List<BadgePerson> people = buildPeople(event, signups, roles);
+        List<BadgePerson> people = buildPeople(event, unitScope, signupIds, roles);
         if (people.isEmpty()) {
             throw new IllegalArgumentException("该赛事暂无可导出的名牌");
         }
+        return new BadgeExportSnapshot(event, people, contentHash(event, people));
+    }
 
-        try {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-                Map<String, Integer> usedNames = new HashMap<>();
-                for (BadgePerson person : people) {
-                    byte[] png = renderBadge(event, person);
-                    String entryName = uniqueEntryName(person, usedNames);
-                    zip.putNextEntry(new ZipEntry(entryName));
-                    zip.write(png);
-                    zip.closeEntry();
-                }
-            }
-            return new ExportFile(output.toByteArray(), safeFileName(event.getName()) + "_名牌.zip", "application/zip");
-        } catch (Exception e) {
-            throw new IllegalStateException("生成名牌失败: " + e.getMessage(), e);
+    public ArchiveResult writeArchive(BadgeExportSnapshot snapshot,
+                                      OutputStream output,
+                                      IntConsumer progressConsumer) throws Exception {
+        Objects.requireNonNull(snapshot, "名牌快照不能为空");
+        Objects.requireNonNull(output, "输出流不能为空");
+        List<BadgePerson> people = snapshot.getPeople() == null ? List.of() : snapshot.getPeople();
+        if (people.isEmpty()) {
+            throw new IllegalArgumentException("名牌快照为空");
         }
+
+        Path photoDirectory = Files.createTempDirectory("badge-photos-");
+        AtomicInteger skippedPhotos = new AtomicInteger();
+        try {
+            Map<String, CompletableFuture<Path>> photos = startPhotoDownloads(people, photoDirectory, progressConsumer);
+            Map<String, BufferedImage> templates = buildRoleTemplates(snapshot.getEvent(), people);
+            Map<String, Integer> usedNames = new HashMap<>();
+            try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+                zip.setLevel(Deflater.NO_COMPRESSION);
+                for (int index = 0; index < people.size(); index++) {
+                    BadgePerson person = people.get(index);
+                    BufferedImage photo = readDownloadedPhoto(person.photoUrl(), photos, skippedPhotos);
+                    BufferedImage image = renderBadge(snapshot.getEvent(), person, templates.get(person.role()), photo);
+                    zip.putNextEntry(new ZipEntry(uniqueEntryName(person, usedNames)));
+                    if (!ImageIO.write(image, "png", zip)) {
+                        throw new IOException("当前环境不支持PNG编码");
+                    }
+                    zip.closeEntry();
+                    image.flush();
+                    if (photo != null) {
+                        photo.flush();
+                    }
+                    int percent = 35 + (int) Math.round((index + 1) * 55.0 / people.size());
+                    progressConsumer.accept(Math.min(percent, 90));
+                }
+            } finally {
+                templates.values().forEach(BufferedImage::flush);
+            }
+            return new ArchiveResult(people.size(), skippedPhotos.get());
+        } finally {
+            deleteDirectory(photoDirectory);
+        }
+    }
+
+    public String fileName(BadgeExportSnapshot snapshot) {
+        return safeFileName(snapshot.getEvent().getName()) + "_名牌.zip";
+    }
+
+    @PreDestroy
+    void shutdownPhotoExecutor() {
+        photoExecutor.shutdownNow();
     }
 
     @Override
@@ -149,35 +228,26 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         }
     }
 
-    private List<SignupFullInfoVO> filterSignups(Event event, BadgeExportRequest request, User currentUser) {
-        Set<Long> requestedSignupIds = request.getSignupIds() == null
-                ? Set.of()
-                : new LinkedHashSet<>(request.getSignupIds());
-        List<SignupFullInfoVO> source = signupService.getFullInfosByEventId(event.getId());
-        List<SignupFullInfoVO> result = new ArrayList<>();
-
-        for (SignupFullInfoVO signup : source) {
-            if (!"approved".equals(signup.getStatus())) {
-                continue;
-            }
-            if (!requestedSignupIds.isEmpty() && !requestedSignupIds.contains(signup.getId())) {
-                continue;
-            }
-            if (canExportSignup(event, signup, currentUser)) {
-                result.add(signup);
-            }
+    private void requireEnabledUser(User user) {
+        if (user == null || user.getEnabled() == null || user.getEnabled() != 1) {
+            throw new SecurityException("请先登录");
         }
-        return result;
     }
 
-    private boolean canExportSignup(Event event, SignupFullInfoVO signup, User user) {
+    private Long resolveUnitScope(Event event, User user) {
         if ("admin".equals(user.getRole())) {
-            return true;
+            return null;
         }
         if ("organizer".equals(user.getRole())) {
-            return Objects.equals(event.getOrganizerId(), user.getId()) || Objects.equals(event.getCreatorId(), user.getId());
+            if (Objects.equals(event.getOrganizerId(), user.getId()) || Objects.equals(event.getCreatorId(), user.getId())) {
+                return null;
+            }
+            throw new SecurityException("无权导出该赛事名牌");
         }
-        return isUnitAdmin(user) && Objects.equals(signup.getUnitId(), user.getUnitId());
+        if (isUnitAdmin(user)) {
+            return user.getUnitId();
+        }
+        throw new SecurityException("无权导出赛事名牌");
     }
 
     private boolean isUnitAdmin(User user) {
@@ -187,83 +257,127 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 && (user.getUserType() == null || "unit_admin".equals(user.getUserType()));
     }
 
-    private List<BadgePerson> buildPeople(Event event, List<SignupFullInfoVO> signups, Set<String> roles) {
-        List<BadgePerson> people = new ArrayList<>();
-        for (SignupFullInfoVO signup : signups) {
-            if (roles.contains("leader")) {
-                for (SignupFullInfoVO.CoachInfoVO person : safeList(signup.getLeaders())) {
-                    people.add(coachBadge(event, signup, person, "leader"));
-                }
-            }
-            if (roles.contains("coach")) {
-                for (SignupFullInfoVO.CoachInfoVO person : safeList(signup.getHeadCoaches())) {
-                    people.add(coachBadge(event, signup, person, "coach"));
-                }
-                for (SignupFullInfoVO.CoachInfoVO person : safeList(signup.getAssistantCoaches())) {
-                    people.add(coachBadge(event, signup, person, "coach"));
-                }
-            }
-            if (roles.contains("staff")) {
-                for (SignupFullInfoVO.CoachInfoVO person : safeList(signup.getStaff())) {
-                    people.add(coachBadge(event, signup, person, "staff"));
-                }
-            }
-            if (roles.contains("athlete")) {
-                for (SignupFullInfoVO.AthleteInfoVO athlete : safeList(signup.getAthletes())) {
-                    String name = firstNonBlank(athlete.getParticipantName(), athlete.getName(), "未知");
-                    String photoUrl = athlete.getPhotoUrl();
-                    String groupText = buildBadgeGroupText(athlete);
-                    people.add(new BadgePerson(
-                            "athlete",
-                            name,
-                            signup.getUnitName(),
-                            groupText,
-                            photoUrl,
-                            signup.getId(),
-                            personKey("athlete", athlete.getParticipantId(), athlete.getId(), name),
-                            buildVerifyUrl(event, signup, name, ROLE_STYLES.get("athlete").label())
-                    ));
-                }
-            }
+    private List<Long> normalizeSignupIds(List<Long> signupIds) {
+        if (signupIds == null) {
+            return List.of();
         }
+        return signupIds.stream().filter(Objects::nonNull).distinct().sorted().toList();
+    }
+
+    private List<BadgePerson> buildPeople(Event event, Long unitScope, List<Long> signupIds, Set<String> roles) {
+        List<BadgePerson> people = new ArrayList<>();
+        if (roles.contains("athlete")) {
+            people.addAll(buildAthletes(event, badgeExportDataMapper.findAthletes(event.getId(), unitScope, signupIds)));
+        }
+        List<BadgeCoachRow> coachRows = badgeExportDataMapper.findCoaches(event.getId(), unitScope, signupIds);
+        people.addAll(buildCoaches(event, coachRows, roles));
         people.sort(Comparator.comparing(BadgePerson::unitName, Comparator.nullsLast(String::compareTo))
                 .thenComparing(BadgePerson::role)
                 .thenComparing(BadgePerson::name, Comparator.nullsLast(String::compareTo)));
         return people;
     }
 
-    private BadgePerson coachBadge(Event event, SignupFullInfoVO signup, SignupFullInfoVO.CoachInfoVO coach, String role) {
-        RoleStyle style = ROLE_STYLES.get(role);
-        return new BadgePerson(
-                role,
-                firstNonBlank(coach.getName(), "未知"),
-                signup.getUnitName(),
-                style.label(),
-                coach.getPhotoUrl(),
-                signup.getId(),
-                personKey(role, coach.getId(), null, coach.getName()),
-                buildVerifyUrl(event, signup, firstNonBlank(coach.getName(), "未知"), style.label())
-        );
+    private List<BadgePerson> buildAthletes(Event event, List<BadgeAthleteRow> rows) {
+        Map<Long, PersonAccumulator> people = new LinkedHashMap<>();
+        for (BadgeAthleteRow row : safeList(rows)) {
+            if (row.getPersonId() == null) {
+                continue;
+            }
+            PersonAccumulator person = people.computeIfAbsent(row.getPersonId(), ignored -> new PersonAccumulator(
+                    row.getSignupId(), row.getUnitName(), firstNonBlank(row.getName(), "未知"), row.getPhotoUrl()));
+            String groupText = compactGroupText(firstNonBlank(row.getItem(), row.getGroupName()));
+            if (!groupText.isBlank()) {
+                person.groups.add(groupText);
+            }
+        }
+        return people.entrySet().stream().map(entry -> {
+            PersonAccumulator person = entry.getValue();
+            String groups = String.join("、", person.groups);
+            return new BadgePerson(
+                    "athlete",
+                    person.name,
+                    person.unitName,
+                    groups,
+                    person.photoUrl,
+                    person.signupId,
+                    personKey("athlete", entry.getKey(), null, person.name),
+                    buildVerifyUrl(event, person.signupId, person.unitName, person.name, ROLE_STYLES.get("athlete").label())
+            );
+        }).toList();
     }
 
-    private byte[] renderBadge(Event event, BadgePerson person) throws Exception {
+    private List<BadgePerson> buildCoaches(Event event, List<BadgeCoachRow> rows, Set<String> roles) {
+        Map<String, BadgePerson> people = new LinkedHashMap<>();
+        for (BadgeCoachRow row : safeList(rows)) {
+            String role = normalizeCoachRole(row.getCoachRole());
+            if (!roles.contains(role) || row.getPersonId() == null) {
+                continue;
+            }
+            String name = firstNonBlank(row.getName(), "未知");
+            String key = role + ":" + row.getPersonId();
+            people.putIfAbsent(key, new BadgePerson(
+                    role,
+                    name,
+                    row.getUnitName(),
+                    ROLE_STYLES.get(role).label(),
+                    row.getPhotoUrl(),
+                    row.getSignupId(),
+                    personKey(role, row.getPersonId(), null, name),
+                    buildVerifyUrl(event, row.getSignupId(), row.getUnitName(), name, ROLE_STYLES.get(role).label())
+            ));
+        }
+        return new ArrayList<>(people.values());
+    }
+
+    private String normalizeCoachRole(String role) {
+        if ("领队".equals(role)) return "leader";
+        if ("工作人员".equals(role)) return "staff";
+        return "coach";
+    }
+
+    private Map<String, BufferedImage> buildRoleTemplates(Event event, List<BadgePerson> people) {
+        return people.stream().map(BadgePerson::role).distinct().collect(Collectors.toMap(
+                role -> role,
+                role -> renderTemplate(event, ROLE_STYLES.getOrDefault(role, ROLE_STYLES.get("athlete")))
+        ));
+    }
+
+    private BufferedImage renderTemplate(Event event, RoleStyle style) {
+        BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            configureGraphics(g);
+            paintBackground(g, style);
+            paintHeader(g, event, style);
+            roundRect(g, 46, 490, 970, 610, 28, new Color(238, 247, 255), null);
+            paintFooterBase(g, event);
+        } finally {
+            g.dispose();
+        }
+        return image;
+    }
+
+    private BufferedImage renderBadge(Event event,
+                                      BadgePerson person,
+                                      BufferedImage template,
+                                      BufferedImage photo) throws Exception {
         RoleStyle style = ROLE_STYLES.getOrDefault(person.role(), ROLE_STYLES.get("athlete"));
         BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = image.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            paintBackground(g, style);
-            paintHeader(g, event, style);
-            paintBody(g, person, style);
-            paintFooter(g, event, person);
+            configureGraphics(g);
+            g.drawImage(template, 0, 0, null);
+            paintBody(g, person, style, photo);
+            paintQr(g, person);
         } finally {
             g.dispose();
         }
+        return image;
+    }
 
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        ImageIO.write(image, "png", output);
-        return output.toByteArray();
+    private void configureGraphics(Graphics2D g) {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
     }
 
     private void paintBackground(Graphics2D g, RoleStyle style) {
@@ -295,9 +409,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         drawCenteredWrapped(g, event.getName(), 100, 338, 862, 48, 2, font(Font.PLAIN, 48));
     }
 
-    private void paintBody(Graphics2D g, BadgePerson person, RoleStyle style) {
-        roundRect(g, 46, 490, 970, 610, 28, new Color(238, 247, 255), null);
-        BufferedImage photo = loadPhoto(person.photoUrl());
+    private void paintBody(Graphics2D g, BadgePerson person, RoleStyle style, BufferedImage photo) {
         if (photo != null) {
             drawCroppedImage(g, photo, 86, 575, 315, 410);
         } else {
@@ -320,15 +432,17 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         drawCentered(g, ROLE_STYLES.get(person.role()).label(), 410, 1050, 410);
     }
 
-    private void paintFooter(Graphics2D g, Event event, BadgePerson person) throws Exception {
+    private void paintFooterBase(Graphics2D g, Event event) {
         g.setColor(new Color(255, 255, 255, 222));
         g.setFont(font(Font.BOLD, 30));
         drawFooterLine(g, "赛事地点", firstNonBlank(event.getLocation(), "-"), 1210);
         drawFooterLine(g, "赛事时间", formatEventTime(event), 1292);
         drawFooterLine(g, "主办单位", firstNonBlank(event.getHost(), "-"), 1374);
-
-        BufferedImage qr = renderQr(person.verifyUrl());
         roundRect(g, 775, 1198, 210, 210, 18, new Color(245, 248, 252), null);
+    }
+
+    private void paintQr(Graphics2D g, BadgePerson person) throws Exception {
+        BufferedImage qr = renderQr(person.verifyUrl());
         g.drawImage(qr, 791, 1214, QR_SIZE, QR_SIZE, null);
     }
 
@@ -356,14 +470,6 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         return MatrixToImageWriter.toBufferedImage(matrix, new MatrixToImageConfig(0xFF111827, 0xFFFFFFFF));
     }
 
-    private String buildBadgeGroupText(SignupFullInfoVO.AthleteInfoVO athlete) {
-        String level = compactGroupText(athlete.getLevel());
-        if (!level.isBlank()) {
-            return level;
-        }
-        return compactGroupText(athlete.getGroupName());
-    }
-
     private String compactGroupText(String value) {
         if (value == null || value.isBlank()) {
             return "";
@@ -375,21 +481,104 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 .replace("Kg", "KG");
     }
 
-    private BufferedImage loadPhoto(String urlText) {
-        if (urlText == null || urlText.isBlank() || !urlText.startsWith("http")) {
-            return null;
+    private Map<String, CompletableFuture<Path>> startPhotoDownloads(List<BadgePerson> people,
+                                                                     Path photoDirectory,
+                                                                     IntConsumer progressConsumer) {
+        List<String> urls = people.stream()
+                .map(BadgePerson::photoUrl)
+                .filter(url -> url != null && !url.isBlank())
+                .distinct()
+                .toList();
+        if (urls.isEmpty()) {
+            progressConsumer.accept(35);
+            return Map.of();
         }
+
+        AtomicInteger completed = new AtomicInteger();
+        Map<String, CompletableFuture<Path>> downloads = new LinkedHashMap<>();
+        for (String url : urls) {
+            CompletableFuture<Path> future = CompletableFuture
+                    .supplyAsync(() -> downloadThumbnail(url, photoDirectory), photoExecutor)
+                    .exceptionally(error -> null)
+                    .whenComplete((ignored, error) -> {
+                        int done = completed.incrementAndGet();
+                        progressConsumer.accept(5 + (int) Math.round(done * 30.0 / urls.size()));
+                    });
+            downloads.put(url, future);
+        }
+        return downloads;
+    }
+
+    private Path downloadThumbnail(String urlText, Path photoDirectory) {
         try {
-            URL url = URI.create(urlText).toURL();
-            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-            connection.setConnectTimeout(2500);
-            connection.setReadTimeout(2500);
-            connection.setRequestProperty("User-Agent", "sports-registration-system");
-            try (InputStream input = connection.getInputStream()) {
-                return ImageIO.read(input);
+            URI source = URI.create(urlText);
+            if (!isAllowedPhotoHost(source)) {
+                return null;
             }
+            String separator = urlText.contains("?") ? "&" : "?";
+            URI thumbnail = URI.create(urlText + separator
+                    + "x-oss-process=image/resize,m_fill,w_315,h_410/quality,q_85/format,jpg");
+            HttpRequest request = HttpRequest.newBuilder(thumbnail)
+                    .timeout(Duration.ofSeconds(8))
+                    .header("User-Agent", "sports-registration-system")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() != 200 || response.body().length == 0 || response.body().length > 5 * 1024 * 1024) {
+                return null;
+            }
+            Path file = Files.createTempFile(photoDirectory, "photo-", ".jpg");
+            Files.write(file, response.body());
+            return file;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    private boolean isAllowedPhotoHost(URI source) {
+        if (source == null || source.getHost() == null || ossPublicBaseUrl == null || ossPublicBaseUrl.isBlank()) {
+            return false;
+        }
+        try {
+            String base = ossPublicBaseUrl.startsWith("http") ? ossPublicBaseUrl : "https://" + ossPublicBaseUrl;
+            return source.getHost().equalsIgnoreCase(URI.create(base).getHost());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private BufferedImage readDownloadedPhoto(String photoUrl,
+                                              Map<String, CompletableFuture<Path>> downloads,
+                                              AtomicInteger skippedPhotos) {
+        if (photoUrl == null || photoUrl.isBlank()) {
+            return null;
+        }
+        CompletableFuture<Path> future = downloads.get(photoUrl);
+        try {
+            Path file = future == null ? null : future.join();
+            BufferedImage photo = file == null ? null : ImageIO.read(file.toFile());
+            if (photo == null) {
+                skippedPhotos.incrementAndGet();
+            }
+            return photo;
+        } catch (Exception e) {
+            skippedPhotos.incrementAndGet();
+            return null;
+        }
+    }
+
+    private void deleteDirectory(Path directory) {
+        if (directory == null || !Files.exists(directory)) {
+            return;
+        }
+        try (var paths = Files.walk(directory)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                }
+            });
+        } catch (IOException ignored) {
         }
     }
 
@@ -475,13 +664,13 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         return new Font("PingFang SC", style, size);
     }
 
-    private String buildVerifyUrl(Event event, SignupFullInfoVO signup, String name, String roleLabel) {
+    private String buildVerifyUrl(Event event, Long signupId, String unitName, String name, String roleLabel) {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("eventId", event.getId());
             payload.put("eventName", event.getName());
-            payload.put("signupId", signup.getId());
-            payload.put("unitName", signup.getUnitName());
+            payload.put("signupId", signupId);
+            payload.put("unitName", unitName);
             payload.put("name", name);
             payload.put("role", roleLabel);
             String payloadPart = Base64.getUrlEncoder().withoutPadding()
@@ -491,6 +680,28 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             return base + "/badge-verify?token=" + URLEncoder.encode(token, StandardCharsets.UTF_8);
         } catch (Exception e) {
             throw new IllegalStateException("生成核验二维码失败", e);
+        }
+    }
+
+    private String contentHash(Event event, List<BadgePerson> people) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, event.getId(), event.getName(), event.getLocation(), event.getHost(),
+                    event.getDate(), event.getGameStart(), event.getGameEnd());
+            for (BadgePerson person : people) {
+                updateDigest(digest, person.role(), person.personKey(), person.name(), person.unitName(),
+                        person.groupText(), person.photoUrl(), person.verifyUrl());
+            }
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (Exception e) {
+            throw new IllegalStateException("计算名牌内容版本失败", e);
+        }
+    }
+
+    private void updateDigest(MessageDigest digest, Object... values) {
+        for (Object value : values) {
+            digest.update(String.valueOf(value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
         }
     }
 
@@ -590,15 +801,21 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     private record RoleStyle(String label, Color primary, Color accent) {
     }
 
-    private record BadgePerson(
-            String role,
-            String name,
-            String unitName,
-            String groupText,
-            String photoUrl,
-            Long signupId,
-            String personKey,
-            String verifyUrl
-    ) {
+    private static final class PersonAccumulator {
+        private final Long signupId;
+        private final String unitName;
+        private final String name;
+        private final String photoUrl;
+        private final LinkedHashSet<String> groups = new LinkedHashSet<>();
+
+        private PersonAccumulator(Long signupId, String unitName, String name, String photoUrl) {
+            this.signupId = signupId;
+            this.unitName = unitName;
+            this.name = name;
+            this.photoUrl = photoUrl;
+        }
+    }
+
+    public record ArchiveResult(int badgeCount, int skippedPhotoCount) {
     }
 }

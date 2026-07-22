@@ -1,5 +1,6 @@
 <script setup>
 import { computed, ref, onMounted } from 'vue'
+import { CalendarDays, MapPin } from '@lucide/vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
@@ -16,7 +17,7 @@ const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportSingleEvent } = useSignupExport()
 const { exportGeneratedOrderBook } = useOrderBook()
-const { exportBadges } = useBadgeExport()
+const { exportBadges, badgeExporting, badgeExportLabel } = useBadgeExport()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -698,14 +699,16 @@ onMounted(() => {
       </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
       <div class="admin-event-meta">
-        <span>◴ 开赛时间：{{ adminSelectedEvent.date }}</span>
-        <span>⌖ 赛事地址：{{ adminSelectedEvent.location }}</span>
+        <span><CalendarDays :size="17" />开赛时间：{{ adminSelectedEvent.date }}</span>
+        <span><MapPin :size="17" />赛事地址：{{ adminSelectedEvent.location }}</span>
       </div>
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
         <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
         <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
-        <button type="button" class="btn btn-outline" @click="exportCurrentEventBadges">导出全部名牌</button>
+        <button type="button" class="btn btn-outline" :disabled="badgeExporting" @click="exportCurrentEventBadges">
+          {{ badgeExportLabel }}
+        </button>
       </div>
     </section>
 
@@ -789,7 +792,7 @@ onMounted(() => {
       <div class="order-book-format-modal" role="dialog" aria-modal="true" aria-labelledby="order-book-format-title">
         <div class="order-book-format-header">
           <h2 id="order-book-format-title">导出秩序册</h2>
-          <button type="button" class="admin-close-btn" @click="closeOrderBookFormatModal">×</button>
+          <button type="button" class="admin-close-btn" @click="closeOrderBookFormatModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
         <div class="order-book-format-body">
           <button type="button" class="order-book-format-btn" @click="confirmExportOrderBook('docx')">
@@ -811,11 +814,12 @@ onMounted(() => {
       @saved="handleConfigSaved"
     />
 
+    <Transition name="admin-signup-modal-motion">
     <div v-if="showAdminSignupModal" class="admin-modal-overlay" @click.self="closeAdminSignup">
       <div class="admin-signup-modal">
         <div class="admin-modal-header">
           <h2>报名流程</h2>
-          <button type="button" class="admin-close-btn" @click="closeAdminSignup">×</button>
+          <button type="button" class="admin-close-btn" @click="closeAdminSignup"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
 
         <div class="admin-progress-steps">
@@ -846,6 +850,8 @@ onMounted(() => {
         </div>
 
         <div class="admin-modal-content">
+          <Transition name="admin-signup-step" mode="out-in">
+          <div :key="adminCurrentStep" class="admin-signup-step-frame">
           <div v-if="adminCurrentStep === 1" class="admin-step-content">
             <h3>选择单位</h3>
             <div class="admin-unit-list">
@@ -870,7 +876,7 @@ onMounted(() => {
                     <span class="admin-field-value">{{ unit.type }}</span>
                   </div>
                 </div>
-                <div class="admin-unit-check" v-if="adminSelectedUnit?.id === unit.id">✓</div>
+                <div class="admin-unit-check" v-if="adminSelectedUnit?.id === unit.id"><IconCheck :size="18" aria-hidden="true" /></div>
               </div>
             </div>
           </div>
@@ -1047,17 +1053,22 @@ onMounted(() => {
                 <div class="admin-athlete-info">
                   <div class="admin-athlete-name">{{ athlete.name }}</div>
                 </div>
-                <button type="button" class="admin-delete-btn" @click="deleteAdminRegisteredAthlete(athlete.id)">🗑 删除</button>
+                <button type="button" class="admin-delete-btn" @click="deleteAdminRegisteredAthlete(athlete.id)">
+                  <IconTrash :size="16" aria-hidden="true" />
+                  删除
+                </button>
               </div>
             </div>
           </div>
 
           <div v-if="adminCurrentStep === 5" class="admin-step-content admin-complete-step">
-            <div class="admin-complete-icon">✓</div>
+            <div class="admin-complete-icon"><IconCheck :size="18" aria-hidden="true" /></div>
             <h3>报名完成</h3>
             <p>您的报名信息已成功提交</p>
             <button type="button" class="admin-complete-btn" @click="closeAdminSignup">完成</button>
           </div>
+          </div>
+          </Transition>
         </div>
 
         <div v-if="adminCurrentStep < 5" class="admin-modal-footer">
@@ -1082,12 +1093,13 @@ onMounted(() => {
         </div>
       </div>
     </div>
+    </Transition>
 
     <div v-if="showAddMemberModal" class="admin-modal-overlay" @click.self="closeAddMemberModal">
       <div class="admin-signup-modal">
         <div class="admin-modal-header">
           <h2>添加{{ addMemberRole }}</h2>
-          <button type="button" class="admin-close-btn" @click="closeAddMemberModal">×</button>
+          <button type="button" class="admin-close-btn" @click="closeAddMemberModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
 
         <div class="admin-modal-content">
@@ -1119,7 +1131,7 @@ onMounted(() => {
       <div class="admin-signup-modal">
         <div class="admin-modal-header">
           <h2>选择运动员</h2>
-          <button type="button" class="admin-close-btn" @click="closeSelectAthleteModal">×</button>
+          <button type="button" class="admin-close-btn" @click="closeSelectAthleteModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
 
         <div class="admin-modal-content">
@@ -1201,7 +1213,7 @@ onMounted(() => {
 .admin-contest-toggle { flex: 1; border: none; background: #f8fafc; text-align: left; padding: 0.7rem 0.9rem; font-size: 1.2rem; font-weight: 650; color: #1f2937; display: flex; align-items: center; gap: 0.45rem; cursor: pointer; }
 .admin-delete-contest-btn { padding: 0.4rem 0.8rem; border: none; background: #ef4444; color: #fff; border-radius: 6px; font-size: 0.85rem; font-weight: 600; cursor: pointer; margin-right: 0.8rem; white-space: nowrap; }
 .admin-delete-contest-btn:hover { background: #dc2626; }
-.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform 0.2s ease; }
+.admin-triangle { display: inline-block; font-size: 0.9rem; line-height: 1; transform: rotate(0deg); transition: transform var(--duration-base) var(--ease-in-out); }
 .admin-triangle.closed { transform: rotate(-90deg); }
 .admin-contest-row { display: grid; grid-template-columns: var(--admin-contest-grid-template, 280px 1fr 1fr 80px); border-top: 1px solid rgba(148, 163, 184, 0.2); }
 .admin-contest-row:first-child { border-top: none; }
@@ -1242,7 +1254,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 1000;
+  z-index: var(--z-modal);
   padding: 1rem;
 }
 
@@ -1258,6 +1270,19 @@ onMounted(() => {
   flex-direction: column;
   overflow: hidden;
 }
+
+.admin-signup-modal-motion-enter-active { transition: opacity var(--duration-base) var(--ease-out); }
+.admin-signup-modal-motion-leave-active { transition: opacity var(--duration-fast) var(--ease-out); }
+.admin-signup-modal-motion-enter-active .admin-signup-modal { transition: transform var(--duration-panel) var(--ease-out), opacity var(--duration-base) var(--ease-out); }
+.admin-signup-modal-motion-leave-active .admin-signup-modal { transition: transform 180ms var(--ease-out), opacity var(--duration-fast) var(--ease-out); }
+.admin-signup-modal-motion-enter-from, .admin-signup-modal-motion-leave-to { opacity: 0; }
+.admin-signup-modal-motion-enter-from .admin-signup-modal, .admin-signup-modal-motion-leave-to .admin-signup-modal { opacity: 0; transform: translateY(12px) scale(.98); }
+
+.admin-signup-step-frame { min-height: 100%; }
+.admin-signup-step-enter-active { transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out); }
+.admin-signup-step-leave-active { transition: opacity 120ms var(--ease-out), transform 120ms var(--ease-out); }
+.admin-signup-step-enter-from { opacity: 0; transform: translateY(8px); }
+.admin-signup-step-leave-to { opacity: 0; transform: translateY(-4px); }
 
 .admin-modal-header {
   padding: 1.2rem 1.5rem;
@@ -1317,7 +1342,7 @@ onMounted(() => {
   background: #e5e7eb;
   color: #6b7280;
   border: 2px solid #d1d5db;
-  transition: all 0.3s ease;
+  transition: background-color var(--duration-base) ease, border-color var(--duration-base) ease, color var(--duration-base) ease;
 }
 
 .admin-step.active .admin-step-circle,
@@ -1378,7 +1403,7 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  transition: all 0.2s ease;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .admin-unit-item:hover {
@@ -1525,7 +1550,7 @@ onMounted(() => {
   color: #7c2d12;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 
 .admin-type-tab.active {
@@ -1716,6 +1741,12 @@ onMounted(() => {
   display: grid;
   place-items: center;
   margin: 0 auto 1.5rem;
+  animation: admin-completion-mark 240ms var(--ease-out) both;
+}
+
+@keyframes admin-completion-mark {
+  from { opacity: 0; transform: scale(.95); }
+  to { opacity: 1; transform: scale(1); }
 }
 
 .admin-complete-step h3 {
@@ -1754,7 +1785,7 @@ onMounted(() => {
   font-weight: 600;
   font-size: 1rem;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: transform var(--duration-press) var(--ease-out), background-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
 }
 
 .admin-nav-btn.prev-btn {
@@ -1767,9 +1798,8 @@ onMounted(() => {
   color: #fff;
 }
 
-.admin-nav-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+@media (hover: hover) and (pointer: fine) {
+  .admin-nav-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15); }
 }
 
 .admin-spacer {
@@ -1991,4 +2021,17 @@ onMounted(() => {
     margin-left: 0.9rem;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-signup-modal-motion-enter-active, .admin-signup-modal-motion-leave-active,
+  .admin-signup-modal-motion-enter-active .admin-signup-modal, .admin-signup-modal-motion-leave-active .admin-signup-modal,
+  .admin-signup-step-enter-active, .admin-signup-step-leave-active { transition: opacity 120ms var(--ease-out); }
+  .admin-signup-modal-motion-enter-from .admin-signup-modal, .admin-signup-modal-motion-leave-to .admin-signup-modal,
+  .admin-signup-step-enter-from, .admin-signup-step-leave-to { transform: none; }
+  .admin-triangle { transition: none; }
+  .admin-nav-btn:hover { transform: none; box-shadow: none; }
+  .admin-complete-icon { animation: admin-completion-mark-reduced var(--duration-base) var(--ease-out) both; }
+}
+
+@keyframes admin-completion-mark-reduced { from { opacity: 0; } to { opacity: 1; } }
 </style>

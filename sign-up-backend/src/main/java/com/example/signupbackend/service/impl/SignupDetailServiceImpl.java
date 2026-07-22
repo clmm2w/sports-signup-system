@@ -4,8 +4,12 @@ import com.example.signupbackend.entity.Athlete;
 import com.example.signupbackend.entity.ContestGroup;
 import com.example.signupbackend.entity.ContestGroupItem;
 import com.example.signupbackend.entity.ParticipantMemberInfo;
+import com.example.signupbackend.entity.ParticipantMemberRow;
 import com.example.signupbackend.entity.Signup;
 import com.example.signupbackend.entity.SignupDetail;
+import com.example.signupbackend.entity.SignupDetailPageResult;
+import com.example.signupbackend.entity.SignupDetailStats;
+import com.example.signupbackend.entity.SignupDetailVO;
 import com.example.signupbackend.entity.SignupParticipant;
 import com.example.signupbackend.mapper.AthleteMapper;
 import com.example.signupbackend.mapper.ContestGroupItemMapper;
@@ -21,6 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Collections;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,6 +65,92 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     @Override
     public List<SignupDetail> findAll() {
         return attachMembers(signupDetailMapper.findAll());
+    }
+
+    @Override
+    public List<SignupDetailVO> findFullList() {
+        List<SignupDetailVO> details = signupDetailMapper.findFullList();
+        if (details == null || details.isEmpty()) {
+            return List.of();
+        }
+        decorateRows(details, signupDetailMapper.findAllParticipantMemberRows());
+        return details;
+    }
+
+    @Override
+    public SignupDetailPageResult findPage(Long eventId, String unitName, Long contestId, String gender,
+                                           int page, int size, Long organizerId) {
+        String normalizedUnitName = normalizeOptionalText(unitName);
+        String normalizedGender = normalizeOptionalText(gender);
+        int offset = (page - 1) * size;
+
+        List<SignupDetailVO> items = signupDetailMapper.findPage(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId, offset, size);
+        if (items == null) {
+            items = new ArrayList<>();
+        }
+
+        List<Long> participantIds = items.stream()
+                .map(SignupDetailVO::getParticipantId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        decorateRows(items, loadParticipantMemberRows(participantIds));
+
+        long total = signupDetailMapper.countPage(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+        SignupDetailStats stats = signupDetailMapper.findStats(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+        if (stats == null) {
+            stats = new SignupDetailStats();
+        }
+        stats.setAthleteCount(signupDetailMapper.countDistinctAthletes(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId));
+
+        SignupDetailPageResult result = new SignupDetailPageResult();
+        result.setItems(items);
+        result.setTotal(total);
+        result.setPage(page);
+        result.setSize(size);
+        result.setPages(total == 0 ? 0 : (int) ((total + size - 1) / size));
+        result.setStats(stats);
+        return result;
+    }
+
+    @Override
+    public SignupDetailPageResult findGroupedList(Long eventId, String unitName, Long contestId, String gender,
+                                                  Long organizerId) {
+        String normalizedUnitName = normalizeOptionalText(unitName);
+        String normalizedGender = normalizeOptionalText(gender);
+        List<SignupDetailVO> items = signupDetailMapper.findGroupedList(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+        if (items == null) {
+            items = new ArrayList<>();
+        }
+
+        List<Long> participantIds = items.stream()
+                .map(SignupDetailVO::getParticipantId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        decorateRows(items, loadParticipantMemberRows(participantIds));
+
+        SignupDetailStats stats = signupDetailMapper.findStats(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+        if (stats == null) {
+            stats = new SignupDetailStats();
+        }
+        stats.setAthleteCount(signupDetailMapper.countDistinctAthletes(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId));
+
+        SignupDetailPageResult result = new SignupDetailPageResult();
+        result.setItems(items);
+        result.setTotal(items.size());
+        result.setPage(1);
+        result.setSize(items.size());
+        result.setPages(items.isEmpty() ? 0 : 1);
+        result.setStats(stats);
+        return result;
     }
 
     @Override
@@ -255,5 +348,110 @@ public class SignupDetailServiceImpl implements SignupDetailService {
             }
         }
         return detail;
+    }
+
+    private String calculateLevelRange(String item, String gender, String maleItems, String femaleItems) {
+        if (item == null || item.isEmpty()) {
+            return "无级别";
+        }
+
+        String items = "男".equals(gender) ? maleItems : femaleItems;
+        if (items == null || items.isEmpty()) {
+            return item;
+        }
+
+        String cleanItem = item.replace("KG", "").trim();
+        try {
+            int weight = Integer.parseInt(cleanItem);
+            for (String level : items.split(",")) {
+                if (!level.contains("-")) {
+                    continue;
+                }
+                String[] range = level.split("-");
+                if (range.length != 2) {
+                    continue;
+                }
+                try {
+                    int min = Integer.parseInt(range[0].replace("KG", "").trim());
+                    int max = Integer.parseInt(range[1].replace("KG", "").trim());
+                    if (weight >= min && weight <= max) {
+                        return level;
+                    }
+                } catch (NumberFormatException ignored) {
+                    // Continue checking configured levels.
+                }
+            }
+        } catch (NumberFormatException ignored) {
+            // Non-numeric items are already display-ready.
+        }
+        return item;
+    }
+
+    private String firstNonBlank(String first, String second) {
+        return first != null && !first.isBlank() ? first : second;
+    }
+
+    private String getMemberNames(List<ParticipantMemberInfo> members) {
+        return members.stream()
+                .map(ParticipantMemberInfo::getName)
+                .filter(name -> name != null && !name.isBlank())
+                .collect(Collectors.joining("、"));
+    }
+
+    private String getSignupTypeLabel(String signupType) {
+        if ("team".equals(signupType)) return "团队";
+        if ("mixed".equals(signupType)) return "混双";
+        return "个人";
+    }
+
+    private String normalizeOptionalText(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
+    }
+
+    private List<ParticipantMemberRow> loadParticipantMemberRows(List<Long> participantIds) {
+        if (participantIds == null || participantIds.isEmpty()) {
+            return List.of();
+        }
+        List<ParticipantMemberRow> rows = new ArrayList<>();
+        int batchSize = 500;
+        for (int start = 0; start < participantIds.size(); start += batchSize) {
+            int end = Math.min(start + batchSize, participantIds.size());
+            List<ParticipantMemberRow> batchRows = signupDetailMapper.findParticipantMemberRows(
+                    participantIds.subList(start, end));
+            if (batchRows != null) {
+                rows.addAll(batchRows);
+            }
+        }
+        return rows;
+    }
+
+    private void decorateRows(List<SignupDetailVO> details, List<ParticipantMemberRow> memberRows) {
+        Map<Long, List<ParticipantMemberInfo>> membersByParticipant = new HashMap<>();
+        if (memberRows != null) {
+            for (ParticipantMemberRow row : memberRows) {
+                if (row.getParticipantId() == null) {
+                    continue;
+                }
+                membersByParticipant.computeIfAbsent(row.getParticipantId(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+
+        for (SignupDetailVO detail : details) {
+            List<ParticipantMemberInfo> members = detail.getParticipantId() == null
+                    ? List.of()
+                    : membersByParticipant.getOrDefault(detail.getParticipantId(), Collections.emptyList());
+            detail.setMembers(members);
+            if (detail.getAthleteName() == null || detail.getAthleteName().isBlank()) {
+                detail.setAthleteName(firstNonBlank(detail.getParticipantName(), getMemberNames(members)));
+            }
+            if (detail.getAthleteGender() == null || detail.getAthleteGender().isBlank()) {
+                detail.setAthleteGender(getSignupTypeLabel(detail.getSignupType()));
+            }
+            detail.setLevelRange(calculateLevelRange(
+                    detail.getItem(), detail.getAthleteGender(), detail.getMaleItems(), detail.getFemaleItems()));
+        }
     }
 }

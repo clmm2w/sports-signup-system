@@ -2,7 +2,7 @@ import axios from 'axios'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
-  timeout: 10000
+  timeout: 30000
 })
 
 let unauthorizedRedirecting = false
@@ -80,8 +80,11 @@ api.interceptors.response.use(
       switch (status) {
         case 401:
           errorMessage = '未授权，请重新登录'
-          redirectToLoginAfterUnauthorized(errorMessage)
-          return new Promise(() => {})
+          if (shouldRedirectOnUnauthorized(error.config)) {
+            redirectToLoginAfterUnauthorized(errorMessage)
+            return new Promise(() => {})
+          }
+          break
         case 403:
           errorMessage = '权限不足，无法访问'
           break
@@ -174,19 +177,28 @@ export const signupApi = {
   approveBatch: (ids) => api.put('/signup/approve-batch', ids),
   rejectBatch: (ids) => api.put('/signup/reject-batch', ids),
   audit: (id, status) => api.put(`/signup/audit/${id}`, { status }),
-  getFullInfoByEventId: (eventId) => api.get(`/signup/full-info/${eventId}`)
+  getFullInfoByEventId: (eventId) => api.get(`/signup/full-info/${eventId}`),
+  exportRoster: (signupId) => api.get(`/signup/${signupId}/roster/export`, {
+    responseType: 'blob'
+  })
 }
 
 export const badgeApi = {
   exportBadges: (data) => api.post('/badges/export', data, {
     responseType: 'blob'
   }),
+  createExport: (data) => api.post('/badges/exports', data),
+  getExport: (taskId) => api.get(`/badges/exports/${taskId}`),
+  getExports: (eventId) => api.get('/badges/exports', { params: { eventId } }),
+  getDownloadUrl: (taskId) => api.get(`/badges/exports/${taskId}/download-url`),
   verify: (token) => api.get('/badges/verify', { params: { token } })
 }
 
 export const signupDetailApi = {
   getList: () => api.get('/signup-detail/list'),
   getFullList: () => api.get('/signup-detail/full-list'),
+  getPage: (params) => api.get('/signup-detail/page', { params }),
+  getGroupedList: (params) => api.get('/signup-detail/grouped-list', { params }),
   getDetail: (id) => api.get(`/signup-detail/detail/${id}`),
   getBySignupId: (signupId) => api.get('/signup-detail/list', { params: { signupId } }),
   create: (data) => api.post('/signup-detail/create', data),
@@ -244,7 +256,11 @@ export const eventUnitParticipationApi = {
   confirm: (data) => api.post('/event-unit-participation/confirm', data),
   cancel: (id) => api.put(`/event-unit-participation/${id}/cancel`),
   getMyUnit: () => api.get('/event-unit-participation/my-unit'),
-  getByEvent: (eventId) => api.get(`/event-unit-participation/event/${eventId}`)
+  getByEvent: (eventId) => api.get(`/event-unit-participation/event/${eventId}`),
+  exportIncompleteSignupUnits: (eventId) => api.get(
+    `/event-unit-participation/event/${eventId}/incomplete-signup/export`,
+    { responseType: 'blob' }
+  )
 }
 
 export const athleteApi = {

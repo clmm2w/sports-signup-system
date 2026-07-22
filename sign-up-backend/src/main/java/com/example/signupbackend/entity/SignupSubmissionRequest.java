@@ -11,6 +11,7 @@ public class SignupSubmissionRequest {
     private Long userId;
     private List<Long> coachIds;
     private List<Item> items;
+    private Boolean existingDetailsLoaded;
 
     @Data
     public static class Item {

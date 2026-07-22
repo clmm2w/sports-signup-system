@@ -1,8 +1,18 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
+import CountryCombobox from '../../../components/CountryCombobox.vue'
 import { useToast } from '../../../composables/useToast'
 import { athleteApi, unitApi, fileApi } from '../../../utils/api'
-import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../../utils/idCard'
+import { getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../../utils/idCard'
+import {
+  IDENTITY_TYPES,
+  getFixedIssuingCountry,
+  getIdentityDocumentError,
+  identityTypeOptions,
+  inferIdentityType,
+  isMainlandIdentity,
+  normalizeIdentityNumber,
+} from '../../../utils/identityDocument'
 import { loadXlsx } from '../../../utils/xlsxLoader'
 
 const { showToast } = useToast()
@@ -25,6 +35,8 @@ const athleteModalMode = ref('add')
 const athleteForm = reactive({
   id: '',
   name: '',
+  identityType: IDENTITY_TYPES.MAINLAND_ID_CARD,
+  issuingCountry: 'CN',
   gender: '',
   idNumber: '',
   unitId: '',
@@ -32,6 +44,10 @@ const athleteForm = reactive({
   birthdate: '',
   photoUrl: ''
 })
+const athleteIdentityAutoDetected = computed(() => isMainlandIdentity(athleteForm.identityType) && Boolean(getIdCardGender(athleteForm.idNumber)))
+const athleteIdNumberPlaceholder = computed(() => athleteForm.identityType === IDENTITY_TYPES.PASSPORT
+  ? '请输入护照号码'
+  : '请输入所选类型的证件号码')
 
 onMounted(async () => {
   await loadUnits()
@@ -66,6 +82,8 @@ async function loadAthletesFromBackend() {
       id: athlete.id.toString(),
       name: athlete.name,
       gender: athlete.gender,
+      identityType: athlete.identityType || inferIdentityType(athlete.idCard),
+      issuingCountry: athlete.issuingCountry || '',
       idNumber: athlete.idCard || '',
       unitId: athlete.unitId,
       unit: unitMap.get(athlete.unitId) || '未知单位',
@@ -152,6 +170,8 @@ function addAthlete() {
   athleteModalMode.value = 'add'
   athleteForm.id = ''
   athleteForm.name = ''
+  athleteForm.identityType = IDENTITY_TYPES.MAINLAND_ID_CARD
+  athleteForm.issuingCountry = 'CN'
   athleteForm.gender = ''
   athleteForm.idNumber = ''
   athleteForm.unitId = ''
@@ -325,14 +345,20 @@ function importAthletes() {
 }
 
 function editAthlete(item) {
+  const identityType = item.identityType || inferIdentityType(item.idNumber)
+  const idNumber = normalizeIdentityNumber(identityType, item.idNumber)
+  const idGender = isMainlandIdentity(identityType) ? getIdCardGender(idNumber) : ''
+  const idBirthdate = isMainlandIdentity(identityType) ? getIdCardBirthdate(idNumber) : ''
   athleteModalMode.value = 'edit'
   athleteForm.id = item.id
   athleteForm.name = item.name || ''
-  athleteForm.gender = item.gender || ''
-  athleteForm.idNumber = item.idNumber || ''
+  athleteForm.identityType = identityType
+  athleteForm.issuingCountry = item.issuingCountry || getFixedIssuingCountry(identityType)
+  athleteForm.gender = idGender || item.gender || ''
+  athleteForm.idNumber = idNumber
   athleteForm.unitId = item.unitId || ''
   athleteForm.phone = item.phone || ''
-  athleteForm.birthdate = item.birthdate || ''
+  athleteForm.birthdate = idBirthdate || item.birthdate || ''
   athleteForm.photoUrl = item.photoUrl || ''
   showAthleteModal.value = true
 }
@@ -341,21 +367,40 @@ function closeAthleteModal() {
   showAthleteModal.value = false
 }
 
+function handleAthleteIdCardInput(event) {
+  const idCard = normalizeIdentityNumber(athleteForm.identityType, event.target.value)
+  athleteForm.idNumber = idCard
+  if (!isMainlandIdentity(athleteForm.identityType)) return
+  const gender = getIdCardGender(idCard)
+  const birthdate = getIdCardBirthdate(idCard)
+  if (gender) {
+    athleteForm.gender = gender
+    athleteForm.birthdate = birthdate
+  }
+}
+
+function handleAthleteIdentityTypeChange() {
+  athleteForm.idNumber = ''
+  athleteForm.issuingCountry = getFixedIssuingCountry(athleteForm.identityType)
+  athleteForm.gender = ''
+  athleteForm.birthdate = ''
+}
+
 async function saveAthleteDetail() {
   if (!athleteForm.name.trim() || !athleteForm.gender || !athleteForm.idNumber.trim() || !athleteForm.unitId) {
     showToast('请完整填写必填项', 'error')
     return
   }
-  const idCard = normalizeIdCard(athleteForm.idNumber)
-  const idCardError = getIdCardError(idCard)
+  const idCard = normalizeIdentityNumber(athleteForm.identityType, athleteForm.idNumber)
+  const idCardError = getIdentityDocumentError(athleteForm.identityType, athleteForm.issuingCountry, idCard)
   if (idCardError) {
     showToast(idCardError, 'error')
     return
   }
-  const idBirthdate = getIdCardBirthdate(idCard)
+  const idBirthdate = isMainlandIdentity(athleteForm.identityType) ? getIdCardBirthdate(idCard) : ''
   const birthdate = athleteForm.birthdate || idBirthdate
   if (athleteForm.birthdate && idBirthdate && athleteForm.birthdate !== idBirthdate) {
-    showToast('出生日期与身份证号不一致', 'error')
+    showToast('出生日期与证件号不一致', 'error')
     return
   }
   if (!birthdate) {
@@ -369,6 +414,8 @@ async function saveAthleteDetail() {
       const data = {
         name: athleteForm.name.trim(),
         gender: athleteForm.gender,
+        identityType: athleteForm.identityType,
+        issuingCountry: athleteForm.issuingCountry || getFixedIssuingCountry(athleteForm.identityType),
         idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
@@ -382,6 +429,8 @@ async function saveAthleteDetail() {
         id: parseInt(athleteForm.id),
         name: athleteForm.name.trim(),
         gender: athleteForm.gender,
+        identityType: athleteForm.identityType,
+        issuingCountry: athleteForm.issuingCountry || getFixedIssuingCountry(athleteForm.identityType),
         idCard,
         unitId: parseInt(athleteForm.unitId),
         phone: athleteForm.phone.trim(),
@@ -480,7 +529,7 @@ async function deleteAthlete(id, name) {
               <th>运动员名称</th>
               <th>所属单位</th>
               <th>性别</th>
-              <th>身份证号</th>
+              <th>证件号</th>
               <th>联系方式</th>
               <th>操作</th>
             </tr>
@@ -521,7 +570,7 @@ async function deleteAthlete(id, name) {
       <section class="athlete-modal">
         <header class="athlete-modal-head">
           <h3>运动员管理_操作页</h3>
-          <button type="button" class="modal-close" @click="closeAthleteModal">×</button>
+          <button type="button" class="modal-close" @click="closeAthleteModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="athlete-photo-row">
@@ -542,13 +591,25 @@ async function deleteAthlete(id, name) {
           <label><span class="required">运动员名称</span><input v-model="athleteForm.name" type="text" /></label>
           <label>
             <span class="required">性别</span>
-            <select v-model="athleteForm.gender">
+            <select v-model="athleteForm.gender" :disabled="athleteIdentityAutoDetected">
               <option value="">请选择</option>
               <option value="男">男</option>
               <option value="女">女</option>
             </select>
+            <small v-if="athleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
           </label>
-          <label><span class="required">身份证号</span><input v-model="athleteForm.idNumber" type="text" /></label>
+          <label>
+            <span class="required">证件类型</span>
+            <select v-model="athleteForm.identityType" data-testid="athlete-identity-type" @change="handleAthleteIdentityTypeChange">
+              <option v-for="option in identityTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
+          </label>
+          <label><span class="required">证件号</span><input :value="athleteForm.idNumber" type="text" :placeholder="athleteIdNumberPlaceholder" @input="handleAthleteIdCardInput" /></label>
+          <label v-if="athleteForm.identityType === IDENTITY_TYPES.PASSPORT" class="country-field">
+            <span class="required">签发国家或地区</span>
+            <CountryCombobox v-model="athleteForm.issuingCountry" />
+            <small class="field-hint">可输入中文、英文、常用别名或两位代码搜索</small>
+          </label>
           <label>
             <span class="required">单位名称</span>
             <select v-model="athleteForm.unitId">
@@ -557,7 +618,11 @@ async function deleteAthlete(id, name) {
             </select>
           </label>
           <label><span>手机号</span><input v-model="athleteForm.phone" type="text" /></label>
-          <label><span>出生日期</span><input v-model="athleteForm.birthdate" type="date" /></label>
+          <label>
+            <span>出生日期</span>
+            <input v-model="athleteForm.birthdate" type="date" :disabled="athleteIdentityAutoDetected" />
+            <small v-if="athleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
+          </label>
         </div>
 
         <div class="modal-actions">
@@ -609,7 +674,7 @@ async function deleteAthlete(id, name) {
 .btn-danger { background: #dc2626; }
 .btn-green { background: #16a34a; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .athlete-modal { width: min(920px, 100%); display: flex; flex-direction: column; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
 .athlete-modal-head { height: 56px; padding: 0 1.2rem; border-bottom: 1px solid #e5e7eb; display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; }
 .athlete-modal-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }
@@ -622,6 +687,8 @@ async function deleteAthlete(id, name) {
 .athlete-form-grid label { display: grid; gap: 0.35rem; }
 .athlete-form-grid span { color: #111827; font-size: 0.95rem; font-weight: 500; }
 .athlete-form-grid input, .athlete-form-grid select { height: 44px; border-radius: 6px; border: 1px solid #d1d5db; padding: 0 0.75rem; background: #fff; font-size: 1rem; }
+.athlete-form-grid :is(input, select):disabled { color: #64748b; background: #f1f5f9; cursor: not-allowed; opacity: 1; }
+.field-hint { color: #64748b; font-size: 0.78rem; font-weight: 400; line-height: 1.35; }
 .required::before { content: '*'; color: #dc2626; margin-right: 4px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; padding: 0.8rem 1.2rem 1.2rem; flex-shrink: 0; }
 .modal-actions .btn { min-width: 96px; height: 44px; border-radius: 4px; }

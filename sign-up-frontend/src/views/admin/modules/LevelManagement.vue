@@ -384,7 +384,7 @@ async function deleteLevel(id, name) {
       <section class="op-modal">
         <header class="op-head">
           <h3>级别管理_操作页</h3>
-          <button type="button" class="modal-close" @click="closeLevelModal">×</button>
+          <button type="button" class="modal-close" @click="closeLevelModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="op-body">
@@ -457,7 +457,7 @@ async function deleteLevel(id, name) {
 .btn-muted { background: #64748b; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
 
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .op-modal { width: min(900px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
 .op-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .op-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }

@@ -10,6 +10,8 @@ public class Athlete {
     private Long id;
     private Long unitId;
     private String name;
+    private String identityType;
+    private String issuingCountry;
     private String idCard;
     private String phone;
     private String gender;

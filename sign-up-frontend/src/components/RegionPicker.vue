@@ -169,7 +169,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 42px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 106, 0, 0.24);
+  border: 1px solid rgba(33, 102, 243, 0.24);
   padding: 0.55rem 0.75rem;
   background: #fff;
   color: #374151;
@@ -188,7 +188,7 @@ onBeforeUnmount(() => {
 
 .arrow {
   font-size: 0.9rem;
-  transition: transform 0.2s ease;
+  transition: transform var(--duration-base) var(--ease-in-out);
 }
 
 .arrow.up {
@@ -197,7 +197,7 @@ onBeforeUnmount(() => {
 
 .picker-panel {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--z-popover);
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
@@ -244,4 +244,6 @@ onBeforeUnmount(() => {
   color: #1d4ed8;
   font-weight: 600;
 }
+
+@media (prefers-reduced-motion: reduce) { .arrow { transition: none; } }
 </style>

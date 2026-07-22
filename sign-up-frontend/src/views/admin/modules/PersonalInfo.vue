@@ -1,5 +1,6 @@
 <script setup>
 import { reactive, ref } from 'vue'
+import { Badge, Phone, UserRound } from '@lucide/vue'
 import { useAuth } from '../../../composables/useAuth'
 import { useToast } from '../../../composables/useToast'
 import { fileApi } from '../../../utils/api'
@@ -154,9 +155,9 @@ async function savePassword() {
         />
       </div>
       <div class="info-content" v-if="!editProfile">
-        <p>👤 {{ currentUser?.nickname || '-' }}</p>
-        <p>📞 {{ currentUser?.phone || '-' }}</p>
-        <p>🪪 {{ currentUser?.username || '-' }}</p>
+        <p><UserRound :size="18" />{{ currentUser?.nickname || '-' }}</p>
+        <p><Phone :size="18" />{{ currentUser?.phone || '-' }}</p>
+        <p><Badge :size="18" />{{ currentUser?.username || '-' }}</p>
       </div>
       <div class="edit-form" v-else>
         <label><span>姓名</span><input v-model="profileForm.nickname" type="text" /></label>
@@ -209,7 +210,7 @@ async function savePassword() {
 .btn-primary { background: #2563eb; }
 .btn-warn { background: #f59e0b; }
 .btn-muted { background: #64748b; }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .password-modal { width: min(460px, 100%); padding: 1.15rem; display: grid; gap: 0.72rem; background: rgba(255, 255, 255, 0.95); border: 1px solid rgba(148, 163, 184, 0.26); border-radius: 14px; }
 .password-modal h3 { font-size: 1.18rem; font-weight: 700; margin: 0; }
 .password-modal label { display: grid; gap: 0.34rem; }

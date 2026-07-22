@@ -7,11 +7,16 @@ import com.example.signupbackend.entity.SignupFullInfoVO;
 import com.example.signupbackend.entity.SignupSubmissionRequest;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.SignupService;
+import com.example.signupbackend.service.SignupRosterExportService;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.utils.JwtUtils;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,12 +24,20 @@ import io.jsonwebtoken.Claims;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/signup")
 public class SignupController {
+    private static final Set<String> ROSTER_EXPORTABLE_STATUSES = Set.of("pending", "approved", "rejected");
+
     @Autowired
     private SignupService signupService;
+
+    @Autowired
+    private SignupRosterExportService signupRosterExportService;
 
     @Autowired
     private EventService eventService;
@@ -239,6 +252,41 @@ public class SignupController {
         signupService.updateStatus(id, status);
         return Response.success("审核成功");
     }
+
+    @GetMapping("/{signupId}/roster/export")
+    public ResponseEntity<byte[]> exportSignupRoster(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable Long signupId) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            return rosterError(HttpStatus.UNAUTHORIZED, "请先登录");
+        }
+
+        Signup signup = signupService.getSignupById(signupId);
+        if (signup == null) {
+            return rosterError(HttpStatus.NOT_FOUND, "报名记录不存在");
+        }
+        if (!isUnitAdmin(currentUser) || !Objects.equals(currentUser.getUnitId(), signup.getUnitId())) {
+            return rosterError(HttpStatus.FORBIDDEN, "无权导出该报名名单");
+        }
+        if (!ROSTER_EXPORTABLE_STATUSES.contains(signup.getStatus())) {
+            return rosterError(HttpStatus.CONFLICT, "当前报名状态不可导出名单");
+        }
+
+        try {
+            SignupRosterExportService.ExportFile file = signupRosterExportService.generateRoster(signupId);
+            String encodedFileName = URLEncoder.encode(file.filename(), StandardCharsets.UTF_8).replace("+", "%20");
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_TYPE, file.contentType())
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .body(file.content());
+        } catch (IllegalArgumentException e) {
+            return rosterError(HttpStatus.NOT_FOUND, e.getMessage());
+        } catch (Exception e) {
+            return rosterError(HttpStatus.INTERNAL_SERVER_ERROR, "生成报名名单失败：" + e.getMessage());
+        }
+    }
     
     @GetMapping("/full-info/{eventId}")
     public Response<List<SignupFullInfoVO>> getFullInfosByEventId(@RequestHeader(value = "Authorization", required = false) String token,
@@ -297,6 +345,12 @@ public class SignupController {
             System.out.println("Failed to parse token: " + e.getMessage());
             return null;
         }
+    }
+
+    private ResponseEntity<byte[]> rosterError(HttpStatus status, String message) {
+        return ResponseEntity.status(status)
+                .contentType(MediaType.parseMediaType("text/plain;charset=UTF-8"))
+                .body(message.getBytes(StandardCharsets.UTF_8));
     }
 
     private boolean isBackoffice(User user) {

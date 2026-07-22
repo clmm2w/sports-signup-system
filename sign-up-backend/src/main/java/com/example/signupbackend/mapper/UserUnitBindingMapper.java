@@ -27,6 +27,9 @@ public interface UserUnitBindingMapper {
     @Select(SELECT_WITH_JOIN + "WHERE b.user_id = #{userId} AND b.athlete_id = #{athleteId} AND b.status = 'active' ORDER BY b.id DESC LIMIT 1")
     UserUnitBinding findActiveByUserIdAndAthleteId(@Param("userId") Long userId, @Param("athleteId") Long athleteId);
 
+    @Select(SELECT_WITH_JOIN + "WHERE b.athlete_id = #{athleteId} AND b.status = 'active' ORDER BY b.updated_at DESC, b.id DESC LIMIT 1")
+    UserUnitBinding findActiveByAthleteId(Long athleteId);
+
     @Insert("INSERT INTO user_unit_binding (user_id, unit_id, athlete_id, status, source_request_id, source_type, reviewer_id, reviewed_at, created_at, updated_at) " +
             "VALUES (#{userId}, #{unitId}, #{athleteId}, #{status}, #{sourceRequestId}, #{sourceType}, #{reviewerId}, #{reviewedAt}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
@@ -43,4 +46,7 @@ public interface UserUnitBindingMapper {
 
     @Update("UPDATE user_unit_binding SET athlete_id = #{athleteId}, source_type = #{sourceType}, updated_at = NOW() WHERE id = #{id}")
     void updateAthleteId(@Param("id") Long id, @Param("athleteId") Long athleteId, @Param("sourceType") String sourceType);
+
+    @Update("UPDATE user_unit_binding SET unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
+    void updateUnitId(@Param("id") Long id, @Param("unitId") Long unitId);
 }

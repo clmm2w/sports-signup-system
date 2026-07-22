@@ -19,6 +19,10 @@ public interface UnitMapper {
     @Select("SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE id = #{id}")
     Unit findById(Long id);
 
+    @Select("<script>SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit " +
+            "WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<Unit> findByIds(@Param("ids") List<Long> ids);
+
     @Select("SELECT id, name, area, type, contact_person, contact_phone, address, logo_url, created_at, updated_at FROM unit WHERE name = #{name} LIMIT 1")
     Unit findByName(String name);
 

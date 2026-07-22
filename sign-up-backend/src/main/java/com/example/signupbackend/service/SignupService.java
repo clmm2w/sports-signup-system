@@ -35,5 +35,6 @@ public interface SignupService {
     void rejectBatch(List<Long> ids);
     
     List<SignupFullInfoVO> getFullInfosByEventId(Long eventId);
+    SignupFullInfoVO getFullInfoBySignupId(Long signupId);
     List<SignupBriefInfoVO> getBriefInfosByEventId(Long eventId);
 }

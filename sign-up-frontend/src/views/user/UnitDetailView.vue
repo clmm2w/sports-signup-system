@@ -1,15 +1,27 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Building2, Plus } from '@lucide/vue'
+import CountryCombobox from '../../components/CountryCombobox.vue'
 import RegionPicker from '../../components/RegionPicker.vue'
 import SignupDetailModal from '../../components/SignupDetailModal.vue'
 import { useAuth } from '../../composables/useAuth'
 import { useBadgeExport } from '../../composables/useBadgeExport'
+import { canExportSignupRoster, useSignupRosterExport } from '../../composables/useSignupRosterExport'
 import { useToast } from '../../composables/useToast'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { athleteApi, coachApi, signupApi, signupDetailApi, signupCoachApi, eventApi, contestApi, contestGroupApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi, fileApi, unitApi } from '../../utils/api'
 import { parseUserAthleteImportWorkbook } from '../../utils/athleteImport'
-import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
+import { getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../utils/idCard'
+import {
+  IDENTITY_TYPES,
+  getFixedIssuingCountry,
+  getIdentityDocumentError,
+  identityTypeOptions,
+  inferIdentityType,
+  isMainlandIdentity,
+  normalizeIdentityNumber,
+} from '../../utils/identityDocument'
 import { loadXlsx } from '../../utils/xlsxLoader'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
 
@@ -17,6 +29,7 @@ const route = useRoute()
 const router = useRouter()
 const { currentUser, updateUnit, clearLocalUnit } = useAuth()
 const { exportBadges } = useBadgeExport()
+const { isExportingRoster, exportSignupRoster } = useSignupRosterExport()
 const { showToast } = useToast()
 
 const activeTab = ref('athlete')
@@ -44,6 +57,8 @@ const unitForm = reactive({
 const athleteForm = reactive({
   id: '',
   name: '',
+  identityType: IDENTITY_TYPES.MAINLAND_ID_CARD,
+  issuingCountry: 'CN',
   gender: '男',
   birthDate: '',
   idNumber: '',
@@ -217,6 +232,8 @@ async function loadAthletes() {
       name: item.name,
       gender: item.gender,
       birthDate: item.birthdate ? item.birthdate.split('T')[0] : '',
+      identityType: item.identityType || inferIdentityType(item.idCard),
+      issuingCountry: item.issuingCountry || '',
       idNumber: item.idCard,
       phone: item.phone || '',
       photoUrl: item.photoUrl || ''
@@ -573,6 +590,15 @@ async function exportCurrentSignupBadges() {
   await exportSignupBadges(currentSignup.value)
 }
 
+async function exportRoster(item) {
+  await exportSignupRoster(item, showToast)
+}
+
+async function exportCurrentSignupRoster() {
+  if (!currentSignup.value) return
+  await exportRoster(currentSignup.value)
+}
+
 onMounted(async () => {
   const validUnit = await ensureCurrentUnitValid()
   if (!validUnit) return
@@ -713,10 +739,13 @@ function openAthleteModal(mode, item = null) {
   athleteMode.value = mode
 
   if (mode === 'edit' && item) {
-    const idNumber = normalizeIdCard(item.idNumber)
+    const identityType = item.identityType || inferIdentityType(item.idNumber)
+    const idNumber = normalizeIdentityNumber(identityType, item.idNumber)
     athleteForm.id = item.id
     athleteForm.name = item.name
-    athleteForm.gender = item.gender
+    athleteForm.identityType = identityType
+    athleteForm.issuingCountry = item.issuingCountry || getFixedIssuingCountry(identityType)
+    athleteForm.gender = getIdCardGender(idNumber) || item.gender
     athleteForm.birthDate = getIdCardBirthdate(idNumber) || item.birthDate
     athleteForm.idNumber = idNumber
     athleteForm.phone = item.phone || ''
@@ -724,6 +753,8 @@ function openAthleteModal(mode, item = null) {
   } else {
     athleteForm.id = ''
     athleteForm.name = ''
+    athleteForm.identityType = IDENTITY_TYPES.MAINLAND_ID_CARD
+    athleteForm.issuingCountry = 'CN'
     athleteForm.gender = '男'
     athleteForm.birthDate = ''
     athleteForm.idNumber = ''
@@ -735,22 +766,38 @@ function openAthleteModal(mode, item = null) {
 }
 
 const athleteBirthDateHint = computed(() => {
-  const idNumber = normalizeIdCard(athleteForm.idNumber)
-  if (!idNumber) return '大陆身份证可自动识别出生日期，港澳证件请手动填写'
-  const idCardError = getIdCardError(idNumber)
+  const idNumber = normalizeIdentityNumber(athleteForm.identityType, athleteForm.idNumber)
+  if (!idNumber) return isMainlandIdentity(athleteForm.identityType)
+    ? '填写大陆身份证后自动识别出生日期'
+    : '该证件不包含可读取的出生日期，请手动填写'
+  const idCardError = getIdentityDocumentError(athleteForm.identityType, athleteForm.issuingCountry, idNumber)
   if (idCardError) return idCardError
-  const idBirthdate = getIdCardBirthdate(idNumber)
-  if (idBirthdate) return `已自动识别：${idBirthdate}`
+  const idBirthdate = isMainlandIdentity(athleteForm.identityType) ? getIdCardBirthdate(idNumber) : ''
+  if (idBirthdate) return '根据身份证自动识别'
   if (athleteForm.birthDate) return `已填写：${athleteForm.birthDate}`
   return '该证件号无法自动识别出生日期，请手动填写'
 })
+const athleteIdentityAutoDetected = computed(() => isMainlandIdentity(athleteForm.identityType) && Boolean(getIdCardGender(athleteForm.idNumber)))
+const athleteIdNumberPlaceholder = computed(() => athleteForm.identityType === IDENTITY_TYPES.PASSPORT
+  ? '请输入护照号码'
+  : '请输入所选类型的证件号码')
+
+function handleAthleteIdentityTypeChange() {
+  athleteForm.idNumber = ''
+  athleteForm.issuingCountry = getFixedIssuingCountry(athleteForm.identityType)
+  athleteForm.gender = ''
+  athleteForm.birthDate = ''
+}
 
 function syncAthleteIdNumber(value) {
-  const idNumber = normalizeIdCard(value)
+  const idNumber = normalizeIdentityNumber(athleteForm.identityType, value)
   athleteForm.idNumber = idNumber
+  if (!isMainlandIdentity(athleteForm.identityType)) return
   const idBirthdate = getIdCardBirthdate(idNumber)
-  if (idBirthdate) {
+  const idGender = getIdCardGender(idNumber)
+  if (idGender) {
     athleteForm.birthDate = idBirthdate
+    athleteForm.gender = idGender
   }
 }
 
@@ -823,20 +870,24 @@ async function saveAthlete() {
     showToast('请完整填写必填项后再提交', 'error')
     return
   }
-  const idNumber = normalizeIdCard(athleteForm.idNumber)
-  const idCardError = getIdCardError(idNumber)
+  const idNumber = normalizeIdentityNumber(athleteForm.identityType, athleteForm.idNumber)
+  const idCardError = getIdentityDocumentError(athleteForm.identityType, athleteForm.issuingCountry, idNumber)
   if (idCardError) {
     showToast(idCardError, 'error')
     return
   }
-  const idBirthdate = getIdCardBirthdate(idNumber)
+  const idBirthdate = isMainlandIdentity(athleteForm.identityType) ? getIdCardBirthdate(idNumber) : ''
   const birthdate = idBirthdate || athleteForm.birthDate
   if (idBirthdate && athleteForm.birthDate && athleteForm.birthDate !== idBirthdate) {
-    showToast('出生日期与身份证号不一致', 'error')
+    showToast('出生日期与证件号不一致', 'error')
     return
   }
   if (!birthdate) {
     showToast('请填写出生日期', 'error')
+    return
+  }
+  if (!athleteForm.gender) {
+    showToast('请选择性别', 'error')
     return
   }
   athleteForm.birthDate = birthdate
@@ -851,6 +902,8 @@ async function saveAthlete() {
     const athleteData = {
       unitId: unit.value.id,
       name: athleteForm.name.trim(),
+      identityType: athleteForm.identityType,
+      issuingCountry: athleteForm.issuingCountry || getFixedIssuingCountry(athleteForm.identityType),
       idCard: idNumber,
       gender: athleteForm.gender,
       birthdate,
@@ -1093,13 +1146,13 @@ async function auditIntention(item, status) {
 
 <template>
   <main class="unit-page">
-    <button type="button" class="back-up" @click="goBack" aria-label="返回上级">←</button>
+    <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
 
     <section class="container" v-if="unit">
       <header class="summary-card glass">
         <div class="summary-avatar">
           <img v-if="unit.logoUrl" :src="unit.logoUrl" alt="" />
-          <span v-else>单位</span>
+          <Building2 v-else :size="30" aria-hidden="true" />
         </div>
         <div class="summary-main">
           <h1>{{ unit.name }}</h1>
@@ -1142,10 +1195,10 @@ async function auditIntention(item, status) {
             <option value="男">男</option>
             <option value="女">女</option>
           </select>
-          <input v-model="athleteFilter.keyword" type="text" placeholder="输入姓名、身份证号搜索" />
+          <input v-model="athleteFilter.keyword" type="text" placeholder="输入姓名、证件号搜索" />
           <button class="tool-btn" type="button" @click="resetAthleteFilter">重置</button>
           <p>共计{{ filteredAthletes.length }}名运动员</p>
-          <button class="add-btn" type="button" @click="openAthleteModal('add')">＋ 新增运动员</button>
+          <button class="add-btn" type="button" @click="openAthleteModal('add')"><Plus :size="17" /> 新增运动员</button>
         </div>
 
         <table class="data-table">
@@ -1154,7 +1207,7 @@ async function auditIntention(item, status) {
               <th>姓名</th>
               <th>性别</th>
               <th>出生日期</th>
-              <th>身份证号</th>
+              <th>证件号</th>
               <th>联系电话</th>
               <th>操作</th>
             </tr>
@@ -1185,7 +1238,7 @@ async function auditIntention(item, status) {
           <input v-model="teamFilter.keyword" type="text" placeholder="输入姓名、联系电话搜索" />
           <button class="tool-btn" type="button" @click="resetTeamFilter">重置</button>
           <p>共计{{ filteredTeam.length }}名成员</p>
-          <button class="add-btn" type="button" @click="openTeamModal('add')">＋ 新增成员</button>
+          <button class="add-btn" type="button" @click="openTeamModal('add')"><Plus :size="17" /> 新增成员</button>
         </div>
 
         <table class="data-table">
@@ -1241,6 +1294,9 @@ async function auditIntention(item, status) {
                 <button v-if="item.status === 'draft'" class="row-btn edit" type="button" @click="goResubmitSignup(item)">继续报名</button>
                 <button v-if="item.status === 'rejected' || item.status === 'withdrawn'" class="row-btn edit" type="button" @click="goResubmitSignup(item)">修改后重新提交</button>
                 <button v-if="item.status === 'approved'" class="row-btn edit" type="button" @click="exportSignupBadges(item)">导出名牌</button>
+                <button v-if="canExportSignupRoster(item)" class="row-btn edit" type="button" :disabled="isExportingRoster(item.id)" @click="exportRoster(item)">
+                  {{ isExportingRoster(item.id) ? '正在导出…' : '导出报名名单' }}
+                </button>
                 <button v-if="item.status !== 'withdrawn' && item.status !== 'draft'" class="row-btn delete" type="button" @click="withdrawSignup(item)">撤回</button>
               </td>
             </tr>
@@ -1402,8 +1458,11 @@ async function auditIntention(item, status) {
       :athletes="detailData.athletes"
       :show-unit-name="false"
       :can-export-badges="currentSignup?.status === 'approved'"
+      :can-export-roster="canExportSignupRoster(currentSignup)"
+      :roster-exporting="isExportingRoster(currentSignup?.id)"
       @close="closeDetailModal"
       @export-badges="exportCurrentSignupBadges"
+      @export-roster="exportCurrentSignupRoster"
     />
 
     <div class="modal-mask" v-if="showUnitModal" @click.self="showUnitModal = false">
@@ -1438,7 +1497,7 @@ async function auditIntention(item, status) {
         </label>
 
         <label>
-          <span>联系电话</span>
+          <span>单位联系电话</span>
           <input v-model="unitForm.contactPhone" type="text" />
         </label>
 
@@ -1506,9 +1565,17 @@ async function auditIntention(item, status) {
 
           <label>
             <span>* 性别</span>
-            <select v-model="athleteForm.gender">
+            <select v-model="athleteForm.gender" :disabled="athleteIdentityAutoDetected" class="readonly-input">
               <option>男</option>
               <option>女</option>
+            </select>
+            <p v-if="athleteIdentityAutoDetected" class="form-hint">根据身份证自动识别</p>
+          </label>
+
+          <label>
+            <span>* 证件类型</span>
+            <select v-model="athleteForm.identityType" data-testid="athlete-identity-type" @change="handleAthleteIdentityTypeChange">
+              <option v-for="option in identityTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </label>
 
@@ -1517,9 +1584,15 @@ async function auditIntention(item, status) {
             <input
               :value="athleteForm.idNumber"
               type="text"
-              placeholder="请输入大陆/香港/澳门证件号或回乡证"
+              :placeholder="athleteIdNumberPlaceholder"
               @input="handleAthleteIdNumberInput"
             />
+          </label>
+
+          <label v-if="athleteForm.identityType === IDENTITY_TYPES.PASSPORT" class="country-field">
+            <span>* 签发国家或地区</span>
+            <CountryCombobox v-model="athleteForm.issuingCountry" />
+            <p class="form-hint">可输入中文、英文、常用别名或两位代码搜索</p>
           </label>
 
           <label>
@@ -1527,6 +1600,8 @@ async function auditIntention(item, status) {
             <input
               v-model="athleteForm.birthDate"
               type="date"
+              :disabled="athleteIdentityAutoDetected"
+              class="readonly-input"
             />
             <p class="form-hint" :class="{ error: athleteForm.idNumber && !athleteForm.birthDate }">
               {{ athleteBirthDateHint }}
@@ -1638,7 +1713,7 @@ async function auditIntention(item, status) {
 .unit-page {
   min-height: 100vh;
   background:
-    radial-gradient(circle at 10% 8%, rgba(255, 106, 0, 0.14) 0%, transparent 34%),
+    radial-gradient(circle at 10% 8%, rgba(33, 102, 243, 0.14) 0%, transparent 34%),
     linear-gradient(180deg, #f8f8f9 0%, #eeeff2 100%);
   padding: 1rem;
 }
@@ -1650,7 +1725,7 @@ async function auditIntention(item, status) {
   z-index: 30;
   width: 42px;
   height: 42px;
-  border: 1px solid rgba(255, 106, 0, 0.38);
+  border: 1px solid rgba(33, 102, 243, 0.38);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.92);
   color: #9a3412;
@@ -1670,7 +1745,7 @@ async function auditIntention(item, status) {
 
 .glass {
   background: rgba(255, 255, 255, 0.86);
-  border: 1px solid rgba(255, 106, 0, 0.16);
+  border: 1px solid rgba(33, 102, 243, 0.16);
   border-radius: 14px;
   box-shadow: 0 10px 22px rgba(15, 23, 42, 0.07);
 }
@@ -1686,7 +1761,7 @@ async function auditIntention(item, status) {
 .summary-avatar {
   width: 88px;
   height: 88px;
-  border: 1px solid rgba(255, 106, 0, 0.24);
+  border: 1px solid rgba(33, 102, 243, 0.24);
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -2178,7 +2253,7 @@ async function auditIntention(item, status) {
 .member-modal select {
   height: 40px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 106, 0, 0.24);
+  border: 1px solid rgba(33, 102, 243, 0.24);
   padding: 0 0.75rem;
 }
 
@@ -2314,4 +2389,21 @@ async function auditIntention(item, status) {
     justify-items: start;
   }
 }
+</style>
+
+<style scoped>
+/* Unit control desk: the same credential language with denser information. */
+.unit-page { min-height: 100vh; padding: 1rem; background: linear-gradient(90deg,rgba(33,102,243,.035) 1px,transparent 1px),linear-gradient(rgba(33,102,243,.035) 1px,transparent 1px),var(--canvas); background-size: 40px 40px; color: var(--ink); }
+.back-up { top: 1rem; left: 1rem; width: 44px; height: 44px; border: 1px solid var(--line); background: rgba(255,255,255,.9); color: var(--ink); box-shadow: var(--shadow-card); backdrop-filter: blur(16px); }
+.container { width: min(1240px,calc(100% - 5rem)); gap: 1rem; }
+.glass { border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: rgba(255,255,255,.96); box-shadow: var(--shadow-card); }
+.summary-card { position: relative; min-height: 142px; border: 0; padding: 1.35rem 1.5rem 1.35rem 1.8rem; grid-template-columns: 86px minmax(0,1fr) auto; overflow: hidden; background: #101828; color: #fff; box-shadow: 0 20px 48px rgba(16,24,40,.15); }.summary-card::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 10px; background: linear-gradient(var(--brand) 0 54%,var(--finish) 54% 77%,var(--coral) 77%); }.summary-card::after { content: 'UNIT / ACCESS'; position: absolute; right: 1rem; top: 1rem; color: rgba(255,255,255,.28); font: 720 .58rem/1 var(--font-data); letter-spacing: .12em; }.summary-avatar { width: 76px; height: 76px; border: 1px solid rgba(255,255,255,.16); border-radius: 20px; background: rgba(255,255,255,.08); color: var(--finish); }.summary-main h1 { color: #fff; font-size: clamp(1.55rem,3vw,2.35rem); letter-spacing: -.04em; }.summary-main p { color: rgba(255,255,255,.66); }.summary-edit { min-height: 44px; border: 1px solid rgba(255,255,255,.28); border-radius: 12px; padding: 0 .9rem; background: rgba(255,255,255,.08); color: #fff; font-weight: 700; }
+.tab-card { position: sticky; top: .6rem; z-index: 20; padding: .45rem; display: flex; gap: .25rem; overflow-x: auto; background: rgba(255,255,255,.84); backdrop-filter: blur(18px) saturate(160%); }.tab-btn { min-height: 44px; border: 0; border-radius: 11px; padding: 0 .85rem; color: var(--text-muted); white-space: nowrap; }.tab-btn.active { border: 0; background: var(--brand-soft); color: var(--brand); box-shadow: inset 0 0 0 1px #c5d7f8; }.tab-badge { background: var(--coral); }
+.table-card { padding: 0; overflow: hidden; }.table-tools { padding: .85rem; border-bottom: 1px solid var(--line-soft); background: #fbfcfd; }.table-tools :is(input,select) { min-height: 42px; border: 1px solid #cbd2dc; border-radius: 11px; background: #fff; }.table-tools :is(input,select):focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--focus-ring); outline: 0; }.table-tools p { color: var(--text-muted); }.tool-btn,.add-btn { min-height: 42px; border-radius: 11px; font-weight: 680; }.tool-btn { border: 1px solid var(--line); background: #fff; color: var(--text-secondary); }.add-btn { border: 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; background: var(--brand); color: #fff; box-shadow: 0 7px 16px rgba(33,102,243,.18); }
+.data-table { width: 100%; border-collapse: separate; border-spacing: 0; }.data-table th { padding: .8rem .9rem; border-color: var(--line); background: #f3f5f8; color: #596579; font-size: .75rem; letter-spacing: .03em; }.data-table td { padding: .85rem .9rem; border-color: var(--line-soft); color: var(--text-secondary); }.data-table tbody tr:hover td { background: #f7faff; }.row-btn { min-height: 34px; border-radius: 9px; }.row-btn.edit { border-color: #bad0f5; background: var(--brand-soft); color: var(--brand); }
+.tag.blue { color: #1856a7; background: #edf5ff; border-color: #b7d5ff; }.status-badge,.status-pill { border-radius: 999px; }
+.modal-mask { background: rgba(9,16,29,.52); backdrop-filter: blur(8px); }.unit-modal,.member-modal,.athlete-modal,.team-modal,.join-audit-modal { border: 1px solid rgba(255,255,255,.82); border-radius: 24px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-material); }.modal-actions .primary { background: var(--brand); }
+
+@media (max-width: 860px) { .unit-page { padding: .5rem; padding-top: 4.3rem; }.container { width: 100%; }.summary-card { grid-template-columns: 64px minmax(0,1fr); padding: 1.15rem 1rem 1.15rem 1.35rem; }.summary-avatar { width: 60px; height: 60px; border-radius: 16px; }.summary-edit { grid-column: 1/-1; width: 100%; }.summary-card::after { display: none; }.tab-card { top: .5rem; }.table-card { overflow-x: auto; }.data-table { min-width: 760px; } }
+@media (prefers-reduced-motion: reduce) { .tab-btn,.add-btn,.tool-btn { transition: none; } }
 </style>

@@ -1,32 +1,42 @@
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Building2, ChevronLeft, ChevronRight, LogIn, LogOut, Search, UserRound } from '@lucide/vue'
 import { useAuth } from '../../composables/useAuth'
 import { eventApi } from '../../utils/api'
+import AppButton from '../../components/ui/AppButton.vue'
+import BrandMark from '../../components/ui/BrandMark.vue'
+import EventPassCard from '../../components/ui/EventPassCard.vue'
+import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
 
 const router = useRouter()
 const { currentUser, isAuthenticated, logout } = useAuth()
 
 const events = ref([])
 const loading = ref(false)
+const keyword = ref('')
+const isUserMenuOpen = ref(false)
+const userMenu = ref(null)
+const userTrigger = ref(null)
+let userMenuCloseTimer = null
+const current = new Date()
+const selectedMonth = ref(new Date(current.getFullYear(), current.getMonth(), 1))
 
 onMounted(async () => {
+  document.addEventListener('pointerdown', handleDocumentPointerDown)
+  document.addEventListener('keydown', handleDocumentKeydown)
   loading.value = true
   try {
     const response = await eventApi.getList()
-    const eventList = response.data || []
-    events.value = eventList.map(event => {
-      if (!event) return null
-      return {
-        id: event.id,
-        name: event.name,
-        venue: event.location,
-        signupStart: event.signupStart ? event.signupStart.split(' ')[0] : '未知',
-        signupEnd: event.signupEnd ? event.signupEnd.split(' ')[0] : '未知',
-        status: event.status,
-        coverUrl: event.coverUrl || '',
-      }
-    }).filter(Boolean)
+    events.value = (response.data || []).map((event) => event && ({
+      id: event.id,
+      name: event.name,
+      venue: event.location,
+      signupStart: event.signupStart ? event.signupStart.split(' ')[0] : '时间待定',
+      signupEnd: event.signupEnd ? event.signupEnd.split(' ')[0] : '时间待定',
+      status: event.status,
+      coverUrl: event.coverUrl || '',
+    })).filter(Boolean)
   } catch (error) {
     console.error('获取赛事列表失败:', error)
   } finally {
@@ -34,14 +44,14 @@ onMounted(async () => {
   }
 })
 
-const keyword = ref('')
-const current = new Date()
-const selectedMonth = ref(new Date(current.getFullYear(), current.getMonth(), 1))
+onBeforeUnmount(() => {
+  clearTimeout(userMenuCloseTimer)
+  document.removeEventListener('pointerdown', handleDocumentPointerDown)
+  document.removeEventListener('keydown', handleDocumentKeydown)
+})
 
 function parseDate(value) {
-  if (!value || value === '未知' || !value.includes('-')) {
-    return new Date()
-  }
+  if (!value || value === '时间待定' || !value.includes('-')) return null
   const [year, month, day] = value.split('-').map(Number)
   return new Date(year, month - 1, day)
 }
@@ -50,26 +60,20 @@ function monthKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`
 }
 
-const monthLabel = computed(() => {
-  const year = selectedMonth.value.getFullYear()
-  const month = String(selectedMonth.value.getMonth() + 1).padStart(2, '0')
-  return `${year}年${month}月`
-})
+const monthLabel = computed(() => `${selectedMonth.value.getFullYear()}年${String(selectedMonth.value.getMonth() + 1).padStart(2, '0')}月`)
 
 const filteredEvents = computed(() => {
   const targetMonth = monthKey(selectedMonth.value)
   const searchWord = keyword.value.trim().toLowerCase()
-
   return events.value.filter((item) => {
-    let monthMatched = true
-    if (item.signupStart) {
-      const signupMonth = monthKey(parseDate(item.signupStart))
-      monthMatched = signupMonth === targetMonth
-    }
-    const keywordMatched = searchWord.length === 0 || item.name.toLowerCase().includes(searchWord)
+    const signupDate = parseDate(item.signupStart)
+    const monthMatched = !signupDate || monthKey(signupDate) === targetMonth
+    const keywordMatched = !searchWord || item.name.toLowerCase().includes(searchWord)
     return monthMatched && keywordMatched
   })
 })
+
+const openCount = computed(() => events.value.filter(item => item.status === 'open').length)
 
 function switchMonth(offset) {
   const next = new Date(selectedMonth.value)
@@ -77,497 +81,227 @@ function switchMonth(offset) {
   selectedMonth.value = next
 }
 
-function goToDetail(eventId) {
-  router.push(`/events/${eventId}`)
+function goToLogin() { router.push('/login') }
+function goToProfile() { closeUserMenu(); router.push('/profile') }
+
+function toggleUserMenu() {
+  cancelUserMenuClose()
+  isUserMenuOpen.value = !isUserMenuOpen.value
 }
 
-function goToLogin() {
-  router.push('/login')
+function openUserMenu() {
+  cancelUserMenuClose()
+  isUserMenuOpen.value = true
 }
 
-function goToProfile() {
-  router.push('/profile')
+function scheduleUserMenuClose() {
+  cancelUserMenuClose()
+  userMenuCloseTimer = setTimeout(() => closeUserMenu(), 140)
+}
+
+function cancelUserMenuClose() {
+  if (userMenuCloseTimer) {
+    clearTimeout(userMenuCloseTimer)
+    userMenuCloseTimer = null
+  }
+}
+
+function closeUserMenu(restoreFocus = false) {
+  cancelUserMenuClose()
+  if (!isUserMenuOpen.value) return
+  isUserMenuOpen.value = false
+  if (restoreFocus) requestAnimationFrame(() => userTrigger.value?.focus())
+}
+
+function handleDocumentPointerDown(event) {
+  if (isUserMenuOpen.value && !userMenu.value?.contains(event.target)) closeUserMenu()
+}
+
+function handleDocumentKeydown(event) {
+  if (event.key === 'Escape' && isUserMenuOpen.value) closeUserMenu(true)
 }
 
 function goToUnitManagement() {
-  if (!isAuthenticated.value) {
-    router.push('/login')
-    return
-  }
-
-  if (currentUser.value?.unit) {
-    router.push('/unit-detail')
-    return
-  }
-
-  router.push('/profile')
+  if (!isAuthenticated.value) return router.push('/login')
+  router.push(currentUser.value?.unit ? '/unit-detail' : '/profile')
 }
 
 function handleLogout() {
+  closeUserMenu()
   logout()
-}
-
-function formatDateRange(start, end) {
-  return `${start} ~ ${end}`
-}
-
-function statusLabel(status) {
-  if (status === 'upcoming') return '报名未开始'
-  if (status === 'open') return '点击报名'
-  return '报名已结束'
-}
-
-function statusClass(status) {
-  if (status === 'upcoming') return 'is-upcoming'
-  if (status === 'open') return 'is-open'
-  return 'is-ended'
 }
 </script>
 
 <template>
   <div class="home-page">
-    <header class="top-nav glass">
-      <div class="brand-wrap">
-        <h1 class="brand">博樾科技</h1>
-        <span class="brand-tag">赛事专区</span>
-      </div>
-      <div class="top-actions">
-        <button type="button" class="unit-link" @click="goToUnitManagement">单位管理</button>
+    <header class="public-header">
+      <BrandMark />
+      <nav class="public-actions" aria-label="用户操作">
+        <AppButton variant="quiet" size="small" @click="goToUnitManagement">
+          <template #icon><Building2 :size="18" /></template>
+          单位管理
+        </AppButton>
 
-        <button v-if="!isAuthenticated" type="button" class="login-link" @click="goToLogin">登录</button>
+        <AppButton v-if="!isAuthenticated" variant="secondary" size="small" @click="goToLogin">
+          <template #icon><LogIn :size="18" /></template>
+          登录
+        </AppButton>
 
-        <div v-else class="user-menu">
-          <button type="button" class="user-trigger" aria-haspopup="menu">
-            <span class="user-avatar" aria-hidden="true">
+        <div
+          v-else
+          ref="userMenu"
+          class="user-menu"
+          :class="{ open: isUserMenuOpen }"
+          @mouseenter="openUserMenu"
+          @mouseleave="scheduleUserMenuClose"
+        >
+          <button
+            ref="userTrigger"
+            type="button"
+            class="user-trigger"
+            aria-haspopup="menu"
+            :aria-expanded="isUserMenuOpen"
+            @click="toggleUserMenu"
+          >
+            <span class="user-avatar">
               <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
-              <span v-else>👤</span>
+              <UserRound v-else :size="18" aria-hidden="true" />
             </span>
-            <span class="user-name">{{ currentUser?.nickname || '用户' }}</span>
+            <span>{{ currentUser?.nickname || '用户' }}</span>
           </button>
-          <div class="user-dropdown">
-            <button type="button" @click="goToProfile">个人信息</button>
-            <button type="button" @click="handleLogout">退出登录</button>
+          <div v-if="isUserMenuOpen" class="user-dropdown" role="menu">
+            <button type="button" role="menuitem" @click="goToProfile"><UserRound :size="17" />个人信息</button>
+            <button type="button" role="menuitem" @click="handleLogout"><LogOut :size="17" />退出登录</button>
           </div>
         </div>
-      </div>
+      </nav>
     </header>
 
-    <main class="container">
-      <section class="title-block">
-        <p class="eyebrow">Sport Events</p>
-        <h2>近期赛事</h2>
-      </section>
-
-      <section class="filters glass">
-        <label class="search-box" for="event-search">
-          <span aria-hidden="true">⌕</span>
-          <input
-            id="event-search"
-            v-model="keyword"
-            type="text"
-            placeholder="请输入赛事名称"
-            autocomplete="off"
-          />
-        </label>
-
-        <div class="month-switch">
-          <button type="button" class="month-btn" aria-label="上一月" @click="switchMonth(-1)">‹</button>
-          <div class="month-label">{{ monthLabel }}</div>
-          <button type="button" class="month-btn" aria-label="下一月" @click="switchMonth(1)">›</button>
+    <main class="home-container">
+      <section class="home-hero">
+        <div class="hero-copy">
+          <p class="hero-kicker"><span></span> SPORT REGISTRATION · CHECK-IN</p>
+          <h1><span>从报名到上场，</span><em>每一步都清晰。</em></h1>
+          <div class="hero-stats" aria-label="赛事概况">
+            <div><strong>{{ events.length }}</strong><span>场赛事</span></div>
+            <div><strong>{{ openCount }}</strong><span>正在报名</span></div>
+          </div>
         </div>
       </section>
 
-      <section class="event-grid" v-if="filteredEvents.length > 0">
-        <article
-          v-for="(item, index) in filteredEvents"
-          :key="item.id"
-          class="event-card"
-          :style="{ animationDelay: `${index * 60}ms` }"
-        >
-          <div class="event-cover" aria-hidden="true">
-            <img v-if="item.coverUrl" :src="item.coverUrl" alt="" />
-            <span v-else>赛事</span>
+      <section class="event-browser" aria-labelledby="event-browser-title">
+        <header class="browser-head">
+          <div>
+            <h2 id="event-browser-title">查找赛事</h2>
+          </div>
+          <p>按报名开始月份浏览，或直接搜索赛事名称。</p>
+        </header>
+
+        <div class="filters">
+          <label class="search-box" for="event-search">
+            <Search :size="19" aria-hidden="true" />
+            <input id="event-search" v-model="keyword" type="search" aria-label="搜索赛事名称" placeholder="搜索赛事名称" autocomplete="off" />
+          </label>
+
+          <div class="month-switch" aria-label="选择报名月份">
+            <button type="button" aria-label="上一月" @click="switchMonth(-1)"><ChevronLeft :size="20" /></button>
+            <strong>{{ monthLabel }}</strong>
+            <button type="button" aria-label="下一月" @click="switchMonth(1)"><ChevronRight :size="20" /></button>
+          </div>
+        </div>
+
+        <div class="event-results" :aria-busy="loading">
+          <p class="sr-only" role="status" aria-live="polite">
+            {{ loading ? '正在加载赛事' : `找到 ${filteredEvents.length} 场赛事` }}
+          </p>
+
+          <div v-if="loading" class="event-grid" aria-hidden="true">
+            <article v-for="index in 4" :key="index" class="event-skeleton">
+              <SkeletonBlock height="0.72rem" radius="6px" />
+              <SkeletonBlock height="1.8rem" radius="8px" />
+              <SkeletonBlock height="1rem" radius="7px" />
+              <SkeletonBlock height="3.15rem" radius="0" />
+            </article>
           </div>
 
-          <div class="event-content" @click="goToDetail(item.id)">
-            <h3>{{ item.name }}</h3>
-
-            <p class="meta-line">
-              <span aria-hidden="true">⌖</span>
-              <span>比赛场馆 {{ item.venue }}</span>
-            </p>
-
-            <p class="meta-line">
-              <span aria-hidden="true">◴</span>
-              <span>报名时间 {{ formatDateRange(item.signupStart, item.signupEnd) }}</span>
-            </p>
+          <div v-else-if="filteredEvents.length" class="event-grid">
+            <EventPassCard v-for="item in filteredEvents" :key="item.id" :event="item" />
           </div>
 
-          <div class="actions">
-            <button
-              type="button"
-              class="status-trigger"
-              :class="statusClass(item.status)"
-              @click="goToDetail(item.id)"
-            >
-              {{ statusLabel(item.status) }}
-            </button>
+          <div v-else class="empty-state">
+            <div class="empty-mark"><Search :size="22" /></div>
+            <div><h3>这个月份还没有匹配赛事</h3><p>切换月份或缩短搜索关键词后再试。</p></div>
           </div>
-        </article>
-      </section>
-
-      <section v-else class="empty-state glass">
-        <h3>当前月份暂无匹配赛事</h3>
-        <p>尝试切换月份或调整搜索关键词。</p>
+        </div>
       </section>
     </main>
+
+    <footer class="public-footer">
+      <BrandMark compact />
+      <p>博樾赛事报名与运营平台</p>
+      <span>清晰报名 · 安心上场</span>
+    </footer>
   </div>
 </template>
 
 <style scoped>
 .home-page {
-  --accent-red: #ff3b30;
-  --accent-orange: #ff6a00;
-  --accent-soft: rgba(255, 106, 0, 0.12);
   min-height: 100vh;
   background:
-    radial-gradient(circle at 8% 6%, rgba(255, 106, 0, 0.18) 0%, transparent 34%),
-    radial-gradient(circle at 85% 10%, rgba(255, 59, 48, 0.14) 0%, transparent 30%),
-    linear-gradient(180deg, #f8f8f9 0%, #edeef1 100%);
-  color: #111827;
+    radial-gradient(circle at 82% 9%, rgba(33, 102, 243, 0.1), transparent 28%),
+    linear-gradient(90deg, rgba(33, 102, 243, 0.04) 1px, transparent 1px),
+    linear-gradient(rgba(33, 102, 243, 0.04) 1px, transparent 1px),
+    var(--canvas);
+  background-size: auto, 40px 40px, 40px 40px, auto;
+  color: var(--ink);
 }
 
-.glass {
-  background: rgba(255, 255, 255, 0.74);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.06);
-}
-
-.top-nav {
+.public-header {
   position: sticky;
-  top: 0;
-  z-index: 10;
-  width: min(1200px, calc(100% - 2rem));
-  margin: 1rem auto 0;
-  padding: 1rem 1.3rem;
+  top: 12px;
+  z-index: var(--z-header);
+  width: min(1180px, calc(100% - 2rem));
+  min-height: 68px;
+  margin: 0 auto;
+  padding: 0.7rem 0.8rem 0.7rem 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.9);
   border-radius: 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-}
-
-.brand-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: 0.75rem;
-}
-
-.brand {
-  font-family: 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  font-size: 1.65rem;
-  font-weight: 680;
-  line-height: 1;
-  letter-spacing: 0.02em;
-}
-
-.brand-tag {
-  color: var(--accent-orange);
-  font-size: 0.95rem;
-  font-weight: 560;
-}
-
-.top-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
-
-.unit-link,
-.login-link,
-.user-trigger {
-  border: 1px solid rgba(255, 106, 0, 0.35);
-  border-radius: 999px;
-  color: #9a3412;
-  text-decoration: none;
-  padding: 0.43rem 1.1rem;
-  font-weight: 560;
-  background: rgba(255, 255, 255, 0.9);
-  transition: all 0.2s ease;
-  cursor: pointer;
-}
-
-.unit-link:hover,
-.login-link:hover,
-.user-trigger:hover {
-  transform: translateY(-1px);
-  background: var(--accent-soft);
-  border-color: rgba(255, 59, 48, 0.4);
-}
-
-.user-menu {
-  position: relative;
-}
-
-.user-avatar {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #fff2e8;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  flex: 0 0 auto;
-}
-
-.user-avatar img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.user-dropdown {
-  position: absolute;
-  right: 0;
-  top: 100%;          /* 改成 100%，贴紧上方 */
-  padding-top: 10px;  /* 内部撑开，不留空隙 */
-  min-width: 130px;
-  padding: 0.4rem;
-  border-radius: 12px;
-  border: 1px solid rgba(255, 106, 0, 0.24);
-  background: rgba(255, 255, 255, 0.98);
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: all 0.16s ease;
-  z-index: 999; /* 确保在最上层 */
-}
-
-.user-menu {
-  position: relative; /* 必须保留，否则下拉定位异常 */
-}
-
-/* 把 hover 从 .user-menu 改成父元素 + 下拉一起触发 */
-.user-menu:hover .user-dropdown,
-.user-dropdown:hover {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-}
-
-.user-dropdown button {
-  width: 100%;
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 0.55rem 0.55rem;
-  border-radius: 8px;
-  color: #374151;
-  cursor: pointer;
-}
-
-.user-dropdown button:hover {
-  background: rgba(255, 106, 0, 0.1);
-}
-
-.container {
-  width: min(1200px, calc(100% - 2rem));
-  margin: 3rem auto 0;
-  padding-bottom: 4rem;
-}
-
-.title-block {
-  position: relative;
-  text-align: center;
-  margin-bottom: 1.8rem;
-}
-
-.title-block::after {
-  content: '';
-  display: block;
-  width: min(220px, 38vw);
-  height: 3px;
-  margin: 0.95rem auto 0;
-  background: linear-gradient(90deg, transparent 0%, rgba(255, 106, 0, 0.72) 28%, rgba(255, 59, 48, 0.8) 72%, transparent 100%);
-  transform: skewX(-24deg);
-}
-
-.eyebrow {
-  color: #9a3412;
-  text-transform: uppercase;
-  letter-spacing: 0.18em;
-  font-size: 0.74rem;
-  margin-bottom: 0.45rem;
-  font-weight: 560;
-}
-
-.title-block h2 {
-  font-family: 'SF Pro Display', 'PingFang SC', 'Helvetica Neue', sans-serif;
-  font-size: clamp(2rem, 5vw, 3.2rem);
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.filters {
-  border-radius: 20px;
-  padding: 1.15rem;
-  display: grid;
   gap: 1rem;
-  grid-template-columns: 1fr auto;
-  align-items: center;
+  background: rgba(255, 255, 255, 0.76);
+  box-shadow: 0 12px 36px rgba(16, 24, 40, 0.08);
+  backdrop-filter: blur(20px) saturate(170%);
 }
 
-.search-box {
-  height: 50px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 106, 0, 0.2);
-  background: rgba(255, 255, 255, 0.92);
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  padding: 0 0.95rem;
+.public-actions { display: flex; align-items: center; gap: 0.35rem; }
+.user-menu { position: relative; }
+.user-trigger { min-height: 40px; border: 1px solid var(--line); border-radius: 999px; padding: 0 0.72rem 0 0.38rem; display: flex; align-items: center; gap: 0.45rem; background: #fff; color: var(--ink); font-weight: 680; cursor: pointer; }
+.user-avatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--brand-soft); color: var(--brand); }.user-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.user-dropdown { position: absolute; top: calc(100% + 8px); right: 0; min-width: 150px; padding: 0.38rem; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.96); box-shadow: var(--shadow-lift); backdrop-filter: blur(18px); transform-origin: top right; animation: menu-materialize 180ms var(--ease-out) both; }.user-dropdown::before { content: ''; position: absolute; left: 0; right: 0; top: -9px; height: 9px; }.user-dropdown button { width: 100%; min-height: 40px; border: 0; border-radius: 10px; padding: 0 .65rem; display: flex; align-items: center; gap: .5rem; background: transparent; color: var(--text-secondary); cursor: pointer; }.user-dropdown button:hover { background: var(--surface-soft); color: var(--ink); }
+@keyframes menu-materialize { from { opacity: 0; transform: translateY(-5px) scale(.98); } }
+
+.home-container { width: min(1180px, calc(100% - 2rem)); margin: 0 auto; padding: clamp(2.5rem, 5vw, 4rem) 0 4rem; }
+.home-hero { width: 100%; }
+.hero-kicker, .section-kicker { margin: 0; color: var(--brand); font: 760 .72rem/1 var(--font-data); letter-spacing: .12em; }.hero-kicker { display: flex; align-items: center; gap: .55rem; }.hero-kicker span { width: 26px; height: 3px; border-radius: 99px; background: linear-gradient(90deg, var(--brand), var(--finish)); }
+.hero-copy h1 { margin: 1.2rem 0 0; display: flex; align-items: baseline; white-space: nowrap; font-size: clamp(2.65rem, 5vw, 4.5rem); line-height: .98; letter-spacing: -.065em; }.hero-copy h1 em { color: var(--brand); font-style: normal; }
+.hero-stats { margin-top: 1.45rem; display: flex; flex-wrap: wrap; gap: 1.5rem; }.hero-stats div { min-width: 88px; }.hero-stats strong { display: block; color: var(--ink); font: 760 1.45rem/1 var(--font-data); letter-spacing: -.05em; }.hero-stats span { display: block; margin-top: .38rem; color: var(--text-muted); font-size: .78rem; }
+
+.event-browser { margin-top: clamp(2rem, 3.5vw, 3rem); }.browser-head { display: flex; align-items: end; justify-content: space-between; gap: 2rem; padding-bottom: .85rem; border-bottom: 1px solid var(--line); }.browser-head h2 { margin: 0; font-size: clamp(1.8rem, 3vw, 2.5rem); letter-spacing: -.04em; }.browser-head > p { max-width: 360px; margin: 0; color: var(--text-muted); font-size: .9rem; text-align: right; }
+.filters { margin-top: 1rem; padding: .72rem; border: 1px solid var(--line-soft); border-radius: var(--radius-card); display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .7rem; background: rgba(255,255,255,.82); box-shadow: var(--shadow-card); }.search-box { min-height: 48px; border: 1px solid transparent; border-radius: 12px; padding: 0 .9rem; display: flex; align-items: center; gap: .65rem; background: var(--surface-soft); color: var(--text-muted); }.search-box:focus-within { border-color: var(--brand); box-shadow: 0 0 0 4px var(--focus-ring); background: #fff; }.search-box input { width: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); }
+.month-switch { min-width: 235px; display: grid; grid-template-columns: 44px minmax(120px,1fr) 44px; align-items: center; gap: .3rem; }.month-switch button { width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 12px; display: grid; place-items: center; background: #fff; color: var(--brand); cursor: pointer; }.month-switch strong { text-align: center; font: 720 .9rem/1 var(--font-data); }
+.event-grid { margin-top: 1rem; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; }
+.event-skeleton { min-height: 286px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); padding: 1.2rem; display: grid; grid-template-rows: auto auto 1fr auto; gap: 1.1rem; background: #fff; box-shadow: var(--shadow-card); overflow: hidden; }.event-skeleton :deep(.skeleton-block:first-child) { width: 32%; }.event-skeleton :deep(.skeleton-block:nth-child(2)) { width: 78%; }.event-skeleton :deep(.skeleton-block:nth-child(3)) { width: 58%; }.event-skeleton :deep(.skeleton-block:last-child) { width: calc(100% + 2.4rem); margin: 0 -1.2rem -1.2rem; }
+.empty-state { margin-top: 1rem; min-height: 170px; border: 1px dashed #c5cdd8; border-radius: var(--radius-panel); display: flex; align-items: center; justify-content: center; gap: 1rem; background: rgba(255,255,255,.7); }.empty-mark { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); }.empty-state h3 { margin: 0; font-size: 1rem; }.empty-state p { margin: .28rem 0 0; color: var(--text-muted); font-size: .88rem; }
+.public-footer { width: min(1180px, calc(100% - 2rem)); margin: 0 auto; padding: 1.25rem 0 2rem; border-top: 1px solid var(--line); display: flex; align-items: center; gap: .75rem; color: var(--text-muted); font-size: .8rem; }.public-footer p { margin: 0; color: var(--ink); font-weight: 680; }.public-footer span { margin-left: auto; font-family: var(--font-data); letter-spacing: .04em; }
+
+@media (max-width: 900px) { .event-grid { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .public-header { top: 8px; width: calc(100% - 1rem); min-height: 62px; padding: .6rem; }.public-header :deep(.brand-copy small) { display: none; }.public-actions :deep(.app-button span) { display: none; }.public-actions :deep(.app-button) { width: 40px; min-height: 40px; padding: 0; }.user-trigger > span:last-child { display: none; }.user-trigger { padding-right: .38rem; }
+  .home-container { width: calc(100% - 1rem); padding-top: 3rem; }.hero-copy h1 { display: block; white-space: normal; font-size: clamp(2.55rem, 13vw, 4rem); }.hero-copy h1 span, .hero-copy h1 em { display: block; }.hero-stats { gap: .8rem; }.hero-stats div { min-width: 78px; }
+  .browser-head { align-items: flex-start; }.browser-head > p { display: none; }.filters { grid-template-columns: 1fr; padding: .6rem; }.month-switch { min-width: 0; width: 100%; }.empty-state { padding: 1rem; justify-content: flex-start; }.public-footer span { display: none; }
 }
-
-.search-box span { color: #ea580c; }
-.search-box input {
-  width: 100%;
-  border: none;
-  background: transparent;
-  outline: none;
-  color: #111827;
-  font-size: 0.95rem;
-}
-
-.month-switch {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.month-btn {
-  width: 42px;
-  height: 42px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 106, 0, 0.28);
-  background: rgba(255, 255, 255, 0.9);
-  color: #c2410c;
-  font-size: 1.35rem;
-  cursor: pointer;
-}
-
-.month-btn:hover { box-shadow: 0 8px 20px rgba(255, 106, 0, 0.24); }
-
-.month-label {
-  min-width: 130px;
-  text-align: center;
-  border: 1px solid rgba(255, 106, 0, 0.24);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.92);
-  padding: 0.56rem 0.9rem;
-  color: #7c2d12;
-  font-weight: 600;
-}
-
-.event-grid {
-  margin-top: 1.35rem;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1rem;
-}
-
-.event-card {
-  position: relative;
-  overflow: hidden;
-  border-radius: 22px;
-  border: 1px solid rgba(255, 106, 0, 0.16);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.78) 100%);
-  padding: 1.35rem;
-  display: grid;
-  grid-template-columns: 74px 1fr auto;
-  align-items: center;
-  gap: 1rem;
-  min-height: 180px;
-  animation: card-enter 0.5s ease forwards;
-  opacity: 0;
-  transform: translateY(10px);
-  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
-}
-
-.event-card::after {
-  content: '';
-  position: absolute;
-  top: -48px;
-  right: -70px;
-  width: 180px;
-  height: 140px;
-  background: linear-gradient(145deg, rgba(255, 106, 0, 0.26), rgba(255, 59, 48, 0.04));
-  transform: rotate(-18deg);
-  pointer-events: none;
-}
-
-.event-card:hover {
-  transform: translateY(-3px);
-  border-color: rgba(255, 106, 0, 0.34);
-  box-shadow: 0 14px 30px rgba(255, 106, 0, 0.2);
-}
-
-.event-cover {
-  width: 74px;
-  height: 74px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 106, 0, 0.28);
-  background: linear-gradient(145deg, #fff2e8, #fff8f2);
-  color: #c2410c;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-
-.event-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.event-content { cursor: pointer; position: relative; z-index: 2; }
-.event-content h3 { font-size: 1.2rem; font-weight: 660; margin-bottom: 0.8rem; }
-.meta-line { display: flex; gap: 0.5rem; color: #475569; font-size: 0.93rem; }
-.meta-line + .meta-line { margin-top: 0.4rem; }
-
-.actions { display: grid; gap: 0.6rem; position: relative; z-index: 2; }
-
-.status-trigger {
-  border: none;
-  border-radius: 12px;
-  font-size: 0.9rem;
-  font-weight: 600;
-  padding: 0.58rem 1rem;
-  min-width: 98px;
-  color: #fff;
-  cursor: pointer;
-}
-
-.status-trigger.is-upcoming { background: linear-gradient(145deg, #3b82f6, #2563eb); }
-.status-trigger.is-open { background: linear-gradient(145deg, #ff3b30, #ff6a00); }
-.status-trigger.is-ended { background: linear-gradient(145deg, #6b7280, #4b5563); }
-
-.empty-state { margin-top: 1.35rem; border-radius: 22px; text-align: center; padding: 2.3rem 1rem; }
-.empty-state p { margin-top: 0.45rem; color: #64748b; }
-
-@keyframes card-enter { to { opacity: 1; transform: translateY(0); } }
-
-@media (max-width: 992px) { .event-grid { grid-template-columns: 1fr; } }
-
-@media (max-width: 768px) {
-  .top-nav { width: calc(100% - 1rem); padding: 0.9rem 0.85rem; }
-  .container { width: calc(100% - 1rem); margin-top: 2rem; }
-  .filters { grid-template-columns: 1fr; }
-  .month-switch { justify-content: space-between; }
-  .month-label { flex: 1; }
-  .event-card { grid-template-columns: 1fr; }
-  .actions { grid-template-columns: 1fr; }
-}
+@media (prefers-reduced-motion: reduce) { .user-dropdown { animation: menu-fade 120ms var(--ease-out) both; } @keyframes menu-fade { from { opacity: 0; } } }
+@media (prefers-reduced-transparency: reduce) { .public-header, .user-dropdown { background: #fff; backdrop-filter: none; } }
 </style>

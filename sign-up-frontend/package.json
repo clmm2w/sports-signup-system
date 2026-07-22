@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@lucide/vue": "^1.25.0",
     "axios": "^1.15.2",
     "element-china-area-data": "^6.1.0",
     "element-plus": "^2.13.7",

@@ -8,10 +8,12 @@ const props = defineProps({
   coaches: { type: Array, default: () => [] },
   athletes: { type: Array, default: () => [] },
   showUnitName: { type: Boolean, default: true },
-  canExportBadges: { type: Boolean, default: false }
+  canExportBadges: { type: Boolean, default: false },
+  canExportRoster: { type: Boolean, default: false },
+  rosterExporting: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['close', 'export-badges'])
+const emit = defineEmits(['close', 'export-badges', 'export-roster'])
 
 const expandedProjectKeys = ref([])
 const groupedAthletes = computed(() => buildSignupDetailGroups(props.athletes))
@@ -35,6 +37,10 @@ function closeModal() {
 
 function exportBadges() {
   emit('export-badges')
+}
+
+function exportRoster() {
+  emit('export-roster')
 }
 
 function isProjectExpanded(project) {
@@ -80,7 +86,7 @@ function statusTone(status) {
           <p class="detail-kicker">报名详情</p>
           <h3>{{ signup?.unitName || signup?.eventName || '报名详情' }}</h3>
         </div>
-        <button type="button" class="modal-close" aria-label="关闭报名详情" @click="closeModal">×</button>
+        <button type="button" class="modal-close" aria-label="关闭报名详情" @click="closeModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
       </header>
 
       <div class="signup-detail-body">
@@ -174,6 +180,9 @@ function statusTone(status) {
       </div>
 
       <div class="signup-detail-actions">
+        <button v-if="canExportRoster" class="btn btn-primary" type="button" :disabled="rosterExporting" @click="exportRoster">
+          {{ rosterExporting ? '正在导出…' : '导出报名名单' }}
+        </button>
         <button v-if="canExportBadges" class="btn btn-green" type="button" @click="exportBadges">导出名牌</button>
         <button class="btn btn-outline" type="button" @click="closeModal">关闭</button>
       </div>
@@ -185,7 +194,7 @@ function statusTone(status) {
 .signup-detail-mask {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--z-modal);
   display: grid;
   place-items: center;
   padding: 1rem;
@@ -531,6 +540,8 @@ function statusTone(status) {
 }
 
 .btn-green { background: #16a34a; }
+.btn-primary { background: #2563eb; }
+.btn:disabled { cursor: wait; opacity: 0.65; }
 .btn-outline {
   border: 1px solid rgba(37, 99, 235, 0.45);
   background: #fff;

@@ -3,7 +3,7 @@
 
 ALTER TABLE `user`
   ADD COLUMN `real_name` VARCHAR(100) NULL AFTER `nickname`,
-  ADD COLUMN `id_card` VARCHAR(20) NULL AFTER `phone`,
+  ADD COLUMN `id_card` VARCHAR(50) NULL AFTER `phone`,
   ADD COLUMN `gender` VARCHAR(10) NULL AFTER `id_card`,
   ADD COLUMN `birthdate` DATE NULL AFTER `gender`;
 

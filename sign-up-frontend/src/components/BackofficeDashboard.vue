@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ArrowRight, ChevronRight, RefreshCw } from '@lucide/vue'
 import { useAuth } from '../composables/useAuth'
 import { useToast } from '../composables/useToast'
 import { setBackofficeSelectedEvent } from '../composables/useBackofficeEventContext'
@@ -238,7 +239,7 @@ onMounted(loadOverview)
       <div class="hero-actions">
         <button type="button" class="hero-button primary" @click="goToPrimaryTask">{{ priorityTotal > 0 ? '处理待办' : '查看赛事' }}</button>
         <button type="button" class="hero-button secondary" :disabled="loading || refreshing" @click="loadOverview">
-          <span :class="{ spinning: refreshing }">↻</span>
+          <RefreshCw :size="16" :class="{ spinning: refreshing }" aria-hidden="true" />
           {{ refreshing ? '刷新中' : '刷新数据' }}
         </button>
         <small>更新于 {{ updatedLabel }}</small>
@@ -274,7 +275,7 @@ onMounted(loadOverview)
             <strong>{{ formatNumber(card.value) }}</strong>
             <span class="metric-note">{{ card.note }}</span>
           </span>
-          <span class="metric-arrow" aria-hidden="true">→</span>
+          <ArrowRight class="metric-arrow" :size="17" aria-hidden="true" />
         </button>
       </div>
 
@@ -298,7 +299,7 @@ onMounted(loadOverview)
         <section class="panel focus-panel">
           <div class="panel-heading">
             <div><p class="section-kicker">重点赛事</p><h3>{{ isOrganizer ? '接下来要运营的赛事' : '近期关键赛事' }}</h3></div>
-            <button type="button" class="text-action" @click="go({ path: isOrganizer ? '/admin/org-event' : '/admin/event' })">查看全部 →</button>
+            <button type="button" class="text-action" @click="go({ path: isOrganizer ? '/admin/org-event' : '/admin/event' })">查看全部 <ArrowRight :size="15" /></button>
           </div>
 
           <div v-if="overview.focusEvents.length" class="event-list">
@@ -339,7 +340,7 @@ onMounted(loadOverview)
               <span class="task-signal" :class="`tone-${task.tone}`"></span>
               <span class="task-copy"><strong>{{ task.label }}</strong><small>{{ task.value > 0 ? `${task.value} ${task.unit}` : '当前已清空' }}</small></span>
               <span class="task-value">{{ formatNumber(task.value) }}</span>
-              <span class="task-arrow">›</span>
+              <ChevronRight class="task-arrow" :size="17" aria-hidden="true" />
             </button>
           </div>
         </aside>
@@ -378,16 +379,16 @@ onMounted(loadOverview)
 
 <style scoped>
 .dashboard-page {
-  --navy: #0f2f5f;
-  --brand: #2563c9;
-  --brand-soft: #eaf1ff;
-  --ink: #142238;
-  --muted: #65758b;
-  --line: rgba(128, 147, 173, 0.22);
+  --navy: #101828;
+  --brand: #2166f3;
+  --brand-soft: #e7efff;
+  --ink: #101828;
+  --muted: #667085;
+  --line: #e1e5eb;
   --surface: #ffffff;
-  --teal: #0f8a83;
-  --amber: #c77716;
-  --rose: #c34d63;
+  --teal: #1f7a47;
+  --amber: #a15c08;
+  --rose: #d92d20;
   display: grid;
   gap: 1rem;
   color: var(--ink);
@@ -404,13 +405,21 @@ button { font: inherit; }
   justify-content: space-between;
   gap: 2rem;
   padding: 1.6rem 1.75rem 2.2rem;
-  border-radius: 18px;
+  border-radius: 22px;
   color: #fff;
   background: var(--navy);
-  box-shadow: 0 16px 34px rgba(15, 47, 95, 0.17);
+  box-shadow: 0 18px 44px rgba(16, 24, 40, 0.16);
 }
 
-.organizer .command-hero { background: #123f56; }
+.organizer .command-hero { background: #101828; }
+
+.command-hero::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 8px;
+  background: linear-gradient(90deg, var(--brand) 0 58%, #b8f238 58% 80%, #ff5a4f 80%);
+}
 
 .command-hero::after {
   content: "";
@@ -429,13 +438,12 @@ button { font: inherit; }
 .hero-copy { max-width: 680px; }
 .hero-kicker, .section-kicker { margin: 0; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
 .hero-kicker { color: #a9c7f5; }
-.hero-copy h2 { margin: 0.45rem 0 0.55rem; font-family: "Avenir Next Condensed", "Arial Narrow", "PingFang SC", sans-serif; font-size: clamp(1.65rem, 2.5vw, 2.25rem); letter-spacing: 0.01em; }
+.hero-copy h2 { margin: 0.45rem 0 0.55rem; font-family: var(--font-display); font-size: clamp(1.65rem, 2.5vw, 2.25rem); letter-spacing: -0.035em; }
 .hero-copy > p:last-child { margin: 0; color: #cfddf2; line-height: 1.65; }
 
 .hero-actions { min-width: 245px; display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 0.55rem; }
 .hero-actions small { grid-column: 1 / -1; color: #aec0db; text-align: right; }
-.hero-button { border-radius: 10px; padding: 0.72rem 0.95rem; border: 1px solid transparent; cursor: pointer; font-weight: 700; transition: transform 0.18s ease, background 0.18s ease; }
-.hero-button:hover:not(:disabled) { transform: translateY(-1px); }
+.hero-button { border-radius: 10px; padding: 0.72rem 0.95rem; border: 1px solid transparent; cursor: pointer; font-weight: 700; transition: transform 180ms var(--ease-out), background var(--duration-fast) ease; }
 .hero-button.primary { color: var(--navy); background: #fff; }
 .hero-button.secondary { color: #fff; border-color: rgba(255,255,255,0.3); background: rgba(255,255,255,0.08); }
 .hero-button:disabled { opacity: 0.58; cursor: wait; }
@@ -443,27 +451,28 @@ button { font: inherit; }
 
 .track-lines { position: absolute; display: grid; grid-template-columns: repeat(5, 1fr); gap: 7px; left: 1.75rem; right: 1.75rem; bottom: 0.75rem; }
 .track-lines span { height: 3px; border-radius: 999px; background: rgba(255,255,255,0.17); }
-.track-lines span:nth-child(2), .track-lines span:nth-child(3) { background: #5fa1ff; }
+.track-lines span:nth-child(2), .track-lines span:nth-child(3) { background: #78a9ff; }
 
 .metric-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.85rem; }
-.metric-card { position: relative; min-width: 0; display: flex; align-items: center; gap: 0.8rem; padding: 1rem; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; cursor: pointer; color: var(--ink); transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease; }
-.metric-card:hover { transform: translateY(-2px); border-color: rgba(37,99,201,0.34); box-shadow: 0 10px 24px rgba(25,52,90,0.08); }
+.metric-card { position: relative; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 0.8rem; padding: 1rem 1rem 1rem 1.18rem; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; cursor: pointer; color: var(--ink); transition: transform 180ms var(--ease-out), border-color 180ms ease, box-shadow 180ms ease; }
+.metric-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--brand); }
+.metric-card.urgent::before { background: #ff5a4f; }
 .metric-card.urgent { border-color: rgba(195,77,99,0.34); }
 .metric-mark { flex: 0 0 auto; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; font-weight: 800; color: var(--brand); background: var(--brand-soft); }
 .urgent .metric-mark { color: var(--rose); background: #fff0f3; }
 .metric-copy { min-width: 0; display: grid; }
 .metric-label { color: var(--muted); font-size: 0.78rem; }
-.metric-copy strong { margin: 0.14rem 0 0.06rem; font-family: "DIN Alternate", "Roboto Mono", monospace; font-size: 1.55rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.metric-copy strong { margin: 0.14rem 0 0.06rem; font-family: var(--font-data); font-size: 1.55rem; line-height: 1; font-variant-numeric: tabular-nums; }
 .metric-note { overflow: hidden; color: #8996a8; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
 .metric-arrow { margin-left: auto; color: #a4afbd; }
 
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 1.15rem; box-shadow: 0 6px 20px rgba(24,45,74,0.035); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 1.15rem; box-shadow: var(--shadow-card); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .panel-heading.compact { align-items: center; }
 .section-kicker { color: var(--brand); }
 .panel-heading h3 { margin: 0.28rem 0 0; font-size: 1.04rem; }
 .panel-heading > span { color: var(--muted); font-size: 0.8rem; }
-.text-action { border: 0; padding: 0.25rem 0; color: var(--brand); background: transparent; cursor: pointer; font-weight: 700; }
+.text-action { border: 0; padding: 0.25rem 0; display: inline-flex; align-items: center; gap: .25rem; color: var(--brand); background: transparent; cursor: pointer; font-weight: 700; }
 
 .lifecycle-panel { padding-bottom: 1rem; }
 .lifecycle-rail { min-width: 660px; display: grid; grid-template-columns: repeat(5, 1fr); margin: 0; padding: 0.25rem 0 0; list-style: none; }
@@ -471,8 +480,7 @@ button { font: inherit; }
 .lifecycle-rail li:not(:last-child)::after { content: ""; position: absolute; top: 8px; left: calc(50% + 10px); width: calc(100% - 20px); height: 2px; background: #dce4ef; }
 .stage-hitarea { position: absolute; inset: -0.2rem 0.25rem; z-index: 2; border: 0; border-radius: 10px; background: transparent; cursor: pointer; }
 .stage-hitarea:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
-.lifecycle-rail li:hover .stage-node { transform: scale(1.08); }
-.stage-node { position: relative; z-index: 1; width: 18px; height: 18px; margin: 0 auto 0.45rem; display: grid; place-items: center; border-radius: 50%; background: #fff; border: 2px solid currentColor; }
+.stage-node { position: relative; z-index: 1; width: 18px; height: 18px; margin: 0 auto 0.45rem; display: grid; place-items: center; border-radius: 50%; background: #fff; border: 2px solid currentColor; transition: transform var(--duration-fast) var(--ease-out); }
 .stage-node span { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .lifecycle-rail strong { display: block; font-family: "DIN Alternate", "Roboto Mono", monospace; font-size: 1.35rem; color: var(--ink); }
 .lifecycle-rail p { margin: 0.12rem 0; font-size: 0.82rem; font-weight: 700; color: var(--ink); }
@@ -513,7 +521,7 @@ button { font: inherit; }
 .trend-column { height: 100%; display: grid; grid-template-rows: 20px 1fr 20px; justify-items: center; align-items: end; }
 .trend-value { color: #718096; font-family: "DIN Alternate", "Roboto Mono", monospace; font-size: 0.7rem; }
 .trend-track { width: min(28px, 64%); height: 100%; display: flex; align-items: flex-end; border-radius: 7px 7px 3px 3px; background: #eef3f9; overflow: hidden; }
-.trend-bar { width: 100%; border-radius: 7px 7px 3px 3px; background: linear-gradient(180deg, #4f86df, #255ebc); transition: height 0.4s ease; }
+.trend-bar { width: 100%; border-radius: 7px 7px 3px 3px; background: linear-gradient(180deg, #4f86df, #255ebc); }
 .organizer .trend-bar { background: linear-gradient(180deg, #2ea39b, #157b75); }
 .trend-column small { align-self: end; color: #8794a6; font-size: 0.66rem; }
 
@@ -527,14 +535,21 @@ button { font: inherit; }
 .inline-empty { min-height: 150px; display: flex; align-items: center; justify-content: center; gap: 0.8rem; color: #8795a7; }.inline-empty.compact { min-height: 110px; }.inline-empty > span { width: 34px; height: 34px; display: grid; place-items: center; border: 1px dashed #aab6c5; border-radius: 50%; }.inline-empty strong { color: #5a6b80; }.inline-empty p { margin: 0.25rem 0 0; font-size: 0.78rem; }
 
 .dashboard-loading { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.85rem; }
-.skeleton-card, .skeleton-panel { border-radius: 14px; background: linear-gradient(90deg, #e9eef5 25%, #f6f8fb 50%, #e9eef5 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+.skeleton-card, .skeleton-panel { position: relative; overflow: hidden; border-radius: 14px; background: #e9eef5; }
+.skeleton-card::after, .skeleton-panel::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,.72), transparent); transform: translateX(-100%); animation: shimmer 1.35s linear infinite; }
 .skeleton-card { height: 90px; }.skeleton-panel { height: 260px; }.skeleton-panel.wide { grid-column: 1 / 4; }.skeleton-panel:not(.wide) { grid-column: 4 / 6; }
 .state-card { min-height: 200px; display: flex; align-items: center; justify-content: center; gap: 1rem; padding: 2rem; border: 1px solid var(--line); border-radius: 16px; background: #fff; }.state-mark { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: #fff; background: var(--rose); font-weight: 800; }.state-card h3 { margin: 0; }.state-card p { margin: 0.35rem 0 0; color: var(--muted); }.state-card button { margin-left: 1rem; padding: 0.62rem 0.85rem; border: 0; border-radius: 9px; color: #fff; background: var(--brand); cursor: pointer; }
 
 button:focus-visible { outline: 3px solid rgba(37,99,201,0.28); outline-offset: 2px; }
 
 @keyframes spin { to { transform: rotate(360deg); } }
-@keyframes shimmer { to { background-position: -200% 0; } }
+@keyframes shimmer { to { transform: translateX(100%); } }
+
+@media (hover: hover) and (pointer: fine) {
+  .hero-button:hover:not(:disabled) { transform: translateY(-1px); }
+  .metric-card:hover { transform: translateY(-2px); border-color: rgba(37,99,201,0.34); box-shadow: 0 10px 24px rgba(25,52,90,0.08); }
+  .lifecycle-rail li:hover .stage-node { transform: scale(1.08); }
+}
 
 @media (max-width: 1220px) {
   .metric-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -584,6 +599,9 @@ button:focus-visible { outline: 3px solid rgba(37,99,201,0.28); outline-offset: 
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+  .skeleton-card::after, .skeleton-panel::after { display: none; }
+  .spinning { animation-duration: 1.4s; }
+  .hero-button, .metric-card, .stage-node { transition: background var(--duration-fast) ease, border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease; }
+  .hero-button:hover:not(:disabled), .metric-card:hover, .lifecycle-rail li:hover .stage-node { transform: none; }
 }
 </style>

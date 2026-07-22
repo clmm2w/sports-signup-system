@@ -1,12 +1,21 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { ArrowLeft, Badge, Phone, UserRound } from '@lucide/vue'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { useToast } from '../../composables/useToast'
 import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from '../../utils/api'
-import { getIdCardBirthdate, getIdCardError, normalizeIdCard } from '../../utils/idCard'
+import { getIdCardBirthdate, getIdCardError, getIdCardGender } from '../../utils/idCard'
+import {
+  IDENTITY_TYPES,
+  getFixedIssuingCountry,
+  getIdentityDocumentError,
+  inferIdentityType,
+  isMainlandIdentity,
+  normalizeIdentityNumber,
+} from '../../utils/identityDocument'
 
 const router = useRouter()
 const { currentUser, isAuthenticated, updateProfile, updateUnit, unbindUnit, clearLocalUnit, changePassword } = useAuth()
@@ -25,6 +34,8 @@ const profileForm = reactive({
   realName: '',
   nickname: '',
   phone: '',
+  identityType: '',
+  issuingCountry: '',
   idCard: '',
   gender: '',
   birthdate: '',
@@ -48,11 +59,14 @@ const passwordForm = reactive({
 
 const user = computed(() => currentUser.value)
 const latestUnitCreateRequest = computed(() => unitCreateRequests.value[0] || null)
+const profileIdentityAutoDetected = computed(() => isMainlandIdentity(profileForm.identityType) && Boolean(getIdCardGender(profileForm.idCard)))
 
 if (user.value) {
   profileForm.realName = user.value.realName || ''
   profileForm.nickname = user.value.nickname || ''
   profileForm.phone = user.value.phone || ''
+  profileForm.identityType = user.value.identityType || inferIdentityType(user.value.idCard)
+  profileForm.issuingCountry = user.value.issuingCountry || getFixedIssuingCountry(profileForm.identityType)
   profileForm.idCard = user.value.idCard || ''
   profileForm.gender = user.value.gender || ''
   profileForm.birthdate = user.value.birthdate || ''
@@ -139,20 +153,26 @@ function goBack() {
 }
 
 function startEditProfile() {
+  const idCard = user.value?.idCard || ''
   profileForm.realName = user.value?.realName || ''
   profileForm.nickname = user.value?.nickname || ''
   profileForm.phone = user.value?.phone || ''
-  profileForm.idCard = user.value?.idCard || ''
-  profileForm.gender = user.value?.gender || ''
-  profileForm.birthdate = user.value?.birthdate || ''
+  profileForm.identityType = user.value?.identityType || inferIdentityType(idCard)
+  profileForm.issuingCountry = user.value?.issuingCountry || getFixedIssuingCountry(profileForm.identityType)
+  profileForm.idCard = idCard
+  profileForm.gender = getIdCardGender(idCard) || user.value?.gender || ''
+  profileForm.birthdate = getIdCardBirthdate(idCard) || user.value?.birthdate || ''
   profileForm.avatarUrl = user.value?.avatarUrl || ''
   editProfile.value = true
 }
 
 function handleProfileIdCardInput() {
+  if (!isMainlandIdentity(profileForm.identityType)) return
   const birthdate = getIdCardBirthdate(profileForm.idCard)
-  if (birthdate) {
+  const gender = getIdCardGender(profileForm.idCard)
+  if (gender) {
     profileForm.birthdate = birthdate
+    profileForm.gender = gender
   }
 }
 
@@ -175,7 +195,9 @@ async function handleAvatarChange(event) {
     const result = await updateProfile({
       realName: profileForm.realName.trim() || user.value?.realName || '',
       nickname: profileForm.nickname.trim() || user.value?.nickname || '',
-      idCard: normalizeIdCard(profileForm.idCard || user.value?.idCard || ''),
+      identityType: profileForm.identityType || user.value?.identityType || '',
+      issuingCountry: profileForm.issuingCountry || user.value?.issuingCountry || '',
+      idCard: normalizeIdentityNumber(profileForm.identityType, profileForm.idCard || user.value?.idCard || ''),
       gender: profileForm.gender || user.value?.gender || '',
       birthdate: profileForm.birthdate || user.value?.birthdate || '',
       phone: profileForm.phone.trim() || user.value?.phone || '',
@@ -195,17 +217,22 @@ async function handleAvatarChange(event) {
 }
 
 async function saveProfile() {
-  if (!profileForm.realName.trim() || !profileForm.nickname.trim()) {
-    showToast('请填写真实姓名和昵称', 'error')
+  if (!profileForm.realName.trim()) {
+    showToast('请填写真实姓名', 'error')
     return
   }
-  const idCard = normalizeIdCard(profileForm.idCard)
-  const idCardError = getIdCardError(idCard)
+  const nickname = profileForm.nickname.trim() || user.value?.nickname || profileForm.realName.trim()
+  const identityType = profileForm.identityType || inferIdentityType(profileForm.idCard)
+  const issuingCountry = profileForm.issuingCountry || getFixedIssuingCountry(identityType)
+  const idCard = normalizeIdentityNumber(identityType, profileForm.idCard)
+  const idCardError = identityType === IDENTITY_TYPES.PASSPORT
+    ? getIdentityDocumentError(identityType, issuingCountry, idCard)
+    : getIdCardError(idCard)
   if (idCardError) {
     showToast(idCardError, 'error')
     return
   }
-  const idBirthdate = getIdCardBirthdate(idCard)
+  const idBirthdate = isMainlandIdentity(identityType) ? getIdCardBirthdate(idCard) : ''
   const birthdate = idBirthdate || profileForm.birthdate
   if (idBirthdate && profileForm.birthdate && profileForm.birthdate !== idBirthdate) {
     showToast('出生日期与身份证号不一致', 'error')
@@ -222,7 +249,9 @@ async function saveProfile() {
 
   const result = await updateProfile({
     realName: profileForm.realName.trim(),
-    nickname: profileForm.nickname.trim(),
+    nickname,
+    identityType,
+    issuingCountry,
     idCard,
     gender: profileForm.gender,
     birthdate,
@@ -368,7 +397,7 @@ async function savePassword() {
 
 <template>
   <main class="profile-page">
-    <button type="button" class="back-up" @click="goBack" aria-label="返回上级">←</button>
+    <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
 
     <section class="container" v-if="isAuthenticated && user">
       <header class="header-card glass">
@@ -394,12 +423,11 @@ async function savePassword() {
         />
 
         <div class="user-meta" v-if="!editProfile">
-          <p>👤 {{ user.realName || user.nickname || '-' }}</p>
-          <p>昵称：{{ user.nickname || '-' }}</p>
-          <p>身份证号：{{ user.idCard || '-' }}</p>
+          <p><UserRound :size="17" />{{ user.realName || user.nickname || '-' }}</p>
+          <p>证件号：{{ user.idCard || '-' }}</p>
           <p>性别/生日：{{ user.gender || '-' }} · {{ user.birthdate || '-' }}</p>
-          <p>📞 {{ user.phone || '-' }}</p>
-          <p>🪪 {{ user.username || '-' }}</p>
+          <p><Phone :size="17" />{{ user.phone || '-' }}</p>
+          <p><Badge :size="17" />{{ user.username || '-' }}</p>
         </div>
 
         <div class="edit-form" v-else>
@@ -408,34 +436,29 @@ async function savePassword() {
             <input v-model="profileForm.realName" type="text" />
           </label>
           <label>
-            <span>昵称</span>
-            <input v-model="profileForm.nickname" type="text" />
-          </label>
-          <label>
             <span>证件号</span>
             <input v-model="profileForm.idCard" type="text" @input="handleProfileIdCardInput" />
           </label>
-          <p class="form-hint" v-if="getIdCardBirthdate(profileForm.idCard)">
-            性别和出生日期将由身份证号自动同步。
-          </p>
           <label>
             <span>性别</span>
-            <select v-model="profileForm.gender">
+            <select v-model="profileForm.gender" :disabled="profileIdentityAutoDetected">
               <option value="">请选择</option>
               <option value="男">男</option>
               <option value="女">女</option>
             </select>
+            <small v-if="profileIdentityAutoDetected" class="form-hint">根据身份证自动识别</small>
           </label>
           <label>
             <span>出生日期</span>
-            <input v-model="profileForm.birthdate" type="date" />
+            <input v-model="profileForm.birthdate" type="date" :disabled="profileIdentityAutoDetected" />
+            <small v-if="profileIdentityAutoDetected" class="form-hint">根据身份证自动识别</small>
           </label>
           <label>
             <span>手机号</span>
             <input v-model="profileForm.phone" type="text" />
           </label>
           <label>
-            <span>登录账号（不可修改）</span>
+            <span>用户名（不可修改）</span>
             <input type="text" :value="user?.username || ''" readonly />
           </label>
         </div>
@@ -549,7 +572,7 @@ async function savePassword() {
         </label>
 
         <label>
-          <span>联系电话</span>
+          <span>单位联系电话</span>
           <input v-model="unitForm.contactPhone" type="text" />
         </label>
 
@@ -587,20 +610,20 @@ async function savePassword() {
 .profile-page {
   min-height: 100vh;
   background:
-    radial-gradient(circle at 10% 8%, rgba(255, 106, 0, 0.14) 0%, transparent 34%),
+    radial-gradient(circle at 10% 8%, rgba(33, 102, 243, 0.14) 0%, transparent 34%),
     linear-gradient(180deg, #f8f8f9 0%, #eeeff2 100%);
   padding: 1rem;
 }
-.back-up { position: fixed; top: 1.05rem; left: 1.05rem; z-index: 30; width: 42px; height: 42px; border: 1px solid rgba(255, 106, 0, 0.38); border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #9a3412; font-size: 1.18rem; font-weight: 700; display: grid; place-items: center; cursor: pointer; }
+.back-up { position: fixed; top: 1.05rem; left: 1.05rem; z-index: 30; width: 42px; height: 42px; border: 1px solid rgba(33, 102, 243, 0.38); border-radius: 999px; background: rgba(255, 255, 255, 0.92); color: #9a3412; font-size: 1.18rem; font-weight: 700; display: grid; place-items: center; cursor: pointer; }
 .container { width: min(1200px, 100%); margin: 0 auto; display: grid; gap: 1rem; }
-.glass { background: rgba(255, 255, 255, 0.84); border: 1px solid rgba(255, 106, 0, 0.16); border-radius: 16px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08); }
+.glass { background: rgba(255, 255, 255, 0.84); border: 1px solid rgba(33, 102, 243, 0.16); border-radius: 16px; box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08); }
 .header-card { padding: 1rem 1.2rem; }
 .header-card h1 { font-size: 1.4rem; font-weight: 700; }
 .user-card { padding: 1.25rem; display: grid; grid-template-columns: 108px 1fr auto; gap: 1.2rem; align-items: center; }
 .avatar-panel { display: grid; justify-items: center; gap: 0.45rem; }
-.avatar { width: 84px; height: 84px; border-radius: 14px; border: 1px solid rgba(255, 106, 0, 0.24); background: linear-gradient(145deg, #fff2e8, #fff8f3); color: #c2410c; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
+.avatar { width: 84px; height: 84px; border-radius: 14px; border: 1px solid rgba(33, 102, 243, 0.24); background: linear-gradient(145deg, #fff2e8, #fff8f3); color: #c2410c; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
-.avatar-action { border: 1px solid rgba(255, 106, 0, 0.28); background: #fff7ed; color: #c2410c; border-radius: 999px; height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; cursor: pointer; }
+.avatar-action { border: 1px solid rgba(33, 102, 243, 0.28); background: #fff7ed; color: #c2410c; border-radius: 999px; height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; cursor: pointer; }
 .avatar-action:hover { background: #ffedd5; }
 .hidden-file-input { display: none; }
 .user-meta p { font-size: 1.06rem; font-weight: 620; color: #1f2937; }
@@ -613,17 +636,18 @@ async function savePassword() {
 .edit-form { display: grid; gap: 0.7rem; }
 .edit-form label { display: grid; gap: 0.34rem; }
 .edit-form span { color: #4b5563; font-size: 0.9rem; }
-.edit-form input { height: 40px; border-radius: 10px; border: 1px solid rgba(255, 106, 0, 0.24); padding: 0 0.75rem; }
+.edit-form input { height: 40px; border-radius: 10px; border: 1px solid rgba(33, 102, 243, 0.24); padding: 0 0.75rem; }
+.edit-form :is(input, select):disabled { color: #64748b; background: #f1f5f9; cursor: not-allowed; opacity: 1; }
 .form-hint { color: #64748b; font-size: 0.84rem; margin: -0.2rem 0 0; }
 .unit-area { padding: 1rem 1.1rem; }
 .unit-title-row { margin-bottom: 0.7rem; }
 .unit-title-row h2 { font-size: 1rem; color: #6b7280; font-weight: 600; }
-.unit-card { border: 1px solid rgba(255, 106, 0, 0.2); border-radius: 12px; background: #fff; padding: 0.95rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.unit-card { border: 1px solid rgba(33, 102, 243, 0.2); border-radius: 12px; background: #fff; padding: 0.95rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .unit-name { font-size: 1.05rem; font-weight: 650; color: #111827; }
 .unit-actions { display: inline-flex; align-items: center; gap: 1rem; }
 .link-btn { border: none; background: transparent; color: #2563eb; cursor: pointer; font-size: 0.95rem; }
 .link-btn.danger { color: #ea580c; }
-.unit-empty { border: 1px dashed rgba(255, 106, 0, 0.35); border-radius: 12px; background: rgba(255, 255, 255, 0.94); padding: 0.95rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
+.unit-empty { border: 1px dashed rgba(33, 102, 243, 0.35); border-radius: 12px; background: rgba(255, 255, 255, 0.94); padding: 0.95rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
 .unit-empty-main { display: grid; gap: 0.55rem; min-width: 0; }
 .empty-title { color: #111827; font-weight: 700; }
 .empty-note, .request-status p { color: #475569; }
@@ -644,10 +668,24 @@ async function savePassword() {
 .password-modal h3, .unit-modal h3 { font-size: 1.18rem; font-weight: 700; margin-bottom: 0.2rem; }
 .password-modal label, .unit-modal label { display: grid; gap: 0.34rem; }
 .password-modal span, .unit-modal span { color: #475569; font-size: 0.9rem; }
-.password-modal input, .unit-modal input, .unit-modal select { height: 40px; border-radius: 10px; border: 1px solid rgba(255, 106, 0, 0.24); padding: 0 0.75rem; background: #fff; }
+.password-modal input, .unit-modal input, .unit-modal select { height: 40px; border-radius: 10px; border: 1px solid rgba(33, 102, 243, 0.24); padding: 0 0.75rem; background: #fff; }
 .password-modal input[readonly] { background: #f8fafc; }
 .modal-note { color: #6b7280; font-size: 0.9rem; margin-top: -0.12rem; }
 .modal-error { color: #b91c1c; font-size: 0.9rem; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-top: 0.2rem; }
 @media (max-width: 900px) { .user-card { grid-template-columns: 1fr; justify-items: start; } .actions, .unit-actions, .unit-empty-actions { flex-wrap: wrap; } .unit-empty { flex-direction: column; align-items: flex-start; } }
+</style>
+
+<style scoped>
+.profile-page { min-height: 100vh; padding: 1rem; background: linear-gradient(90deg,rgba(33,102,243,.035) 1px,transparent 1px),linear-gradient(rgba(33,102,243,.035) 1px,transparent 1px),var(--canvas); background-size: 40px 40px; color: var(--ink); }
+.back-up { top: 1rem; left: 1rem; width: 44px; height: 44px; border: 1px solid var(--line); background: rgba(255,255,255,.9); color: var(--ink); box-shadow: var(--shadow-card); backdrop-filter: blur(16px); }
+.container { width: min(1120px,calc(100% - 5rem)); gap: 1rem; }.glass { border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: rgba(255,255,255,.96); box-shadow: var(--shadow-card); }
+.header-card { position: relative; min-height: 118px; padding: 1.5rem 1.7rem; display: flex; align-items: end; overflow: hidden; background: #101828; }.header-card::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 10px; background: linear-gradient(var(--brand) 0 54%,var(--finish) 54% 77%,var(--coral) 77%); }.header-card::after { content: 'PROFILE / ACCESS'; position: absolute; right: 1.2rem; top: 1.1rem; color: rgba(255,255,255,.3); font: 720 .6rem/1 var(--font-data); letter-spacing: .12em; }.header-card h1 { margin: 0; color: #fff; font-size: clamp(1.55rem,3vw,2.2rem); letter-spacing: -.04em; }
+.user-card { grid-template-columns: 118px minmax(0,1fr) auto; padding: 1.3rem; }.avatar { width: 92px; height: 92px; border: 1px solid #c7d7f5; border-radius: 22px; background: var(--brand-soft); color: var(--brand); }.avatar-action { min-height: 32px; border: 1px solid var(--line); background: #fff; color: var(--brand); }
+.user-meta p { display: flex; align-items: center; gap: .48rem; color: var(--text-secondary); font-size: .92rem; font-weight: 580; }.user-meta p:first-child { color: var(--ink); font-size: 1.15rem; font-weight: 740; }.user-meta svg { color: var(--brand); }
+.btn { min-height: 42px; border-radius: 11px; font-weight: 680; }.btn-primary { background: var(--brand); box-shadow: 0 7px 16px rgba(33,102,243,.18); }.btn-warn { background: #fff8e7; color: #8a4b08; border: 1px solid #f2d18a; }.btn-muted { background: var(--surface-soft); color: var(--text-secondary); }
+.edit-form :is(input,select),.password-modal :is(input,select),.unit-modal :is(input,select) { min-height: 44px; border: 1px solid #cbd2dc; border-radius: 11px; background: #fff; color: var(--ink); }.edit-form :is(input,select):focus,.password-modal :is(input,select):focus,.unit-modal :is(input,select):focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--focus-ring); outline: 0; }
+.unit-area { padding: 1.15rem; }.unit-title-row h2 { color: var(--ink); font-size: 1.05rem; }.unit-card,.unit-empty { border-color: var(--line); border-radius: 15px; background: #f9fafc; }.link-btn { color: var(--brand); }.link-btn.danger { color: var(--danger); }.status-pill.pending { background: #fff8e7; color: #8a4b08; }.status-pill.approved { background: #effbea; color: #176b3a; }.status-pill.rejected { background: #fff1f0; color: #9f2924; }
+.modal-mask { background: rgba(9,16,29,.52); backdrop-filter: blur(8px); }.password-modal,.unit-modal { border: 1px solid rgba(255,255,255,.82); border-radius: 24px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-material); }
+@media (max-width: 900px) { .profile-page { padding: .5rem; padding-top: 4.3rem; }.container { width: 100%; }.header-card { min-height: 96px; }.user-card { grid-template-columns: 1fr; }.actions { width: 100%; }.actions .btn { flex: 1; }.header-card::after { display: none; } }
 </style>

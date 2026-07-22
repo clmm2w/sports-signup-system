@@ -420,48 +420,50 @@ async function deleteBatchUsers() {
       <section class="user-edit-modal">
         <header class="user-edit-head">
           <h3>用户管理_详情页</h3>
-          <button type="button" class="modal-close" @click="closeUserEditModal">×</button>
+          <button type="button" class="modal-close" @click="closeUserEditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
-        <div class="user-edit-grid">
-          <label><span>用户名</span><input type="text" :value="userEditForm.username" disabled /></label>
-          <label><span class="required">姓名</span><input v-model="userEditForm.name" type="text" /></label>
-          <label><span class="required">手机号</span><input v-model="userEditForm.phone" type="text" /></label>
-          <label>
-            <span class="required">系统角色</span>
-            <select v-model="userEditForm.type"><option value="报名方">报名方</option><option value="编排方">编排方</option><option value="管理员">管理员</option></select>
-          </label>
-          <label v-if="userEditForm.type === '报名方'">
-            <span class="required">报名账号类型</span>
-            <select v-model="userEditForm.userType">
-              <option v-for="type in signupUserTypeOptions" :key="type.value" :value="type.value">{{ type.label }}</option>
-            </select>
-          </label>
-          <label>
-            <span>是否启用</span>
-            <button type="button" class="switch-btn" :class="{ on: userEditForm.enabled }" @click="userEditForm.enabled = !userEditForm.enabled">
-              <span class="switch-dot" />
-            </button>
-          </label>
-        </div>
-
-        <section class="binding-section">
-          <div class="binding-head">
-            <h4>关联单位</h4>
-            <button class="btn btn-primary" type="button" @click="openUserUnitBindModal">单位绑定</button>
+        <div class="user-edit-scroll">
+          <div class="user-edit-grid">
+            <label><span>用户名</span><input type="text" :value="userEditForm.username" disabled /></label>
+            <label><span class="required">姓名</span><input v-model="userEditForm.name" type="text" /></label>
+            <label><span class="required">手机号</span><input v-model="userEditForm.phone" type="text" /></label>
+            <label>
+              <span class="required">系统角色</span>
+              <select v-model="userEditForm.type"><option value="报名方">报名方</option><option value="编排方">编排方</option><option value="管理员">管理员</option></select>
+            </label>
+            <label v-if="userEditForm.type === '报名方'">
+              <span class="required">报名账号类型</span>
+              <select v-model="userEditForm.userType">
+                <option v-for="type in signupUserTypeOptions" :key="type.value" :value="type.value">{{ type.label }}</option>
+              </select>
+            </label>
+            <label>
+              <span>是否启用</span>
+              <button type="button" class="switch-btn" :class="{ on: userEditForm.enabled }" @click="userEditForm.enabled = !userEditForm.enabled">
+                <span class="switch-dot" />
+              </button>
+            </label>
           </div>
 
-          <article v-if="selectedUserUnit" class="bound-unit-card">
-            <h5>单位名称</h5>
-            <p class="unit-main">{{ selectedUserUnit.name }}</p>
-            <div class="unit-extra-grid">
-              <div><strong>地区</strong><span>{{ selectedUserUnit.region }}</span></div>
-              <div><strong>单位类型</strong><span>{{ selectedUserUnit.type }}</span></div>
+          <section class="binding-section">
+            <div class="binding-head">
+              <h4>关联单位</h4>
+              <button class="btn btn-primary" type="button" @click="openUserUnitBindModal">单位绑定</button>
             </div>
-            <button class="text-op danger" type="button" @click="unbindUserUnit">取消绑定</button>
-          </article>
-          <p v-else class="empty-bind">暂未绑定单位</p>
-        </section>
+
+            <article v-if="selectedUserUnit" class="bound-unit-card">
+              <h5>单位名称</h5>
+              <p class="unit-main">{{ selectedUserUnit.name }}</p>
+              <div class="unit-extra-grid">
+                <div><strong>地区</strong><span>{{ selectedUserUnit.region }}</span></div>
+                <div><strong>单位类型</strong><span>{{ selectedUserUnit.type }}</span></div>
+              </div>
+              <button class="text-op danger" type="button" @click="unbindUserUnit">取消绑定</button>
+            </article>
+            <p v-else class="empty-bind">暂未绑定单位</p>
+          </section>
+        </div>
 
         <div class="modal-actions">
           <button class="btn btn-primary" type="button" @click="saveUserEdit">保存</button>
@@ -474,7 +476,7 @@ async function deleteBatchUsers() {
       <section class="bind-unit-modal">
         <header class="user-edit-head">
           <h3>用户管理_关联单位</h3>
-          <button type="button" class="modal-close" @click="closeUserUnitBindModal">×</button>
+          <button type="button" class="modal-close" @click="closeUserUnitBindModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <label class="bind-search">
@@ -506,7 +508,7 @@ async function deleteBatchUsers() {
       <section class="simple-modal">
         <header class="simple-modal-head">
           <h3>用户管理_修改密码</h3>
-          <button type="button" class="modal-close" @click="closeUserPasswordModal">×</button>
+          <button type="button" class="modal-close" @click="closeUserPasswordModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
         <div class="simple-modal-body">
           <label><span>用户名</span><input type="text" :value="userPasswordForm.username" disabled /></label>
@@ -524,7 +526,7 @@ async function deleteBatchUsers() {
       <section class="register-modal">
         <header class="simple-modal-head">
           <h3>Register</h3>
-          <button type="button" class="modal-close" @click="closeAddUserModal">×</button>
+          <button type="button" class="modal-close" @click="closeAddUserModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
         <div class="simple-modal-body register-body">
           <label><input v-model="addUserForm.username" type="text" placeholder="请输入用户名" /></label>
@@ -594,19 +596,21 @@ async function deleteBatchUsers() {
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
 .btn-register { background: #6475e7; }
 .btn-danger { background: #dc2626; }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
-.user-edit-modal { width: min(1040px, 100%); max-height: calc(100vh - 2rem); overflow: auto; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
-.user-edit-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
+.modal-mask ~ .modal-mask { z-index: var(--z-modal-nested); }
+.user-edit-modal { width: min(1040px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; overflow: hidden; background: #fff; border-radius: 8px; border: 1px solid #e5e7eb; }
+.user-edit-head { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .user-edit-head h3 { margin: 0; font-size: 1.08rem; color: #0f172a; }
 .modal-close { border: none; background: transparent; font-size: 1.8rem; line-height: 1; color: #6b7280; cursor: pointer; }
+.user-edit-scroll { min-height: 0; flex: 1; overflow: auto; }
 .user-edit-grid { padding: 1.2rem; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 1.4rem; }
 .user-edit-grid label { display: grid; gap: 0.35rem; }
 .user-edit-grid span { color: #111827; font-size: 0.92rem; font-weight: 550; }
 .user-edit-grid input, .user-edit-grid select { height: 40px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.72rem; background: #fff; }
 .user-edit-grid input:disabled { background: #f3f4f6; color: #9ca3af; }
-.switch-btn { width: 48px; height: 28px; border: none; border-radius: 999px; background: #cbd5e1; position: relative; cursor: pointer; transition: background 0.18s ease; margin-top: 4px; }
+.switch-btn { width: 48px; height: 28px; border: none; border-radius: 999px; background: #cbd5e1; position: relative; cursor: pointer; transition: background var(--duration-fast) ease; margin-top: 4px; }
 .switch-btn.on { background: #22c55e; }
-.switch-dot { width: 22px; height: 22px; border-radius: 50%; background: #fff; position: absolute; top: 3px; left: 3px; transition: transform 0.18s ease; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24); }
+.switch-dot { width: 22px; height: 22px; border-radius: 50%; background: #fff; position: absolute; top: 3px; left: 3px; transition: transform 180ms var(--ease-in-out); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24); }
 .switch-btn.on .switch-dot { transform: translateX(20px); }
 .binding-section { padding: 0 1.2rem 1rem; }
 .binding-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem; }
@@ -638,10 +642,12 @@ async function deleteBatchUsers() {
 .single-cta { justify-content: stretch; }
 .single-cta .btn { width: 100%; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
+.user-edit-modal > .modal-actions { flex: 0 0 auto; padding: .85rem 1.2rem 1rem; border-top: 1px solid #e5e7eb; background: #fff; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }
 .required::before { content: '*'; color: #dc2626; margin-right: 4px; }
 
 @media (max-width: 1280px) { .query-grid { grid-template-columns: 1fr 1fr; } .query-actions { grid-column: 1 / -1; justify-content: flex-end; } }
-@media (max-width: 980px) { .info-card { grid-template-columns: 1fr; } .actions { flex-wrap: wrap; } }
-@media (max-width: 700px) { .query-grid { grid-template-columns: 1fr; } .query-actions { justify-content: flex-start; } .pager { flex-direction: column; align-items: flex-start; } }
+@media (max-width: 980px) { .info-card { grid-template-columns: 1fr; } .actions { flex-wrap: wrap; } .user-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .query-grid, .user-edit-grid, .unit-extra-grid { grid-template-columns: 1fr; } .query-actions { justify-content: flex-start; } .pager { flex-direction: column; align-items: flex-start; } .modal-mask { padding: .5rem; align-items: end; } .user-edit-modal, .simple-modal, .register-modal, .bind-unit-modal { max-height: calc(100vh - 1rem); border-radius: 18px 18px 12px 12px; } .user-edit-grid { padding: 1rem; } .binding-section { padding-inline: 1rem; } .binding-head { align-items: flex-start; gap: .75rem; } .user-edit-modal > .modal-actions { padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .switch-dot { transition: none; } }
 </style>

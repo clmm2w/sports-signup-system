@@ -1,9 +1,12 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.BadgeExportRequest;
+import com.example.signupbackend.entity.BadgeExportTaskVO;
+import com.example.signupbackend.entity.BadgeDownloadVO;
 import com.example.signupbackend.entity.BadgeVerifyVO;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.BadgeExportService;
+import com.example.signupbackend.service.BadgeExportTaskService;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,6 +14,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -20,6 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 @RestController
 @RequestMapping("/badges")
@@ -29,6 +34,64 @@ public class BadgeExportController {
 
     @Autowired
     private AuthUserResolver authUserResolver;
+
+    @Autowired
+    private BadgeExportTaskService badgeExportTaskService;
+
+    @PostMapping("/exports")
+    public Response<BadgeExportTaskVO> createExport(@RequestHeader(value = "Authorization", required = false) String token,
+                                                    @RequestBody BadgeExportRequest request) {
+        try {
+            User currentUser = authUserResolver.resolve(token);
+            return Response.success(badgeExportTaskService.create(request, currentUser));
+        } catch (SecurityException e) {
+            return Response.error(403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            return Response.error(400, e.getMessage());
+        } catch (Exception e) {
+            return Response.error(500, e.getMessage());
+        }
+    }
+
+    @GetMapping("/exports/{taskId}")
+    public Response<BadgeExportTaskVO> getExport(@RequestHeader(value = "Authorization", required = false) String token,
+                                                 @PathVariable String taskId) {
+        try {
+            return Response.success(badgeExportTaskService.find(taskId, authUserResolver.resolve(token)));
+        } catch (SecurityException e) {
+            return Response.error(403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            return Response.error(404, e.getMessage());
+        } catch (Exception e) {
+            return Response.error(500, e.getMessage());
+        }
+    }
+
+    @GetMapping("/exports")
+    public Response<List<BadgeExportTaskVO>> listExports(@RequestHeader(value = "Authorization", required = false) String token,
+                                                         @RequestParam Long eventId) {
+        try {
+            return Response.success(badgeExportTaskService.findRecent(eventId, authUserResolver.resolve(token)));
+        } catch (SecurityException e) {
+            return Response.error(403, e.getMessage());
+        } catch (Exception e) {
+            return Response.error(500, e.getMessage());
+        }
+    }
+
+    @GetMapping("/exports/{taskId}/download-url")
+    public Response<BadgeDownloadVO> getDownloadUrl(@RequestHeader(value = "Authorization", required = false) String token,
+                                                     @PathVariable String taskId) {
+        try {
+            return Response.success(badgeExportTaskService.createDownload(taskId, authUserResolver.resolve(token)));
+        } catch (SecurityException e) {
+            return Response.error(403, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            return Response.error(404, e.getMessage());
+        } catch (Exception e) {
+            return Response.error(409, e.getMessage());
+        }
+    }
 
     @PostMapping("/export")
     public ResponseEntity<byte[]> exportBadges(@RequestHeader(value = "Authorization", required = false) String token,

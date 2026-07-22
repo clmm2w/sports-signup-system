@@ -12,6 +12,7 @@ import com.example.signupbackend.mapper.UnitCreateRequestMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.utils.IdCardUtils;
+import com.example.signupbackend.utils.IdentityDocumentUtils;
 import org.springframework.stereotype.Service;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -177,6 +178,9 @@ public class UserServiceImpl implements UserService {
         user.setPassword(password);
         user.setNickname(blankToDefault(nickname, normalizedName));
         user.setRealName(normalizedName);
+        String identityType = IdentityDocumentUtils.inferSupportedType(normalizedIdCard);
+        user.setIdentityType(identityType);
+        user.setIssuingCountry(IdentityDocumentUtils.fixedCountry(identityType));
         user.setIdCard(normalizedIdCard);
         user.setGender(normalizedGender);
         user.setBirthdate(normalizedBirthdate);
@@ -369,7 +373,10 @@ public class UserServiceImpl implements UserService {
         String nextNickname = blankToDefault(payload == null ? null : payload.getNickname(), user.getNickname());
         String nextRealName = blankToDefault(payload == null ? null : payload.getRealName(), user.getRealName());
         String nextPhone = payload == null ? user.getPhone() : blankToNull(payload.getPhone());
-        String nextIdCard = payload == null ? user.getIdCard() : IdCardUtils.normalize(payload.getIdCard());
+        String rawNextIdCard = payload == null ? user.getIdCard() : payload.getIdCard();
+        String nextIdCard = rawNextIdCard;
+        String nextIdentityType = user.getIdentityType();
+        String nextIssuingCountry = user.getIssuingCountry();
         String nextGender = payload == null ? user.getGender() : blankToDefault(payload.getGender(), user.getGender());
         LocalDate nextBirthdate = payload == null || payload.getBirthdate() == null ? user.getBirthdate() : payload.getBirthdate();
         boolean requiresIdentity = "user".equals(user.getRole()) && "athlete".equals(user.getUserType());
@@ -381,9 +388,23 @@ public class UserServiceImpl implements UserService {
             throw new IllegalArgumentException("请填写真实姓名");
         }
         if (requiresIdentity || (nextIdCard != null && !nextIdCard.isBlank())) {
-            String idCardError = IdCardUtils.validate(nextIdCard);
-            if (!idCardError.isEmpty()) {
-                throw new IllegalArgumentException(idCardError);
+            if (IdentityDocumentUtils.PASSPORT.equals(user.getIdentityType())) {
+                IdentityDocumentUtils.IdentityDocument identity = IdentityDocumentUtils.normalizeAndValidateManual(
+                        user.getIdentityType(),
+                        user.getIssuingCountry(),
+                        rawNextIdCard
+                );
+                nextIdCard = identity.number();
+                nextIdentityType = identity.type();
+                nextIssuingCountry = identity.country();
+            } else {
+                nextIdCard = IdCardUtils.normalize(rawNextIdCard);
+                String idCardError = IdCardUtils.validate(nextIdCard);
+                if (!idCardError.isEmpty()) {
+                    throw new IllegalArgumentException(idCardError);
+                }
+                nextIdentityType = IdentityDocumentUtils.inferSupportedType(nextIdCard);
+                nextIssuingCountry = IdentityDocumentUtils.fixedCountry(nextIdentityType);
             }
         }
         LocalDate idBirthdate = IdCardUtils.birthdate(nextIdCard);
@@ -409,15 +430,20 @@ public class UserServiceImpl implements UserService {
         assertPhoneAvailable(nextPhone, user.getId());
         assertIdCardAvailableForUser(nextIdCard, user.getId());
 
+        String oldPhone = user.getPhone();
         String oldIdCard = user.getIdCard();
         user.setNickname(nextNickname.trim());
         user.setRealName(nextRealName == null ? null : nextRealName.trim());
         user.setPhone(nextPhone);
+        user.setIdentityType(blankToNull(nextIdCard) == null ? user.getIdentityType() : nextIdentityType);
+        user.setIssuingCountry(blankToNull(nextIdCard) == null ? user.getIssuingCountry() : nextIssuingCountry);
         user.setIdCard(blankToNull(nextIdCard));
         user.setGender(blankToNull(nextIdCard) == null ? user.getGender() : nextGender);
         user.setBirthdate(blankToNull(nextIdCard) == null ? user.getBirthdate() : nextBirthdate);
         user.setAvatarUrl(blankToDefault(payload == null ? null : payload.getAvatarUrl(), user.getAvatarUrl()));
-        if (oldIdCard != null && oldIdCard.equals(user.getUsername()) && user.getIdCard() != null && !oldIdCard.equals(user.getIdCard())) {
+        if (oldPhone != null && oldPhone.equals(user.getUsername()) && nextPhone != null && !oldPhone.equals(nextPhone)) {
+            user.setUsername(nextPhone);
+        } else if (oldIdCard != null && oldIdCard.equals(user.getUsername()) && user.getIdCard() != null && !oldIdCard.equals(user.getIdCard())) {
             User usernameOwner = userMapper.findByUsername(user.getIdCard());
             if (usernameOwner != null && !Objects.equals(usernameOwner.getId(), user.getId())) {
                 throw new IllegalArgumentException("该身份证号已被其他账号使用");
@@ -509,6 +535,9 @@ public class UserServiceImpl implements UserService {
             LocalDate idBirthdate = IdCardUtils.birthdate(idCard);
             String idGender = IdCardUtils.gender(idCard);
             user.setIdCard(idCard);
+            String identityType = IdentityDocumentUtils.inferSupportedType(idCard);
+            user.setIdentityType(identityType);
+            user.setIssuingCountry(IdentityDocumentUtils.fixedCountry(identityType));
             if (!idGender.isBlank()) {
                 user.setGender(idGender);
             } else {
@@ -539,6 +568,9 @@ public class UserServiceImpl implements UserService {
         if (athlete == null) {
             return;
         }
+        athlete.setName(user.getRealName());
+        athlete.setIdentityType(user.getIdentityType());
+        athlete.setIssuingCountry(user.getIssuingCountry());
         athlete.setIdCard(user.getIdCard());
         athlete.setGender(user.getGender());
         athlete.setBirthdate(user.getBirthdate());

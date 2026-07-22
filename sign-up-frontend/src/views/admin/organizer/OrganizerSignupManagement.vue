@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
+import { isIncompleteSignupUnit, useIncompleteSignupUnitExport } from '../../../composables/useIncompleteSignupUnitExport'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { buildParticipationSignupRows } from '../../../composables/useParticipationSignupStatus'
 import SignupDetailModal from '../../../components/SignupDetailModal.vue'
@@ -12,6 +13,7 @@ import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportBadges } = useBadgeExport()
+const { exportingIncompleteSignupUnits, exportIncompleteSignupUnits } = useIncompleteSignupUnitExport()
 const route = useRoute()
 const router = useRouter()
 
@@ -164,7 +166,8 @@ const filteredParticipationRows = computed(() => {
     const unitMatched = !keyword
       || (item.unitName && item.unitName.toLowerCase().includes(keyword))
       || (item.unitArea && item.unitArea.toLowerCase().includes(keyword))
-    const stateMatched = !signupState || item.formalSignupStatus === signupState
+    const stateMatched = !signupState
+      || (signupState === 'incomplete' ? isIncompleteSignupUnit(item) : item.formalSignupStatus === signupState)
     return unitMatched && stateMatched
   })
 })
@@ -179,13 +182,17 @@ const participationStats = computed(() => {
   }
 
   participationRows.value.forEach((item) => {
-    if (item.formalSignupStatus === 'incomplete' || item.formalSignupStatus === 'draft' || item.formalSignupStatus === 'withdrawn') stats.incomplete += 1
+    if (isIncompleteSignupUnit(item)) stats.incomplete += 1
     if (item.formalSignupStatus === 'pending') stats.pending += 1
     if (item.formalSignupStatus === 'approved') stats.approved += 1
     if (item.formalSignupStatus === 'rejected') stats.rejected += 1
   })
 
   return stats
+})
+
+const incompleteSignupUnitCount = computed(() => {
+  return participationRows.value.filter(isIncompleteSignupUnit).length
 })
 
 const allSignupsChecked = computed(() => {
@@ -323,6 +330,14 @@ async function loadParticipationRows() {
 function resetParticipationFilter() {
   participationFilter.unitKeyword = ''
   participationFilter.signupState = ''
+}
+
+async function exportIncompleteUnits() {
+  if (incompleteSignupUnitCount.value === 0) {
+    showToast('当前赛事暂无未完成报名单位', 'warning')
+    return
+  }
+  await exportIncompleteSignupUnits(selectedParticipationEvent.value, showToast)
 }
 
 function viewSignupDetail(item) {
@@ -671,6 +686,14 @@ async function exportCurrentSignupBadges() {
     <section class="table-shell">
       <div class="table-head-actions split signup-audit-actions">
         <p class="table-hint">{{ selectedParticipationEvent?.name || '请选择赛事' }}：共 {{ filteredParticipationRows.length }} 个已确认单位</p>
+        <button
+          class="btn btn-outline"
+          type="button"
+          :disabled="!selectedParticipationEvent || incompleteSignupUnitCount === 0 || exportingIncompleteSignupUnits"
+          @click="exportIncompleteUnits"
+        >
+          {{ exportingIncompleteSignupUnits ? '正在导出...' : '导出未完成报名单位' }}
+        </button>
       </div>
 
       <div class="table-wrap">
@@ -720,7 +743,7 @@ async function exportCurrentSignupBadges() {
       <section class="single-op-modal">
         <header class="single-op-head">
           <h3>报名审核详情</h3>
-          <button type="button" class="modal-close" @click="closeAuditModal">×</button>
+          <button type="button" class="modal-close" @click="closeAuditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="single-op-body">
@@ -797,7 +820,7 @@ async function exportCurrentSignupBadges() {
 .query-actions.vertical .btn { min-width: 104px; }
 .table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
-.table-head-actions.split { justify-content: flex-start; }
+.table-head-actions.split { justify-content: space-between; align-items: center; }
 .signup-audit-actions { gap: 0.55rem; flex-wrap: wrap; }
 .table-hint { margin: 0; color: #475569; font-weight: 700; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
@@ -834,7 +857,8 @@ async function exportCurrentSignupBadges() {
 .btn-danger { background: #dc2626; }
 .btn-green { background: #16a34a; }
 .btn-outline { background: #fff; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.45); }
-.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: 60; padding: 1rem; }
+.btn:disabled { cursor: not-allowed; opacity: 0.5; }
+.modal-mask { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.62); display: grid; place-items: center; z-index: var(--z-modal); padding: 1rem; }
 .single-op-modal { width: min(600px, 100%); background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; max-height: calc(100vh - 2rem); overflow: auto; }
 .single-op-head { display: flex; align-items: center; justify-content: space-between; padding: 0.9rem 1.2rem; border-bottom: 1px solid #e5e7eb; }
 .single-op-head h3 { margin: 0; font-size: 1.2rem; color: #0f172a; font-weight: 600; }

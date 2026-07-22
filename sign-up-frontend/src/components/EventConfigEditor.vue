@@ -679,7 +679,7 @@ function getAgePolicyLabel(agePolicy) {
           <h2>手动设置项目</h2>
           <p>先选左边的项目，再在右边添加组别和级别。已经有人报名的内容不能改。</p>
         </div>
-        <button type="button" class="icon-btn" @click="close">×</button>
+        <button type="button" class="icon-btn" aria-label="关闭项目配置" data-dialog-close @click="close"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
       </header>
 
       <div class="config-editor-body">
@@ -896,7 +896,7 @@ function getAgePolicyLabel(agePolicy) {
 .config-editor-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: var(--z-modal-nested);
   display: flex;
   align-items: center;
   justify-content: center;
