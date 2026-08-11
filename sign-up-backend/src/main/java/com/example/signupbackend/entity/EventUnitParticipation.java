@@ -14,6 +14,7 @@ public class EventUnitParticipation {
     private LocalDateTime confirmedAt;
     private Long cancelledBy;
     private LocalDateTime cancelledAt;
+    private String cancelReason;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 

@@ -12,6 +12,8 @@ const accountFilter = reactive({
 })
 const accountPageSize = ref(20)
 const accountCurrentPage = ref(1)
+const accountTotal = ref(0)
+const accountTotalPages = ref(1)
 const checkedAccountIds = ref([])
 
 // 弹窗相关状态
@@ -34,8 +36,13 @@ onMounted(() => {
 async function loadAccounts() {
   loading.value = true
   try {
-    const response = await userApi.getList()
-    accounts.value = response.data.map(user => ({
+    const response = await userApi.getListWithPage({
+      keyword: accountFilter.username.trim() || undefined,
+      page: accountCurrentPage.value,
+      size: accountPageSize.value,
+    })
+    const pageData = response.data || {}
+    accounts.value = (pageData.list || []).map(user => ({
       id: user.id?.toString() || `acc-${Date.now()}`,
       username: user.username || '',
       phone: user.phone || '',
@@ -44,6 +51,12 @@ async function loadAccounts() {
       createdAt: user.createdAt ? new Date(user.createdAt).toLocaleString() : new Date().toLocaleString(),
       updatedAt: user.updatedAt ? new Date(user.updatedAt).toLocaleString() : new Date().toLocaleString(),
     }))
+    accountTotal.value = Number(pageData.total || 0)
+    accountTotalPages.value = Math.max(1, Number(pageData.pages || 1))
+    if (accountCurrentPage.value > accountTotalPages.value) {
+      accountCurrentPage.value = accountTotalPages.value
+      return await loadAccounts()
+    }
   } catch (error) {
     console.error('加载账号失败:', error)
   } finally {
@@ -51,17 +64,7 @@ async function loadAccounts() {
   }
 }
 
-const filteredAccounts = computed(() => {
-  const username = accountFilter.username.trim().toLowerCase()
-  return accounts.value.filter((item) => !username || item.username.toLowerCase().includes(username))
-})
-
-const accountTotal = computed(() => filteredAccounts.value.length)
-const accountTotalPages = computed(() => Math.max(1, Math.ceil(accountTotal.value / accountPageSize.value)))
-const pagedAccounts = computed(() => {
-  const start = (accountCurrentPage.value - 1) * accountPageSize.value
-  return filteredAccounts.value.slice(start, start + accountPageSize.value)
-})
+const pagedAccounts = computed(() => accounts.value)
 const allAccountsChecked = computed(() => {
   if (pagedAccounts.value.length === 0) return false
   return pagedAccounts.value.every((item) => checkedAccountIds.value.includes(item.id))
@@ -71,15 +74,17 @@ function updateAccounts(newAccounts) {
   accounts.value = newAccounts
 }
 
-function queryAccounts() {
+async function queryAccounts() {
   accountCurrentPage.value = 1
   checkedAccountIds.value = []
+  await loadAccounts()
 }
 
-function resetAccounts() {
+async function resetAccounts() {
   accountFilter.username = ''
   accountCurrentPage.value = 1
   checkedAccountIds.value = []
+  await loadAccounts()
 }
 
 function toggleCheckAllAccounts() {
@@ -99,13 +104,17 @@ function toggleCheckOneAccount(id) {
   checkedAccountIds.value = [...checkedAccountIds.value, id]
 }
 
-function toAccountPage(page) {
+async function toAccountPage(page) {
   if (page < 1 || page > accountTotalPages.value) return
   accountCurrentPage.value = page
+  checkedAccountIds.value = []
+  await loadAccounts()
 }
 
-function onAccountPageSizeChange() {
+async function onAccountPageSizeChange() {
   accountCurrentPage.value = 1
+  checkedAccountIds.value = []
+  await loadAccounts()
 }
 
 function openNewAccountModal() {
@@ -157,6 +166,8 @@ async function saveAccount() {
       ...accounts.value,
     ]
     updateAccounts(newAccounts)
+    accountTotal.value += 1
+    accountTotalPages.value = Math.max(1, Math.ceil(accountTotal.value / accountPageSize.value))
     showAccountModal.value = false
     showToast('账号已添加', 'success')
     return
@@ -197,6 +208,8 @@ function editAccount(account) {
 function deleteAccount(id, name) {
   const newAccounts = accounts.value.filter((item) => item.id !== id)
   updateAccounts(newAccounts)
+  accountTotal.value = Math.max(0, accountTotal.value - 1)
+  accountTotalPages.value = Math.max(1, Math.ceil(accountTotal.value / accountPageSize.value))
   checkedAccountIds.value = checkedAccountIds.value.filter((x) => x !== id)
   showToast(`已删除账号：${name}`, 'success')
 }

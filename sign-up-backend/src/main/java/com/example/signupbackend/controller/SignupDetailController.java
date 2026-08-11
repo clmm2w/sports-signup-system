@@ -2,9 +2,8 @@ package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.*;
 import com.example.signupbackend.service.*;
-import com.example.signupbackend.utils.JwtUtils;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
-import io.jsonwebtoken.Claims;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,10 +36,7 @@ public class SignupDetailController {
     private ContestService contestService;
 
     @Autowired
-    private UserService userService;
-
-    @Autowired
-    private JwtUtils jwtUtils;
+    private AuthUserResolver authUserResolver;
 
     @GetMapping("/list")
     public Response<List<SignupDetail>> getSignupDetailList(@RequestParam(required = false) Long signupId) {
@@ -112,7 +108,10 @@ public class SignupDetailController {
             @RequestParam Long eventId,
             @RequestParam(required = false) String unitName,
             @RequestParam(required = false) Long contestId,
-            @RequestParam(required = false) String gender) {
+            @RequestParam(required = false) String gender,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "5") int size,
+            @RequestParam(defaultValue = "true") boolean includeStats) {
         User user = resolveCurrentUser(token);
         if (!isBackoffice(user)) {
             return Response.error(403, "无权限");
@@ -122,6 +121,9 @@ public class SignupDetailController {
         }
         if (contestId != null && contestId <= 0) {
             return Response.error(400, "竞赛类型参数不正确");
+        }
+        if (page < 1 || size < 1 || size > 20) {
+            return Response.error(400, "项目分页参数不正确");
         }
         if (gender != null && !gender.isBlank() && !"男".equals(gender.trim()) && !"女".equals(gender.trim())) {
             return Response.error(400, "性别只能是男或女");
@@ -143,7 +145,7 @@ public class SignupDetailController {
         }
 
         return Response.success(signupDetailService.findGroupedList(
-                eventId, unitName, contestId, gender, organizerId));
+                eventId, unitName, contestId, gender, page, size, includeStats, organizerId));
     }
 
     @GetMapping("/detail/{id}")
@@ -153,13 +155,8 @@ public class SignupDetailController {
     }
 
     @PostMapping("/create")
-    public Response<?> createSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
-                                          @RequestBody SignupDetail signupDetail) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
-            return Response.error(403, "无权限");
-        }
-        signupDetailService.createSignupDetail(signupDetail);
-        return Response.success("创建成功");
+    public Response<?> createSignupDetail() {
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 一次性提交完整报名");
     }
 
     @PutMapping("/update")
@@ -287,19 +284,7 @@ public class SignupDetailController {
     }
 
     private User resolveCurrentUser(String token) {
-        if (token == null || !token.startsWith("Bearer ")) {
-            return null;
-        }
-        try {
-            Claims claims = jwtUtils.parseToken(token.substring(7));
-            String username = claims.get("username", String.class);
-            if (username == null || username.isBlank()) {
-                return null;
-            }
-            return userService.findByUsernameOrPhone(username);
-        } catch (Exception e) {
-            return null;
-        }
+        return authUserResolver.resolve(token);
     }
 
     private boolean isBackoffice(User user) {

@@ -19,6 +19,11 @@ public class Event {
     private String location;
     private String status;
     private String auditStatus;
+    private String rejectReason;
+    private Long auditedBy;
+
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+    private LocalDateTime auditedAt;
     private String host;
     
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss")

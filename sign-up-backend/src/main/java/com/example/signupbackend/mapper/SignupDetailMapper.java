@@ -25,7 +25,24 @@ public interface SignupDetailMapper {
                                          @Param("unitName") String unitName,
                                          @Param("contestId") Long contestId,
                                          @Param("gender") String gender,
-                                         @Param("organizerId") Long organizerId);
+                                         @Param("organizerId") Long organizerId,
+                                         @Param("contestIds") List<Long> contestIds);
+
+    @SelectProvider(type = SignupDetailSqlProvider.class, method = "selectGroupedContestIds")
+    List<Long> findGroupedContestIds(@Param("eventId") Long eventId,
+                                     @Param("unitName") String unitName,
+                                     @Param("contestId") Long contestId,
+                                     @Param("gender") String gender,
+                                     @Param("organizerId") Long organizerId,
+                                     @Param("offset") int offset,
+                                     @Param("size") int size);
+
+    @SelectProvider(type = SignupDetailSqlProvider.class, method = "countGroupedContests")
+    long countGroupedContests(@Param("eventId") Long eventId,
+                              @Param("unitName") String unitName,
+                              @Param("contestId") Long contestId,
+                              @Param("gender") String gender,
+                              @Param("organizerId") Long organizerId);
 
     @SelectProvider(type = SignupDetailSqlProvider.class, method = "countPage")
     long countPage(@Param("eventId") Long eventId,
@@ -59,6 +76,8 @@ public interface SignupDetailMapper {
     @Select("SELECT sd.id, sd.signup_id, s.event_id, e.name AS event_name, s.unit_id, u.name AS unit_name, " +
             "sd.athlete_id, a.name AS athlete_name, a.gender AS athlete_gender, a.photo_url, " +
             "sd.participant_id, COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
+            "EXISTS(SELECT 1 FROM event_delegation_rule edr WHERE edr.event_id = s.event_id) AS delegation_enabled, " +
             "sp.name AS participant_name, sp.participant_number, cg.id AS contest_group_id, " +
             "cg.name AS contest_group_name, cg.name AS level_name, c.name AS match_type_name, sd.item, " +
             "cg.male_items, cg.female_items, s.status, sp.participant_number AS athlete_number, " +
@@ -80,6 +99,7 @@ public interface SignupDetailMapper {
     List<ParticipantMemberRow> findAllParticipantMemberRows();
 
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
             "sp.participant_number AS athlete_number, " +
             "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
@@ -88,7 +108,19 @@ public interface SignupDetailMapper {
             "WHERE sd.signup_id = #{signupId}")
     List<SignupDetail> findBySignupId(Long signupId);
 
+    @Select("<script>SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
+            "sp.participant_number AS athlete_number, " +
+            "a.photo_url AS photo_url, " +
+            "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
+            "LEFT JOIN signup_participant sp ON sp.id = sd.participant_id " +
+            "LEFT JOIN athlete a ON a.id = sd.athlete_id " +
+            "WHERE sd.signup_id IN <foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach> " +
+            "ORDER BY sd.signup_id, sd.id</script>")
+    List<SignupDetail> findBySignupIds(@Param("signupIds") List<Long> signupIds);
+
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
             "sp.participant_number AS athlete_number, " +
             "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
@@ -98,6 +130,7 @@ public interface SignupDetailMapper {
     SignupDetail findById(Long id);
 
     @Select("SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
             "sp.participant_number AS athlete_number, " +
             "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
@@ -106,6 +139,7 @@ public interface SignupDetailMapper {
     List<SignupDetail> findAll();
 
     @Select("<script>SELECT sd.*, sp.name AS participant_name, sp.participant_number, " +
+            "COALESCE(sp.delegation_no, 1) AS delegation_no, " +
             "sp.participant_number AS athlete_number, " +
             "a.photo_url AS photo_url, " +
             "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type FROM signup_detail sd " +
@@ -139,4 +173,8 @@ public interface SignupDetailMapper {
     
     @Delete("DELETE FROM signup_detail WHERE signup_id = #{signupId}")
     void deleteBySignupId(Long signupId);
+
+    @Delete("<script>DELETE FROM signup_detail WHERE signup_id IN " +
+            "<foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach></script>")
+    void deleteBySignupIds(@Param("signupIds") List<Long> signupIds);
 }

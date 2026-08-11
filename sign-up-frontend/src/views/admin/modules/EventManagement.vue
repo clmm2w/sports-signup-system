@@ -8,13 +8,14 @@ import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi, fileApi } from '../../../utils/api'
 import { useEventRegulation } from '../../../composables/useEventRegulation'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const route = useRoute()
 const router = useRouter()
-const { exportMultipleEvents } = useSignupExport()
-const { exportGeneratedOrderBook } = useOrderBook()
+const { exportMultipleEvents, signupExporting, signupExportProgressLabel } = useSignupExport()
+const { exportGeneratedOrderBook, orderBookExporting, orderBookExportProgressLabel } = useOrderBook()
 const { validateRegulationFile, uploadRegulation } = useEventRegulation()
 
 const loading = ref(false)
@@ -60,6 +61,7 @@ async function loadEvents() {
       contact: event.contact, // 联系方式
       creatorName: event.creatorName || '未知',
       auditStatus: event.auditStatus || 'pending',
+      rejectReason: event.rejectReason || '',
       status: event.status || 'open',
       coverUrl: event.coverUrl || '',
       hasRegulation: Boolean(event.hasRegulation),
@@ -100,11 +102,14 @@ const eventForm = reactive({
   organizer: '',
   organizerContact: '',
   auditStatus: 'pending',
+  rejectReason: '',
   coverUrl: '',
   hasRegulation: false,
   regulationFileName: null,
   regulationFileSize: null,
   regulationUploadedAt: null,
+  delegationRulesEnabled: false,
+  delegationRules: [],
 })
 
 const organizerList = ref([])
@@ -261,11 +266,14 @@ function openNewEventModal() {
   }
   eventForm.organizer = ''
   eventForm.organizerContact = ''
+  eventForm.rejectReason = ''
   eventForm.coverUrl = ''
   eventForm.hasRegulation = false
   eventForm.regulationFileName = null
   eventForm.regulationFileSize = null
   eventForm.regulationUploadedAt = null
+  eventForm.delegationRulesEnabled = false
+  eventForm.delegationRules = []
   pendingRegulationFile.value = null
   showEventModal.value = true
 }
@@ -280,13 +288,12 @@ function formatDateTimeForSubmit(dateTime) {
   return dateTime.replace('T', ' ') + ':00'
 }
 
-function openEditEventModal(event) {
+async function openEditEventModal(event) {
   eventModalMode.value = 'edit'
   eventForm.id = event.id
   eventForm.name = event.name || ''
-  // 优先使用转换好的 eventStartDate/eventEndDate，如果没有就用 event.gameStart/gameEnd
-  eventForm.eventStartDate = event.eventStartDate || (event.gameStart ? event.gameStart.substring(0, 10) : event.date) || ''
-  eventForm.eventEndDate = event.eventEndDate || (event.gameEnd ? event.gameEnd.substring(0, 10) : event.date) || ''
+  eventForm.eventStartDate = formatDateTimeForInput(event.gameStart || event.eventStartDate || '')
+  eventForm.eventEndDate = formatDateTimeForInput(event.gameEnd || event.eventEndDate || '')
   eventForm.signupStartAt = formatDateTimeForInput(event.signupStart || event.signupStartAt || '')
   eventForm.signupEndAt = formatDateTimeForInput(event.signupEnd || event.signupEndAt || '')
   eventForm.venue = event.location || event.venue || ''
@@ -295,13 +302,26 @@ function openEditEventModal(event) {
   eventForm.organizer = event.host || ''
   eventForm.organizerContact = event.contact || event.organizerContact || ''
   eventForm.auditStatus = event.auditStatus || 'pending'
+  eventForm.rejectReason = event.rejectReason || ''
   eventForm.coverUrl = event.coverUrl || ''
   eventForm.hasRegulation = Boolean(event.hasRegulation)
   eventForm.regulationFileName = event.regulationFileName || null
   eventForm.regulationFileSize = event.regulationFileSize || null
   eventForm.regulationUploadedAt = event.regulationUploadedAt || null
+  eventForm.delegationRulesEnabled = false
+  eventForm.delegationRules = []
   pendingRegulationFile.value = null
   showEventModal.value = true
+  try {
+    const response = await eventApi.getDelegationRules(normalizeEventId(event.id))
+    eventForm.delegationRulesEnabled = Boolean(response.data?.enabled)
+    eventForm.delegationRules = (response.data?.rules || []).map(rule => ({
+      delegationNo: Number(rule.delegationNo),
+      maxAthletes: rule.maxAthletes ?? ''
+    }))
+  } catch (error) {
+    showToast('队伍人数规则加载失败，请关闭弹窗后重试', 'error')
+  }
 }
 
 function closeEventModal() {
@@ -309,13 +329,47 @@ function closeEventModal() {
 }
 
 const canEditEvent = computed(() => {
-  return isAdmin.value || eventModalMode.value === 'add' || eventForm.auditStatus === 'pending'
+  return isAdmin.value
+    || eventModalMode.value === 'add'
+    || ['pending', 'rejected'].includes(eventForm.auditStatus)
 })
+
+function delegationShortName(delegationNo) {
+  const names = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+  return `${names[delegationNo - 1] || delegationNo}队`
+}
+
+function toggleDelegationRules() {
+  if (eventForm.delegationRulesEnabled && eventForm.delegationRules.length === 0) {
+    eventForm.delegationRules = [{ delegationNo: 1, maxAthletes: '' }]
+  }
+}
+
+function addDelegationRule() {
+  eventForm.delegationRules.push({
+    delegationNo: eventForm.delegationRules.length + 1,
+    maxAthletes: ''
+  })
+}
+
+function removeDelegationRule() {
+  if (eventForm.delegationRules.length <= 1) return
+  eventForm.delegationRules.pop()
+}
+
+function buildDelegationRulesPayload() {
+  if (!eventForm.delegationRulesEnabled) return []
+  return eventForm.delegationRules.map((rule, index) => ({
+    delegationNo: index + 1,
+    maxAthletes: rule.maxAthletes === '' || rule.maxAthletes == null
+      ? null
+      : Number(rule.maxAthletes)
+  }))
+}
 
 function handleSaveEvent() {
   if (!canEditEvent.value) {
-    const statusText = eventForm.auditStatus === 'approved' ? '已通过' : '已驳回'
-    showToast(`赛事${statusText}，不可编辑`, 'error')
+    showToast('赛事已通过审核，不可编辑', 'error')
     return
   }
   saveEvent()
@@ -352,16 +406,23 @@ async function saveEvent() {
     return
   }
 
-  if (eventEnd < eventStart) {
-    showToast('比赛结束时间不能早于比赛开始时间', 'error')
+  if (eventEnd <= eventStart) {
+    showToast('比赛开始时间必须早于比赛结束时间', 'error')
+    return
+  }
+  if (eventForm.delegationRulesEnabled && eventForm.delegationRules.some(rule =>
+    rule.maxAthletes !== '' && (!Number.isInteger(Number(rule.maxAthletes)) || Number(rule.maxAthletes) < 1)
+  )) {
+    showToast('每队运动员上限必须是大于0的整数，留空表示不限人数', 'error')
     return
   }
 
+  let eventInfoPersisted = false
   try {
     if (eventModalMode.value === 'add') {
       const eventData = {
         name: eventForm.name.trim(),
-        date: eventForm.eventStartDate,
+        date: eventForm.eventStartDate.slice(0, 10),
         location: eventForm.venue,
         organizerId: eventForm.schedulerId,
         host: eventForm.organizer,
@@ -369,8 +430,8 @@ async function saveEvent() {
         coverUrl: eventForm.coverUrl,
         signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
         signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
-        gameStart: eventForm.eventStartDate ? eventForm.eventStartDate + ' 08:00:00' : null,
-        gameEnd: eventForm.eventEndDate ? eventForm.eventEndDate + ' 18:00:00' : null,
+        gameStart: formatDateTimeForSubmit(eventForm.eventStartDate),
+        gameEnd: formatDateTimeForSubmit(eventForm.eventEndDate),
         status: 'open',
         auditStatus: eventForm.auditStatus || 'pending',
       }
@@ -380,6 +441,8 @@ async function saveEvent() {
 
       eventForm.id = `em-${createdId}`
       eventForm.auditStatus = 'pending'
+      eventInfoPersisted = true
+      await eventApi.updateDelegationRules(createdId, buildDelegationRulesPayload())
       if (pendingRegulationFile.value) {
         try {
           const updated = await uploadRegulation(createdId, pendingRegulationFile.value)
@@ -396,7 +459,7 @@ async function saveEvent() {
       const eventData = {
         id: parseInt(eventForm.id.replace('em-', '')),
         name: eventForm.name.trim(),
-        date: eventForm.eventStartDate,
+        date: eventForm.eventStartDate.slice(0, 10),
         location: eventForm.venue,
         organizerId: eventForm.schedulerId,
         host: eventForm.organizer,
@@ -404,19 +467,32 @@ async function saveEvent() {
         coverUrl: eventForm.coverUrl,
         signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
         signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
-        gameStart: eventForm.eventStartDate ? eventForm.eventStartDate + ' 08:00:00' : null,
-        gameEnd: eventForm.eventEndDate ? eventForm.eventEndDate + ' 18:00:00' : null,
+        gameStart: formatDateTimeForSubmit(eventForm.eventStartDate),
+        gameEnd: formatDateTimeForSubmit(eventForm.eventEndDate),
         status: 'open',
         auditStatus: 'pending',
       }
       await eventApi.update(eventData)
-      showToast('赛事信息更新成功', 'success')
+      eventInfoPersisted = true
+      await eventApi.updateDelegationRules(eventData.id, buildDelegationRulesPayload())
+      showToast(
+        eventForm.auditStatus === 'rejected'
+          ? '赛事已重新提交，等待审核'
+          : '赛事信息更新成功',
+        'success'
+      )
     }
     showEventModal.value = false
     pendingRegulationFile.value = null
     loadEvents()
   } catch (error) {
     console.error('保存赛事失败:', error)
+    if (eventInfoPersisted) {
+      eventModalMode.value = 'edit'
+      await loadEvents()
+      showToast(`赛事基本信息已保存，但队伍人数规则保存失败：${error.message || '请重试'}`, 'warning')
+      return
+    }
     showToast('保存失败：' + (error.message || '未知错误'), 'error')
   }
 }
@@ -511,19 +587,9 @@ async function exportSignupInfo() {
   await exportMultipleEvents(
     selectedEventIds,
     events.value,
-    (id) => signupApi.getFullInfoByEventId(id),
+    (id, onDownloadProgress) => signupApi.getFullInfoByEventId(id, onDownloadProgress),
     showToast
   )
-}
-
-function importEventTemplate() {
-  // 下载导入模板
-  window.open('/files/赛事导入模板文件.xlsx', '_blank')
-  showToast('导入模板功能已触发', 'success')
-}
-
-function importEventData() {
-  showToast('导入赛事数据功能已触发', 'success')
 }
 
 function editEvent(event) {
@@ -641,13 +707,15 @@ function closeParticipationModal() {
       <div class="table-head-actions split event-actions-row">
         <div class="event-actions-left">
           <button class="btn btn-primary" type="button" @click="showAllEvents">显示全部赛事</button>
-          <button class="btn btn-green" type="button" @click="importEventTemplate">导入模板</button>
-          <button class="btn btn-green" type="button" @click="importEventData">导入</button>
           <button class="btn btn-primary" type="button" @click="newEvent">新增</button>
         </div>
         <div class="event-actions-right">
-          <button class="btn btn-green" type="button" @click="handleExportOrderBook">导出秩序册</button>
-          <button class="btn btn-outline" type="button" @click="exportSignupInfo">报名信息导出</button>
+          <button class="btn btn-green" type="button" :disabled="orderBookExporting" @click="handleExportOrderBook">
+            {{ orderBookExporting ? orderBookExportProgressLabel : '导出秩序册' }}
+          </button>
+          <button class="btn btn-outline" type="button" :disabled="signupExporting" @click="exportSignupInfo">
+            {{ signupExporting ? signupExportProgressLabel : '报名信息导出' }}
+          </button>
         </div>
       </div>
 
@@ -733,6 +801,11 @@ function closeParticipationModal() {
         </header>
 
         <div class="event-modal-content">
+          <div v-if="eventForm.rejectReason" class="reject-reason-notice">
+            <strong>上次驳回原因</strong>
+            <span>{{ eventForm.rejectReason }}</span>
+          </div>
+
           <div class="event-form-grid">
             <label>
               <span class="required">赛事名称:</span>
@@ -742,7 +815,7 @@ function closeParticipationModal() {
 
           <section class="image-upload-section">
             <div class="image-preview-box">
-              <img v-if="eventForm.coverUrl" :src="eventForm.coverUrl" alt="赛事图" />
+              <img v-if="eventForm.coverUrl" :src="getThumbnailUrl(eventForm.coverUrl, { width: 960, height: 540, quality: 86 })" alt="赛事图" decoding="async" />
               <span v-else>赛事图</span>
             </div>
             <div class="image-upload-actions">
@@ -788,14 +861,52 @@ function closeParticipationModal() {
             </label>
           </div>
 
+          <section class="delegation-rule-section">
+            <label class="delegation-rule-toggle">
+              <input
+                v-model="eventForm.delegationRulesEnabled"
+                type="checkbox"
+                :disabled="!canEditEvent"
+                @change="toggleDelegationRules"
+              />
+              <span>启用多队报名</span>
+            </label>
+            <p>运动员按一队、二队等分队；教练、领队和工作人员由单位共享，不计入每队人数。</p>
+            <template v-if="eventForm.delegationRulesEnabled">
+              <div class="delegation-rule-list">
+                <label v-for="rule in eventForm.delegationRules" :key="rule.delegationNo">
+                  <span>{{ delegationShortName(rule.delegationNo) }}运动员上限</span>
+                  <input
+                    v-model="rule.maxAthletes"
+                    type="number"
+                    min="1"
+                    step="1"
+                    placeholder="不限人数"
+                    :disabled="!canEditEvent"
+                  />
+                </label>
+              </div>
+              <div class="delegation-rule-actions">
+                <button type="button" class="btn btn-outline" :disabled="!canEditEvent" @click="addDelegationRule">增加下一队规则</button>
+                <button
+                  type="button"
+                  class="btn btn-outline"
+                  :disabled="!canEditEvent || eventForm.delegationRules.length <= 1"
+                  @click="removeDelegationRule"
+                >移除最后一条</button>
+              </div>
+              <p>未单独配置的后续队伍，自动沿用最后一条人数规则。</p>
+            </template>
+          </section>
+
           <div class="event-form-grid two-col">
             <label>
               <span class="required">比赛开始时间:</span>
-              <input v-model="eventForm.eventStartDate" type="date" :disabled="!canEditEvent" />
+              <input v-model="eventForm.eventStartDate" type="datetime-local" :disabled="!canEditEvent" />
             </label>
             <label>
               <span class="required">比赛结束时间:</span>
-              <input v-model="eventForm.eventEndDate" type="date" :disabled="!canEditEvent" />
+              <input v-model="eventForm.eventEndDate" type="datetime-local" :disabled="!canEditEvent" />
             </label>
           </div>
 
@@ -950,6 +1061,9 @@ function closeParticipationModal() {
 .order-book-format-name { font-size: 1.05rem; }
 .order-book-format-ext { color: #64748b; font-size: 0.86rem; font-weight: 600; }
 .event-modal-content { padding: 1.2rem; }
+.reject-reason-notice { display: grid; gap: 0.35rem; margin-bottom: 1rem; padding: 0.85rem 1rem; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; color: #991b1b; }
+.reject-reason-notice strong { font-size: 0.9rem; }
+.reject-reason-notice span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .event-form-grid { display: grid; gap: 1.2rem; margin-bottom: 1rem; }
 .event-form-grid.two-col { grid-template-columns: 1fr 1fr; }
 .event-form-grid.three-col { grid-template-columns: 1fr 1fr 1fr; }
@@ -973,6 +1087,13 @@ function closeParticipationModal() {
 .pending-regulation-section h4 { margin: 0; color: #0f172a; font-size: 1rem; }
 .pending-regulation-section p { margin: 0.35rem 0 0; overflow-wrap: anywhere; color: #64748b; font-size: 0.88rem; }
 .pending-regulation-actions { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
+.delegation-rule-section { margin-bottom: 1rem; padding: 1rem; border: 1px solid #dbeafe; border-radius: 10px; background: #f8fbff; }
+.delegation-rule-section p { margin: 0.45rem 0; color: #64748b; font-size: 0.86rem; }
+.delegation-rule-toggle { display: inline-flex; align-items: center; gap: 0.55rem; color: #0f172a; font-weight: 650; }
+.delegation-rule-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin-top: 0.85rem; }
+.delegation-rule-list label { display: grid; gap: 0.35rem; color: #334155; font-size: 0.9rem; }
+.delegation-rule-list input { height: 40px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 0 0.7rem; }
+.delegation-rule-actions { display: flex; gap: 0.55rem; margin-top: 0.8rem; }
 .hidden-file-input { display: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }
 .roomy-actions { padding: 0.8rem 1.2rem 1.2rem; }

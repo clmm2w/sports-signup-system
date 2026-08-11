@@ -22,6 +22,10 @@ public interface ContestGroupMapper {
     @Select("SELECT * FROM contest_group WHERE id = #{id}")
     ContestGroup findById(Long id);
 
+    @Select("<script>SELECT * FROM contest_group WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<ContestGroup> findByIds(@Param("ids") List<Long> ids);
+
     @Select("SELECT * FROM contest_group")
     List<ContestGroup> findAll();
 

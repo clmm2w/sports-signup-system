@@ -4,6 +4,7 @@ import { useToast } from '../../../composables/useToast'
 import { unitApi, coachApi, athleteApi, unitCreateRequestApi, fileApi } from '../../../utils/api'
 import RegionPicker from '../../../components/RegionPicker.vue'
 import { getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../../utils/idCard'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
 
@@ -18,6 +19,8 @@ const unitFilter = reactive({
 })
 const unitPageSize = ref(20)
 const unitCurrentPage = ref(1)
+const unitTotal = ref(0)
+const unitTotalPages = ref(1)
 const checkedUnitIds = ref([])
 const unitTypeOptions = ['企业', '学校', '俱乐部', '个人']
 
@@ -34,8 +37,15 @@ const unitAthletePhotoInput = ref(null)
 async function loadUnits() {
   loading.value = true
   try {
-    const response = await unitApi.getList()
-    units.value = response.data.map(unit => ({
+    const response = await unitApi.getListWithPage({
+      type: unitFilter.type || undefined,
+      area: unitFilter.region.trim() || undefined,
+      keyword: unitFilter.name.trim() || undefined,
+      page: unitCurrentPage.value,
+      size: unitPageSize.value,
+    })
+    const pageData = response.data || {}
+    units.value = (pageData.list || []).map(unit => ({
       id: `unit-${unit.id}`,
       name: unit.name,
       region: unit.area || '',
@@ -47,6 +57,12 @@ async function loadUnits() {
       updatedAt: unit.updatedAt ? new Date(unit.updatedAt).toLocaleString('zh-CN') : new Date().toLocaleString('zh-CN'),
       _rawId: unit.id
     }))
+    unitTotal.value = Number(pageData.total || 0)
+    unitTotalPages.value = Math.max(1, Number(pageData.pages || 1))
+    if (unitCurrentPage.value > unitTotalPages.value) {
+      unitCurrentPage.value = unitTotalPages.value
+      return await loadUnits()
+    }
   } catch (error) {
     console.error('加载单位列表失败:', error)
     showToast('加载单位列表失败', 'error')
@@ -102,23 +118,7 @@ const unitAthleteForm = reactive({
 })
 const unitAthleteIdentityAutoDetected = computed(() => Boolean(getIdCardGender(unitAthleteForm.idCard)))
 
-const filteredUnits = computed(() => {
-  const name = unitFilter.name.trim().toLowerCase()
-  const region = unitFilter.region.trim().toLowerCase()
-  return units.value.filter((item) => {
-    const nameMatched = !name || item.name.toLowerCase().includes(name)
-    const typeMatched = !unitFilter.type || item.type === unitFilter.type
-    const regionMatched = !region || item.region.toLowerCase().includes(region)
-    return nameMatched && typeMatched && regionMatched
-  })
-})
-
-const unitTotal = computed(() => filteredUnits.value.length)
-const unitTotalPages = computed(() => Math.max(1, Math.ceil(unitTotal.value / unitPageSize.value)))
-const pagedUnits = computed(() => {
-  const start = (unitCurrentPage.value - 1) * unitPageSize.value
-  return filteredUnits.value.slice(start, start + unitPageSize.value)
-})
+const pagedUnits = computed(() => units.value)
 const allUnitsChecked = computed(() => {
   if (pagedUnits.value.length === 0) return false
   return pagedUnits.value.every((item) => checkedUnitIds.value.includes(item.id))
@@ -134,25 +134,23 @@ const unitAthletes = computed(() => {
   return unitAthleteStore.value[unitEditForm.id] || []
 })
 
-function updateUnits(newUnits) {
-  units.value = newUnits
-}
-
 function updateUnitMemberStore(newStore) {
   unitMemberStore.value = newStore
 }
 
-function queryUnits() {
+async function queryUnits() {
   unitCurrentPage.value = 1
   checkedUnitIds.value = []
+  await loadUnits()
 }
 
-function resetUnits() {
+async function resetUnits() {
   unitFilter.name = ''
   unitFilter.type = ''
   unitFilter.region = ''
   unitCurrentPage.value = 1
   checkedUnitIds.value = []
+  await loadUnits()
 }
 
 function toggleCheckAllUnits() {
@@ -172,13 +170,17 @@ function toggleCheckOneUnit(id) {
   checkedUnitIds.value = [...checkedUnitIds.value, id]
 }
 
-function toUnitPage(page) {
+async function toUnitPage(page) {
   if (page < 1 || page > unitTotalPages.value) return
   unitCurrentPage.value = page
+  checkedUnitIds.value = []
+  await loadUnits()
 }
 
-function onUnitPageSizeChange() {
+async function onUnitPageSizeChange() {
   unitCurrentPage.value = 1
+  checkedUnitIds.value = []
+  await loadUnits()
 }
 
 function addUnit() {
@@ -501,7 +503,7 @@ async function saveUnitAthlete() {
     if (unitAthleteModalMode.value === 'add') {
       const response = await athleteApi.create(athleteData)
       realId = response.data.id
-      showToast('运动员已添加', 'success')
+      showToast('运动员档案已创建：未创建登录账号，运动员可在小程序注册后申请认领。', 'success')
     } else {
       const athleteId = unitAthleteForm.id.replace('ath-', '')
       await athleteApi.update({ id: parseInt(athleteId, 10), ...athleteData })
@@ -544,7 +546,7 @@ async function saveUnitAthlete() {
 }
 
 function deleteUnitAthlete(athleteId) {
-  if (!confirm('确定要删除该运动员吗？')) return
+  if (!confirm('确定要处理该运动员吗？无关联记录的误录档案会删除；有报名或认领记录的档案将移出单位并保留历史。')) return
   
   async function doDelete() {
     try {
@@ -555,7 +557,7 @@ function deleteUnitAthlete(athleteId) {
         ...unitAthleteStore.value,
         [unitEditForm.id]: currentList.filter((item) => item.id !== athleteId),
       }
-      showToast('运动员已删除', 'success')
+      showToast('处理完成：档案已删除或移出单位，历史记录已保留', 'success')
     } catch (error) {
       showToast(error.message || '删除失败', 'error')
     }
@@ -629,7 +631,7 @@ function handleUnitAthletePhotoChange(event) {
 }
 
 async function deleteUnit(id, name) {
-  if (!confirm(`确定要删除单位 ${name} 吗？`)) return
+  if (!confirm(`确定要删除单位 ${name} 吗？仅完全没有账号、运动员、报名和审核记录的空单位可以物理删除。`)) return
   try {
     const unitId = id.replace('unit-', '')
     await unitApi.delete(unitId)
@@ -642,7 +644,7 @@ async function deleteUnit(id, name) {
 
 async function deleteBatchUnits() {
   if (checkedUnitIds.value.length === 0) return
-  if (!confirm(`确定要删除选中的 ${checkedUnitIds.value.length} 个单位吗？`)) return
+  if (!confirm(`确定要删除选中的 ${checkedUnitIds.value.length} 个单位吗？仅完全没有关联业务数据的空单位可以物理删除。`)) return
   try {
     const ids = checkedUnitIds.value.map(id => id.replace('unit-', ''))
     for (const id of ids) {
@@ -842,7 +844,7 @@ async function auditUnitCreateRequest(item, status) {
           <section class="unit-logo-section add-unit-logo">
             <h4>单位头像</h4>
             <div class="unit-logo-box">
-              <img v-if="unitEditForm.logoUrl" :src="unitEditForm.logoUrl" alt="单位头像" />
+              <img v-if="unitEditForm.logoUrl" :src="getThumbnailUrl(unitEditForm.logoUrl, { width: 360, height: 280 })" alt="单位头像" decoding="async" />
               <span v-else>image</span>
             </div>
             <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">上传</button>
@@ -915,7 +917,7 @@ async function auditUnitCreateRequest(item, status) {
 
             <p class="meta-label">队员头像:</p>
             <button class="member-avatar-box" type="button" @click="openUnitMemberPhotoUpload">
-              <img v-if="unitMemberForm.photoUrl" :src="unitMemberForm.photoUrl" alt="成员头像" />
+              <img v-if="unitMemberForm.photoUrl" :src="getThumbnailUrl(unitMemberForm.photoUrl, { width: 360, height: 280 })" alt="成员头像" decoding="async" />
               <span v-else>image</span>
             </button>
             <button class="btn btn-primary" type="button" @click="openUnitMemberPhotoUpload">上传</button>
@@ -964,7 +966,7 @@ async function auditUnitCreateRequest(item, status) {
             <p class="meta-value">{{ unitEditForm.name }}</p>
             <p class="meta-label">运动员头像:</p>
             <button class="member-avatar-box" type="button" @click="openUnitAthletePhotoUpload">
-              <img v-if="unitAthleteForm.photoUrl" :src="unitAthleteForm.photoUrl" alt="运动员头像" />
+              <img v-if="unitAthleteForm.photoUrl" :src="getThumbnailUrl(unitAthleteForm.photoUrl, { width: 360, height: 280 })" alt="运动员头像" decoding="async" />
               <span v-else>image</span>
             </button>
             <button class="btn btn-primary" type="button" @click="openUnitAthletePhotoUpload">上传</button>

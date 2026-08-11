@@ -44,9 +44,10 @@ public interface EventUnitParticipationMapper {
     List<EventUnitParticipation> findByEventAndUnits(@Param("eventId") Long eventId, @Param("unitIds") List<Long> unitIds);
 
     @Update("UPDATE event_unit_participation SET status = 'confirmed', confirmed_by = #{confirmedBy}, confirmed_at = #{confirmedAt}, " +
-            "cancelled_by = NULL, cancelled_at = NULL, updated_at = NOW() WHERE id = #{id}")
+            "cancelled_by = NULL, cancelled_at = NULL, cancel_reason = NULL, updated_at = NOW() WHERE id = #{id}")
     void updateConfirmed(EventUnitParticipation participation);
 
-    @Update("UPDATE event_unit_participation SET status = 'cancelled', cancelled_by = #{cancelledBy}, cancelled_at = #{cancelledAt}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE event_unit_participation SET status = 'cancelled', cancelled_by = #{cancelledBy}, " +
+            "cancelled_at = #{cancelledAt}, cancel_reason = #{cancelReason}, updated_at = NOW() WHERE id = #{id}")
     void updateCancelled(EventUnitParticipation participation);
 }

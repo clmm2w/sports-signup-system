@@ -80,7 +80,7 @@ public class AthleteController {
         Athlete athlete = athleteService.findById(id);
         requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         athleteService.deleteAthlete(id);
-        return Response.success("删除成功");
+        return Response.success("已完成删除或移出处理");
     }
 
     @DeleteMapping("/delete-batch")
@@ -92,7 +92,7 @@ public class AthleteController {
             requireWritableUnit(currentUser, athlete == null ? null : athlete.getUnitId());
         }
         athleteService.deleteBatch(ids);
-        return Response.success("批量删除成功");
+        return Response.success("已完成批量删除或移出处理");
     }
 
     @PostMapping("/batch-create")

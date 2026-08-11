@@ -48,9 +48,14 @@ public class EventUnitParticipationController {
 
     @PutMapping("/{id}/cancel")
     public Response<EventUnitParticipation> cancel(@RequestHeader(value = "Authorization", required = false) String token,
-                                                   @PathVariable Long id) {
+                                                   @PathVariable Long id,
+                                                   @RequestBody(required = false) Map<String, String> request) {
         User currentUser = authUserResolver.resolve(token);
-        return Response.success(participationService.cancel(id, currentUser));
+        return Response.success(participationService.cancel(
+                id,
+                request == null ? null : request.get("reason"),
+                currentUser
+        ));
     }
 
     @GetMapping("/my-unit")
@@ -83,6 +88,7 @@ public class EventUnitParticipationController {
                     .header(HttpHeaders.CONTENT_TYPE, file.contentType())
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                             "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .contentLength(file.content().length)
                     .body(file.content());
         } catch (SecurityException e) {
             return exportError(HttpStatus.FORBIDDEN, e.getMessage());

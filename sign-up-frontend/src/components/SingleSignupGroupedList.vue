@@ -81,6 +81,7 @@ const groupedItems = computed(() => {
 const expandedProject = computed(() => (
   groupedItems.value.find((project) => project.key === expandedProjectKey.value) || null
 ))
+const showDelegation = computed(() => props.items.some(item => item.delegationEnabled))
 
 const expandedProjectAllChecked = computed(() => {
   const projectItems = expandedProject.value?.items || []
@@ -167,6 +168,7 @@ function signupTypeLabel(type) {
                       <tr>
                         <th class="check-column"><span class="sr-only">选择</span></th>
                         <th>所属单位</th>
+                        <th v-if="showDelegation">参赛队伍</th>
                         <th>报名类型</th>
                         <th>性别</th>
                         <th>运动员号码</th>
@@ -186,6 +188,7 @@ function signupTypeLabel(type) {
                           />
                         </td>
                         <td class="unit-cell">{{ item.unit }}</td>
+                        <td v-if="showDelegation" class="delegation-cell">{{ item.delegationName || '—' }}</td>
                         <td><span class="type-tag" :class="item.signupType">{{ signupTypeLabel(item.signupType) }}</span></td>
                         <td>{{ item.gender || '—' }}</td>
                         <td class="number-cell">{{ item.athleteNumber || '—' }}</td>
@@ -301,6 +304,7 @@ details[open] > summary .summary-chevron { transform: rotate(45deg); }
 .check-column { width: 38px; text-align: center !important; }
 .operation-column { width: 64px; text-align: center !important; white-space: nowrap; }
 .unit-cell { min-width: 140px; color: var(--group-ink) !important; font-weight: 580; }
+.delegation-cell { min-width: 130px; color: #1d4ed8 !important; font-weight: 650; }
 .participant-cell { min-width: 110px; color: var(--group-ink) !important; font-weight: 600; }
 .members-cell { min-width: 120px; max-width: 260px; color: #64748b !important; }
 .number-cell { font-variant-numeric: tabular-nums; }

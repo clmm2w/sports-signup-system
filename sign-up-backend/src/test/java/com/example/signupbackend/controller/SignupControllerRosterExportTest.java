@@ -1,13 +1,12 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Signup;
+import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.SignupRosterExportService;
 import com.example.signupbackend.service.SignupService;
-import com.example.signupbackend.service.UserService;
-import com.example.signupbackend.utils.JwtUtils;
-import io.jsonwebtoken.Claims;
+import com.example.signupbackend.utils.AuthUserResolver;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,11 +32,7 @@ class SignupControllerRosterExportTest {
     @Mock
     private EventService eventService;
     @Mock
-    private UserService userService;
-    @Mock
-    private JwtUtils jwtUtils;
-    @Mock
-    private Claims claims;
+    private AuthUserResolver authUserResolver;
 
     @InjectMocks
     private SignupController controller;
@@ -90,18 +85,50 @@ class SignupControllerRosterExportTest {
     }
 
     @Test
-    void rejectsNonUnitAdmin() {
+    void exportsRosterForSystemAdmin() {
+        User admin = new User();
+        admin.setId(7L);
+        admin.setRole("admin");
+        admin.setEnabled(1);
+        mockLogin(admin);
+        when(signupService.getSignupById(12L)).thenReturn(signup(12L, 3L, "approved"));
+        when(rosterExportService.generateRoster(12L)).thenReturn(exportFile());
+
+        ResponseEntity<byte[]> response = controller.exportSignupRoster("Bearer valid", 12L);
+
+        assertEquals(200, response.getStatusCode().value());
+    }
+
+    @Test
+    void exportsRosterForAssignedOrganizer() {
         User organizer = new User();
         organizer.setId(7L);
         organizer.setRole("organizer");
-        organizer.setUnitId(3L);
         organizer.setEnabled(1);
         mockLogin(organizer);
         when(signupService.getSignupById(12L)).thenReturn(signup(12L, 3L, "approved"));
+        when(eventService.findById(20L)).thenReturn(event(7L, 2L));
+        when(rosterExportService.generateRoster(12L)).thenReturn(exportFile());
+
+        ResponseEntity<byte[]> response = controller.exportSignupRoster("Bearer valid", 12L);
+
+        assertEquals(200, response.getStatusCode().value());
+    }
+
+    @Test
+    void rejectsOrganizerForOtherEvent() {
+        User organizer = new User();
+        organizer.setId(7L);
+        organizer.setRole("organizer");
+        organizer.setEnabled(1);
+        mockLogin(organizer);
+        when(signupService.getSignupById(12L)).thenReturn(signup(12L, 3L, "approved"));
+        when(eventService.findById(20L)).thenReturn(event(8L, 2L));
 
         ResponseEntity<byte[]> response = controller.exportSignupRoster("Bearer valid", 12L);
 
         assertEquals(403, response.getStatusCode().value());
+        verify(rosterExportService, never()).generateRoster(12L);
     }
 
     @ParameterizedTest
@@ -127,16 +154,28 @@ class SignupControllerRosterExportTest {
     }
 
     private void mockLogin(User user) {
-        when(jwtUtils.parseToken("valid")).thenReturn(claims);
-        when(claims.get("username", String.class)).thenReturn("unit-admin");
-        when(userService.findByUsernameOrPhone("unit-admin")).thenReturn(user);
+        when(authUserResolver.resolve("Bearer valid")).thenReturn(user);
     }
 
     private Signup signup(Long id, Long unitId, String status) {
         Signup signup = new Signup();
         signup.setId(id);
         signup.setUnitId(unitId);
+        signup.setEventId(20L);
         signup.setStatus(status);
         return signup;
+    }
+
+    private Event event(Long organizerId, Long creatorId) {
+        Event event = new Event();
+        event.setOrganizerId(organizerId);
+        event.setCreatorId(creatorId);
+        return event;
+    }
+
+    private SignupRosterExportService.ExportFile exportFile() {
+        return new SignupRosterExportService.ExportFile(
+                "docx".getBytes(), "赛事_单位_报名名单.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
     }
 }

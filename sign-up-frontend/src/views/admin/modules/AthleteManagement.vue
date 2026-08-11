@@ -14,6 +14,7 @@ import {
   normalizeIdentityNumber,
 } from '../../../utils/identityDocument'
 import { loadXlsx } from '../../../utils/xlsxLoader'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
 
@@ -28,6 +29,8 @@ const athleteFilter = reactive({
 })
 const athletePageSize = ref(20)
 const athleteCurrentPage = ref(1)
+const athleteTotal = ref(0)
+const athleteTotalPages = ref(1)
 const checkedAthleteIds = ref([])
 
 const showAthleteModal = ref(false)
@@ -66,12 +69,21 @@ async function loadUnits() {
 async function loadAthletesFromBackend() {
   loading.value = true
   try {
-    const [athletesRes, unitsRes] = await Promise.all([
-      athleteApi.getList(),
-      unitApi.getList()
-    ])
-    unitList.value = unitsRes.data || []
-    const backendAthletes = athletesRes.data || []
+    const selectedUnit = unitList.value.find(unit => unit.name === athleteFilter.unitName)
+    const athletesRes = await athleteApi.getListWithPage({
+      unitId: selectedUnit?.id || undefined,
+      keyword: athleteFilter.name.trim() || undefined,
+      page: athleteCurrentPage.value,
+      size: athletePageSize.value,
+    })
+    const pageData = athletesRes.data || {}
+    const backendAthletes = pageData.list || []
+    athleteTotal.value = Number(pageData.total || 0)
+    athleteTotalPages.value = Math.max(1, Number(pageData.pages || 1))
+    if (athleteCurrentPage.value > athleteTotalPages.value) {
+      athleteCurrentPage.value = athleteTotalPages.value
+      return await loadAthletesFromBackend()
+    }
 
     const unitMap = new Map()
     unitList.value.forEach(u => {
@@ -103,41 +115,24 @@ const unitOptions = computed(() => {
   return unitList.value.map(u => u.name)
 })
 
-const filteredAthletes = computed(() => {
-  const name = athleteFilter.name.trim().toLowerCase()
-  const unitName = athleteFilter.unitName.trim().toLowerCase()
-  return athletes.value.filter((item) => {
-    const nameMatched = !name || item.name.toLowerCase().includes(name)
-    const unitMatched = !unitName || (item.unit && item.unit.toLowerCase().includes(unitName))
-    return nameMatched && unitMatched
-  })
-})
-
-const athleteTotal = computed(() => filteredAthletes.value.length)
-const athleteTotalPages = computed(() => Math.max(1, Math.ceil(athleteTotal.value / athletePageSize.value)))
-const pagedAthletes = computed(() => {
-  const start = (athleteCurrentPage.value - 1) * athletePageSize.value
-  return filteredAthletes.value.slice(start, start + athletePageSize.value)
-})
+const pagedAthletes = computed(() => athletes.value)
 const allAthletesChecked = computed(() => {
   if (pagedAthletes.value.length === 0) return false
   return pagedAthletes.value.every((item) => checkedAthleteIds.value.includes(item.id))
 })
 
-function updateAthletes(newAthletes) {
-  athletes.value = newAthletes
-}
-
-function queryAthletes() {
+async function queryAthletes() {
   athleteCurrentPage.value = 1
   checkedAthleteIds.value = []
+  await loadAthletesFromBackend()
 }
 
-function resetAthletes() {
+async function resetAthletes() {
   athleteFilter.name = ''
   athleteFilter.unitName = ''
   athleteCurrentPage.value = 1
   checkedAthleteIds.value = []
+  await loadAthletesFromBackend()
 }
 
 function toggleCheckAllAthletes() {
@@ -157,13 +152,17 @@ function toggleCheckOneAthlete(id) {
   checkedAthleteIds.value = [...checkedAthleteIds.value, id]
 }
 
-function toAthletePage(page) {
+async function toAthletePage(page) {
   if (page < 1 || page > athleteTotalPages.value) return
   athleteCurrentPage.value = page
+  checkedAthleteIds.value = []
+  await loadAthletesFromBackend()
 }
 
-function onAthletePageSizeChange() {
+async function onAthletePageSizeChange() {
   athleteCurrentPage.value = 1
+  checkedAthleteIds.value = []
+  await loadAthletesFromBackend()
 }
 
 function addAthlete() {
@@ -187,17 +186,15 @@ async function removeAthletes() {
     return
   }
 
-  if (!confirm(`确定要删除选中的 ${checkedAthleteIds.value.length} 名运动员吗？`)) return
+  if (!confirm(`确定要处理选中的 ${checkedAthleteIds.value.length} 名运动员吗？无关联记录的误录档案会删除；有报名或认领记录的档案将移出单位并保留历史。`)) return
 
   loading.value = true
   try {
     const idsToDelete = checkedAthleteIds.value.map(id => parseInt(id))
     await athleteApi.deleteBatch(idsToDelete)
-    const newAthletes = athletes.value.filter((item) => !checkedAthleteIds.value.includes(item.id))
-    updateAthletes(newAthletes)
     checkedAthleteIds.value = []
-    athleteCurrentPage.value = 1
-    showToast('删除成功', 'success')
+    await loadAthletesFromBackend()
+    showToast('处理完成：相关档案已删除或移出单位，历史记录已保留', 'success')
   } catch (error) {
     showToast(error.message || '删除失败', 'error')
   } finally {
@@ -332,7 +329,7 @@ function importAthletes() {
       }
 
       await athleteApi.batchCreate(athletesToImport)
-      showToast(`成功导入 ${athletesToImport.length} 名运动员`, 'success')
+      showToast(`成功导入 ${athletesToImport.length} 名运动员：仅创建档案，运动员可在小程序注册后申请认领。`, 'success')
       await loadAthletesFromBackend()
     } catch (error) {
       console.error('导入失败:', error)
@@ -423,7 +420,7 @@ async function saveAthleteDetail() {
         photoUrl: athleteForm.photoUrl || ''
       }
       await athleteApi.create(data)
-      showToast('添加成功', 'success')
+      showToast('档案已创建：未创建登录账号，运动员可在小程序注册后申请认领。', 'success')
     } else {
       const data = {
         id: parseInt(athleteForm.id),
@@ -474,15 +471,14 @@ async function handleAthletePhotoChange(event) {
 }
 
 async function deleteAthlete(id, name) {
-  if (!confirm(`确定要删除运动员「${name}」吗？`)) return
+  if (!confirm(`确定要处理运动员「${name}」吗？无关联记录的误录档案会删除；有报名或认领记录的档案将移出单位并保留历史。`)) return
 
   loading.value = true
   try {
     await athleteApi.delete(parseInt(id))
-    const newAthletes = athletes.value.filter((item) => item.id !== id)
-    updateAthletes(newAthletes)
     checkedAthleteIds.value = checkedAthleteIds.value.filter(x => x !== id)
-    showToast('删除成功', 'success')
+    await loadAthletesFromBackend()
+    showToast('处理完成：档案已删除或移出单位，历史记录已保留', 'success')
   } catch (error) {
     showToast(error.message || '删除失败', 'error')
   } finally {
@@ -504,7 +500,10 @@ async function deleteAthlete(id, name) {
         </label>
         <label>
           <span>所属单位</span>
-          <input v-model="athleteFilter.unitName" type="text" placeholder="请输入单位名称" />
+          <select v-model="athleteFilter.unitName">
+            <option value="">全部单位</option>
+            <option v-for="unitName in unitOptions" :key="unitName" :value="unitName">{{ unitName }}</option>
+          </select>
         </label>
         <div class="query-actions vertical">
           <button class="btn btn-primary" type="button" @click="queryAthletes">查询</button>
@@ -575,7 +574,7 @@ async function deleteAthlete(id, name) {
 
         <div class="athlete-photo-row">
           <button class="athlete-photo-upload" type="button" @click="openAthletePhotoUpload">
-            <img v-if="athleteForm.photoUrl" :src="athleteForm.photoUrl" alt="运动员头像" />
+            <img v-if="athleteForm.photoUrl" :src="getThumbnailUrl(athleteForm.photoUrl, { width: 360, height: 280 })" alt="运动员头像" decoding="async" />
             <span v-else>上传头像</span>
           </button>
           <input
@@ -600,11 +599,11 @@ async function deleteAthlete(id, name) {
           </label>
           <label>
             <span class="required">证件类型</span>
-            <select v-model="athleteForm.identityType" data-testid="athlete-identity-type" @change="handleAthleteIdentityTypeChange">
+            <select v-model="athleteForm.identityType" :disabled="athleteModalMode === 'edit'" data-testid="athlete-identity-type" @change="handleAthleteIdentityTypeChange">
               <option v-for="option in identityTypeOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
           </label>
-          <label><span class="required">证件号</span><input :value="athleteForm.idNumber" type="text" :placeholder="athleteIdNumberPlaceholder" @input="handleAthleteIdCardInput" /></label>
+          <label><span class="required">证件号</span><input :value="athleteForm.idNumber" type="text" :readonly="athleteModalMode === 'edit'" :placeholder="athleteIdNumberPlaceholder" @input="handleAthleteIdCardInput" /></label>
           <label v-if="athleteForm.identityType === IDENTITY_TYPES.PASSPORT" class="country-field">
             <span class="required">签发国家或地区</span>
             <CountryCombobox v-model="athleteForm.issuingCountry" />
@@ -612,7 +611,7 @@ async function deleteAthlete(id, name) {
           </label>
           <label>
             <span class="required">单位名称</span>
-            <select v-model="athleteForm.unitId">
+            <select v-model="athleteForm.unitId" :disabled="athleteModalMode === 'edit'">
               <option value="">请选择</option>
               <option v-for="unit in unitList" :key="unit.id" :value="unit.id">{{ unit.name }}</option>
             </select>

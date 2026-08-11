@@ -19,6 +19,10 @@ public interface ContestMapper {
     @Select("SELECT * FROM contest WHERE id = #{id}")
     Contest findById(Long id);
 
+    @Select("<script>SELECT * FROM contest WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<Contest> findByIds(@Param("ids") List<Long> ids);
+
     @Select("SELECT COUNT(*) FROM contest WHERE event_id = #{eventId} AND project_code = #{projectCode}")
     int countByEventIdAndProjectCode(@Param("eventId") Long eventId, @Param("projectCode") Integer projectCode);
 

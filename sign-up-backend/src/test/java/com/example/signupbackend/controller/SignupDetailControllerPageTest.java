@@ -10,10 +10,8 @@ import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.SignupDetailService;
 import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.service.UnitService;
-import com.example.signupbackend.service.UserService;
-import com.example.signupbackend.utils.JwtUtils;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
-import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -43,11 +41,7 @@ class SignupDetailControllerPageTest {
     @Mock
     private ContestService contestService;
     @Mock
-    private UserService userService;
-    @Mock
-    private JwtUtils jwtUtils;
-    @Mock
-    private Claims claims;
+    private AuthUserResolver authUserResolver;
     @InjectMocks
     private SignupDetailController controller;
 
@@ -82,15 +76,16 @@ class SignupDetailControllerPageTest {
     }
 
     @Test
-    void adminCanLoadCompleteGroupedListWithoutRecordPagination() {
+    void adminCanLoadCompleteProjectPageWithoutSplittingItsRows() {
         authenticatedUser(1L, "admin");
         Event event = event(11L, 7L, 8L);
         SignupDetailPageResult groupedResult = new SignupDetailPageResult();
         when(eventService.findById(11L)).thenReturn(event);
-        when(signupDetailService.findGroupedList(11L, "长青", null, null, null)).thenReturn(groupedResult);
+        when(signupDetailService.findGroupedList(11L, "长青", null, null, 2, 5, false, null))
+                .thenReturn(groupedResult);
 
         Response<?> response = controller.getSignupDetailGroupedList(
-                "Bearer token", 11L, "长青", null, null);
+                "Bearer token", 11L, "长青", null, null, 2, 5, false);
 
         assertEquals(200, response.getCode());
         assertSame(groupedResult, response.getData());
@@ -139,9 +134,7 @@ class SignupDetailControllerPageTest {
         user.setUsername("tester");
         user.setRole(role);
         user.setEnabled(1);
-        when(jwtUtils.parseToken("token")).thenReturn(claims);
-        when(claims.get("username", String.class)).thenReturn("tester");
-        when(userService.findByUsernameOrPhone("tester")).thenReturn(user);
+        when(authUserResolver.resolve("Bearer token")).thenReturn(user);
         return user;
     }
 

@@ -4,16 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
+import { canExportSignupRoster, useSignupRosterExport } from '../../../composables/useSignupRosterExport'
 import { isIncompleteSignupUnit, useIncompleteSignupUnitExport } from '../../../composables/useIncompleteSignupUnitExport'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { buildParticipationSignupRows } from '../../../composables/useParticipationSignupStatus'
 import SignupDetailModal from '../../../components/SignupDetailModal.vue'
-import { signupApi, signupCoachApi, signupDetailApi, eventApi, unitApi, coachApi, athleteApi, contestApi, contestGroupApi, eventUnitParticipationApi } from '../../../utils/api'
+import { formatSignupFullInfo } from '../../../utils/signupFullInfo'
+import { signupApi, eventApi, unitApi, eventUnitParticipationApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
 const { exportBadges } = useBadgeExport()
-const { exportingIncompleteSignupUnits, exportIncompleteSignupUnits } = useIncompleteSignupUnitExport()
+const { isExportingRoster, rosterExportProgressLabel, exportSignupRoster } = useSignupRosterExport()
+const { exportingIncompleteSignupUnits, incompleteSignupExportLabel, exportIncompleteSignupUnits } = useIncompleteSignupUnitExport()
 const route = useRoute()
 const router = useRouter()
 
@@ -21,7 +24,6 @@ const loading = ref(false)
 const signups = ref([])
 const eventList = ref([])
 const unitList = ref([])
-const adminSignupContestGroups = ref([])
 const activeSignupTab = ref('audit')
 
 const signupFilter = reactive({
@@ -47,18 +49,19 @@ const currentSignup = ref(null)
 const auditComment = ref('')
 
 const showDetailModal = ref(false)
+const detailLoading = ref(false)
 const detailData = ref({
   coaches: [],
   athletes: []
 })
+let detailRequestVersion = 0
 
 const isOrganizer = computed(() => currentUser.value?.role === 'organizer')
 
 onMounted(async () => {
   await Promise.all([
     loadEvents(),
-    loadUnits(),
-    loadContestGroups()
+    loadUnits()
   ])
   await loadSignups()
   applyRouteFilters()
@@ -70,6 +73,10 @@ watch(() => [route.query.status, route.query.eventId], async () => {
   applyRouteFilters()
   initializeParticipationEventSelection()
   await loadParticipationRows()
+})
+
+watch(() => [participationFilter.unitKeyword, participationFilter.signupState], () => {
+  checkedSignupIds.value = []
 })
 
 async function loadEvents() {
@@ -89,15 +96,6 @@ async function loadUnits() {
     unitList.value = res.data || []
   } catch (error) {
     console.error('加载单位列表失败:', error)
-  }
-}
-
-async function loadContestGroups() {
-  try {
-    const res = await contestGroupApi.getList()
-    adminSignupContestGroups.value = res.data || []
-  } catch (error) {
-    console.error('加载组别列表失败:', error)
   }
 }
 
@@ -172,6 +170,19 @@ const filteredParticipationRows = computed(() => {
   })
 })
 
+const auditableParticipationRows = computed(() => {
+  return filteredParticipationRows.value.filter((item) => canAuditSignup(item.signupRow))
+})
+
+const selectedSignupCount = computed(() => checkedSignupIds.value.length)
+const allParticipationSignupsChecked = computed(() => {
+  return auditableParticipationRows.value.length > 0
+    && auditableParticipationRows.value.every((item) => checkedSignupIds.value.includes(item.signupRow.id))
+})
+const someParticipationSignupsChecked = computed(() => {
+  return selectedSignupCount.value > 0 && !allParticipationSignupsChecked.value
+})
+
 const participationStats = computed(() => {
   const stats = {
     total: participationRows.value.length,
@@ -193,11 +204,6 @@ const participationStats = computed(() => {
 
 const incompleteSignupUnitCount = computed(() => {
   return participationRows.value.filter(isIncompleteSignupUnit).length
-})
-
-const allSignupsChecked = computed(() => {
-  if (pagedSignups.value.length === 0) return false
-  return pagedSignups.value.every((item) => checkedSignupIds.value.includes(item.id))
 })
 
 function querySignups() {
@@ -252,9 +258,9 @@ function resetSignups() {
   }
 }
 
-function toggleCheckAllSignups() {
-  const ids = pagedSignups.value.map((item) => item.id)
-  if (allSignupsChecked.value) {
+function toggleCheckAllParticipationSignups() {
+  const ids = auditableParticipationRows.value.map((item) => item.signupRow.id)
+  if (allParticipationSignupsChecked.value) {
     checkedSignupIds.value = checkedSignupIds.value.filter((id) => !ids.includes(id))
     return
   }
@@ -299,6 +305,7 @@ function initializeParticipationEventSelection() {
 }
 
 async function loadParticipationRows() {
+  checkedSignupIds.value = []
   if (!selectedParticipationEventId.value) {
     participationRows.value = []
     return
@@ -338,6 +345,22 @@ async function exportIncompleteUnits() {
     return
   }
   await exportIncompleteSignupUnits(selectedParticipationEvent.value, showToast)
+}
+
+async function cancelUnitParticipation(item) {
+  const reason = window.prompt(`请输入取消「${item.unitName}」参赛的原因（必填）`, '')
+  if (reason === null) return
+  if (!reason.trim()) {
+    showToast('请填写取消参赛原因', 'error')
+    return
+  }
+  try {
+    await eventUnitParticipationApi.cancel(item.id, reason)
+    showToast('已取消参赛', 'success')
+    await loadParticipationRows()
+  } catch (error) {
+    showToast(error.message || '取消参赛失败', 'error')
+  }
 }
 
 function viewSignupDetail(item) {
@@ -398,7 +421,7 @@ async function rejectSignup() {
 
   loading.value = true
   try {
-    await signupApi.audit(parseInt(currentSignup.value.id), 'rejected')
+    await signupApi.audit(parseInt(currentSignup.value.id), 'rejected', auditComment.value)
     const index = signups.value.findIndex(item => item.id === currentSignup.value.id)
     if (index > -1) {
       signups.value[index].status = 'rejected'
@@ -441,6 +464,8 @@ async function batchApprove() {
       }
     }
 
+    if (!window.confirm(`确认通过已选的 ${checkedSignupIds.value.length} 个单位报名吗？`)) return
+
     await signupApi.approveBatch(checkedSignupIds.value.map(id => parseInt(id)))
     signups.value.forEach(item => {
       if (checkedSignupIds.value.includes(item.id)) {
@@ -473,7 +498,12 @@ async function batchReject() {
       return
     }
 
-    await signupApi.rejectBatch(checkedSignupIds.value.map(id => parseInt(id)))
+    const reason = window.prompt('请输入批量驳回原因（可留空）', '')
+    if (reason === null) {
+      loading.value = false
+      return
+    }
+    await signupApi.rejectBatch(checkedSignupIds.value.map(id => parseInt(id)), reason)
     signups.value.forEach(item => {
       if (checkedSignupIds.value.includes(item.id)) {
         item.status = 'rejected'
@@ -505,103 +535,31 @@ function statusLabel(status) {
   }
 }
 
-function isGroupedSignupType(type) {
-  return type === 'team' || type === 'mixed'
-}
-
-function getSignupTypeLabel(type) {
-  if (type === 'team') return '团体'
-  if (type === 'mixed') return '混双'
-  return '个人'
-}
-
-function getMemberNames(members) {
-  return (members || []).map(member => member.name).filter(Boolean).join('、')
-}
-
 async function viewFullDetail(item) {
+  const requestVersion = ++detailRequestVersion
   currentSignup.value = item
-  loading.value = true
+  detailData.value = { coaches: [], athletes: [] }
+  detailLoading.value = true
+  showDetailModal.value = true
   try {
-    const [coachRes, detailRes, contestRes] = await Promise.all([
-      signupCoachApi.getBySignupId(parseInt(item.id)),
-      signupDetailApi.getBySignupId(parseInt(item.id)),
-      contestApi.getList(item.eventId)
-    ])
-    
-    const coaches = coachRes.data || []
-    const athletes = detailRes.data || []
-    const contestMap = new Map((contestRes.data || []).map(contest => [Number(contest.id), contest]))
-    
-    const coachMap = new Map()
-    const coachList = []
-    try {
-      const allCoaches = await coachApi.getList()
-      allCoaches.data?.forEach(c => coachMap.set(c.id, c))
-    } catch (e) {
-      console.error('加载教练列表失败', e)
-    }
-    
-    coaches.forEach(sc => {
-      const coach = coachMap.get(sc.coachId)
-      coachList.push({
-        id: sc.id,
-        coachId: sc.coachId,
-        name: coach?.name || '未知',
-        role: coach?.role || '未知',
-        idCard: coach?.idNumber || '未知',
-        phone: coach?.phone || '未知'
-      })
-    })
-    
-    const athleteMap = new Map()
-    const athleteList = []
-    try {
-      const allAthletes = await athleteApi.getList()
-      allAthletes.data?.forEach(a => athleteMap.set(a.id, a))
-    } catch (e) {
-      console.error('加载运动员列表失败', e)
-    }
-    
-    athletes.forEach((sd, index) => {
-      const athlete = athleteMap.get(sd.athleteId)
-      const group = adminSignupContestGroups.value.find(g => Number(g.id) === Number(sd.contestGroupId))
-      const contest = group?.contestId ? contestMap.get(Number(group.contestId)) : null
-      const signupType = sd.signupType || 'individual'
-      const groupedSignup = isGroupedSignupType(signupType)
-      const memberNames = getMemberNames(sd.members)
-      athleteList.push({
-        id: sd.id || sd.participantId || index,
-        athleteId: sd.athleteId,
-        signupType,
-        name: sd.participantName || athlete?.name || '未知',
-        contestName: contest?.name || sd.contestName || sd.matchTypeName || '',
-        members: sd.members || [],
-        memberNames,
-        idCard: groupedSignup ? '—' : (athlete?.idCard || '未知'),
-        gender: groupedSignup ? getSignupTypeLabel(signupType) : (athlete?.gender || '未知'),
-        phone: groupedSignup ? '—' : (athlete?.phone || '未知'),
-        athleteNumber: sd.participantNumber || sd.athleteNumber || '',
-        groupName: group?.name || '未知',
-        level: sd.item || '未知'
-      })
-    })
-    
-    detailData.value = {
-      coaches: coachList,
-      athletes: athleteList
-    }
-    showDetailModal.value = true
+    const response = await signupApi.getFullInfoBySignupId(parseInt(item.id, 10))
+    if (requestVersion !== detailRequestVersion) return
+    detailData.value = formatSignupFullInfo(response.data)
   } catch (error) {
+    if (requestVersion !== detailRequestVersion) return
     console.error('加载详情失败:', error)
     showToast('加载详情失败', 'error')
   } finally {
-    loading.value = false
+    if (requestVersion === detailRequestVersion) {
+      detailLoading.value = false
+    }
   }
 }
 
 function closeDetailModal() {
+  detailRequestVersion += 1
   showDetailModal.value = false
+  detailLoading.value = false
   detailData.value = {
     coaches: [],
     athletes: []
@@ -637,6 +595,11 @@ async function exportSelectedBadges() {
 async function exportCurrentSignupBadges() {
   if (!currentSignup.value) return
   await exportSignupBadges(currentSignup.value)
+}
+
+async function exportCurrentSignupRoster() {
+  if (!currentSignup.value) return
+  await exportSignupRoster(currentSignup.value, showToast)
 }
 </script>
 
@@ -686,20 +649,35 @@ async function exportCurrentSignupBadges() {
     <section class="table-shell">
       <div class="table-head-actions split signup-audit-actions">
         <p class="table-hint">{{ selectedParticipationEvent?.name || '请选择赛事' }}：共 {{ filteredParticipationRows.length }} 个已确认单位</p>
-        <button
-          class="btn btn-outline"
-          type="button"
-          :disabled="!selectedParticipationEvent || incompleteSignupUnitCount === 0 || exportingIncompleteSignupUnits"
-          @click="exportIncompleteUnits"
-        >
-          {{ exportingIncompleteSignupUnits ? '正在导出...' : '导出未完成报名单位' }}
-        </button>
+        <div class="table-action-group">
+          <span v-if="selectedSignupCount" class="selection-count">已选 {{ selectedSignupCount }} 项</span>
+          <button class="btn btn-green" type="button" :disabled="selectedSignupCount === 0 || loading" @click="batchApprove">批量通过</button>
+          <button class="btn btn-danger" type="button" :disabled="selectedSignupCount === 0 || loading" @click="batchReject">批量驳回</button>
+          <button
+            class="btn btn-outline"
+            type="button"
+            :disabled="!selectedParticipationEvent || incompleteSignupUnitCount === 0 || exportingIncompleteSignupUnits"
+            @click="exportIncompleteUnits"
+          >
+            {{ exportingIncompleteSignupUnits ? incompleteSignupExportLabel : '导出未完成报名单位' }}
+          </button>
+        </div>
       </div>
 
       <div class="table-wrap">
         <table class="data-table participation-table">
           <thead>
             <tr>
+              <th class="check-col">
+                <input
+                  type="checkbox"
+                  :checked="allParticipationSignupsChecked"
+                  :indeterminate="someParticipationSignupsChecked"
+                  :disabled="auditableParticipationRows.length === 0 || loading"
+                  aria-label="全选当前筛选结果中可审核的报名"
+                  @change="toggleCheckAllParticipationSignups"
+                />
+              </th>
               <th>比赛名称</th>
               <th>单位名称</th>
               <th>地区</th>
@@ -713,6 +691,17 @@ async function exportCurrentSignupBadges() {
           </thead>
           <tbody>
             <tr v-for="item in filteredParticipationRows" :key="item.id">
+              <td class="check-col">
+                <input
+                  v-if="canAuditSignup(item.signupRow)"
+                  type="checkbox"
+                  :checked="checkedSignupIds.includes(item.signupRow.id)"
+                  :disabled="loading"
+                  :aria-label="`选择${item.unitName}的报名`"
+                  @change="toggleCheckOneSignup(item.signupRow.id)"
+                />
+                <span v-else class="selection-unavailable">—</span>
+              </td>
               <td>{{ item.eventName }}</td>
               <td>{{ item.unitName }}</td>
               <td>{{ item.unitArea || '-' }}</td>
@@ -730,10 +719,11 @@ async function exportCurrentSignupBadges() {
                   <span v-else class="muted-op">等待单位重新提交</span>
                 </template>
                 <span v-else class="muted-op">等待单位提交</span>
+                <button class="text-op danger" type="button" @click="cancelUnitParticipation(item)">取消参赛</button>
               </td>
             </tr>
-            <tr v-if="!participationLoading && filteredParticipationRows.length === 0"><td colspan="9" class="empty-cell">暂无匹配数据</td></tr>
-            <tr v-if="participationLoading"><td colspan="9" class="empty-cell">加载中...</td></tr>
+            <tr v-if="!participationLoading && filteredParticipationRows.length === 0"><td colspan="10" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="participationLoading"><td colspan="10" class="empty-cell">加载中...</td></tr>
           </tbody>
         </table>
       </div>
@@ -769,7 +759,15 @@ async function exportCurrentSignupBadges() {
               <span class="audit-info-label">报名时间</span>
               <span class="audit-info-value">{{ currentSignup?.createdAt }}</span>
             </div>
+            <div v-if="currentSignup?.rejectReason" class="audit-info-item">
+              <span class="audit-info-label">上次驳回原因</span>
+              <span class="audit-info-value">{{ currentSignup.rejectReason }}</span>
+            </div>
           </div>
+          <label class="audit-comment-field">
+            <span>本次驳回原因（选填）</span>
+            <textarea v-model="auditComment" rows="3" placeholder="可填写需要修改的内容"></textarea>
+          </label>
         </div>
 
         <div class="modal-actions roomy-actions">
@@ -783,12 +781,17 @@ async function exportCurrentSignupBadges() {
     <SignupDetailModal
       :visible="showDetailModal"
       :signup="currentSignup"
+      :loading="detailLoading"
       :coaches="detailData.coaches"
       :athletes="detailData.athletes"
       :show-unit-name="true"
       :can-export-badges="currentSignup?.status === 'approved'"
+      :can-export-roster="canExportSignupRoster(currentSignup)"
+      :roster-exporting="isExportingRoster(currentSignup?.id)"
+      :roster-export-label="rosterExportProgressLabel"
       @close="closeDetailModal"
       @export-badges="exportCurrentSignupBadges"
+      @export-roster="exportCurrentSignupRoster"
     />
   </div>
 </template>
@@ -822,6 +825,8 @@ async function exportCurrentSignupBadges() {
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
 .table-head-actions.split { justify-content: space-between; align-items: center; }
 .signup-audit-actions { gap: 0.55rem; flex-wrap: wrap; }
+.table-action-group { display: flex; align-items: center; justify-content: flex-end; gap: 0.55rem; flex-wrap: wrap; }
+.selection-count { color: #1d4ed8; font-size: 0.88rem; font-weight: 700; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 0.38rem 0.7rem; }
 .table-hint { margin: 0; color: #475569; font-weight: 700; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
@@ -831,6 +836,9 @@ async function exportCurrentSignupBadges() {
 .data-table th { background: #f1f5f9; color: #334155; font-weight: 620; white-space: nowrap; }
 .data-table td { color: #1f2937; }
 .check-col { width: 42px; }
+.check-col input { width: 16px; height: 16px; accent-color: #2563eb; cursor: pointer; }
+.check-col input:disabled { cursor: not-allowed; }
+.selection-unavailable { color: #cbd5e1; }
 .op-col { white-space: nowrap; }
 .text-op { border: none; background: transparent; color: #2563eb; cursor: pointer; margin-right: 0.5rem; }
 .text-op:last-child { margin-right: 0; }

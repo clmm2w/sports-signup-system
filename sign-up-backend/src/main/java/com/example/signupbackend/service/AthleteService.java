@@ -14,6 +14,5 @@ public interface AthleteService {
     Athlete updateAthlete(Athlete athlete);
     void deleteAthlete(Long id);
     void deleteBatch(List<Long> ids);
-    void deleteByUnitId(Long unitId);
     void batchCreate(List<Athlete> athletes);
 }

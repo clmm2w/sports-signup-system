@@ -53,6 +53,8 @@ public class ContestServiceImpl implements ContestService {
 
     @Override
     public Map<String, Object> findByConditionsWithPage(Long eventId, String keyword, int page, int size) {
+        page = Math.max(1, page);
+        size = Math.max(1, Math.min(size, 100));
         int offset = (page - 1) * size;
         List<Contest> contests = contestMapper.findByConditionsWithPage(eventId, keyword, offset, size);
         int total = contestMapper.countByConditions(eventId, keyword);
@@ -156,6 +158,10 @@ public class ContestServiceImpl implements ContestService {
         }
         contest.setName(catalogItem.getName());
         contest.setAgePolicy(normalizeAgePolicy(contest.getAgePolicy()));
+        if (AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR.equals(contest.getAgePolicy()) &&
+                catalogItem.getSignupTypes().stream().noneMatch(this::isMultiPersonSignupType)) {
+            throw new IllegalArgumentException("低龄跨高年龄组规则仅适用于团体或混双项目");
+        }
 
         int duplicateCount = updating
                 ? contestMapper.countByEventIdAndProjectCodeExceptId(contest.getEventId(), contest.getProjectCode(), contest.getId())
@@ -177,5 +183,9 @@ public class ContestServiceImpl implements ContestService {
             return normalized;
         }
         throw new IllegalArgumentException("年龄规则不正确");
+    }
+
+    private boolean isMultiPersonSignupType(String signupType) {
+        return "team".equals(signupType) || "mixed".equals(signupType);
     }
 }

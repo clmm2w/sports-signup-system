@@ -35,6 +35,8 @@ const showProjectForm = ref(false)
 const showGroupForm = ref(false)
 const AGE_POLICY_STRICT = 'strict'
 const AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = 'allow_younger_with_anchor'
+const OPEN_AGE_RANGE_START = '1900-01-01'
+const OPEN_AGE_RANGE_END = '2099-12-31'
 
 const agePolicyOptions = [
   {
@@ -45,7 +47,7 @@ const agePolicyOptions = [
   {
     value: AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR,
     label: '允许低龄成员跨高年龄组别报名',
-    description: '允许低龄成员跨组别参加高年龄组团体品势比赛，但成员中至少须一人符合年龄要求'
+    description: '允许低龄成员跨组参加高年龄组的团体或混双项目，但成员中至少须一人符合目标组年龄要求。'
   }
 ]
 
@@ -71,6 +73,13 @@ const activeContest = computed(() => {
 
 const activeProject = computed(() => getCatalogItem(catalog.value, activeContest.value?.projectCode))
 const activeSignupType = computed(() => activeProject.value ? getAllowedSignupTypeForProject(activeProject.value) : '')
+const selectedProjectsForForm = computed(() => {
+  const selectedCodes = projectForm.id ? [projectForm.projectCode] : projectForm.projectCodes
+  return selectedCodes.map(code => getCatalogItem(catalog.value, code)).filter(Boolean)
+})
+const canConfigureYoungerWithAnchor = computed(() =>
+  selectedProjectsForForm.value.some(project => supportsYoungerWithAnchor(project))
+)
 
 const itemsByGroup = computed(() => {
   const map = new Map()
@@ -214,7 +223,10 @@ function openEditProject(contest) {
   projectForm.projectCodes = contest.projectCode === null || contest.projectCode === undefined || contest.projectCode === ''
     ? []
     : [Number(contest.projectCode)]
-  projectForm.agePolicy = normalizeAgePolicy(contest.agePolicy)
+  const project = getCatalogItem(catalog.value, contest.projectCode)
+  projectForm.agePolicy = supportsYoungerWithAnchor(project)
+    ? normalizeAgePolicy(contest.agePolicy)
+    : AGE_POLICY_STRICT
   showProjectForm.value = true
   showGroupForm.value = false
 }
@@ -246,7 +258,7 @@ async function saveProject() {
         eventId: Number(props.eventId),
         projectCode: Number(project.code),
         name: project.name,
-        agePolicy: normalizeAgePolicy(projectForm.agePolicy)
+        agePolicy: getAgePolicyForProject(project)
       }
       await contestApi.update(payload)
     } else {
@@ -254,7 +266,7 @@ async function saveProject() {
         eventId: Number(props.eventId),
         projectCode: Number(project.code),
         name: project.name,
-        agePolicy: normalizeAgePolicy(projectForm.agePolicy)
+        agePolicy: getAgePolicyForProject(project)
       })))
     }
     showProjectForm.value = false
@@ -351,6 +363,13 @@ async function saveGroup() {
     alert('请至少添加一个级别')
     return
   }
+  let years
+  try {
+    years = buildYears()
+  } catch (error) {
+    alert(error?.message || '出生日期范围不正确')
+    return
+  }
 
   loading.value = true
   try {
@@ -359,7 +378,7 @@ async function saveGroup() {
       contestId: Number(groupForm.contestId),
       eventId: Number(props.eventId),
       name: groupForm.name.trim(),
-      years: buildYears(),
+      years,
       maleItems: buildLegacyItems(items, 'male'),
       femaleItems: buildLegacyItems(items, 'female')
     }
@@ -640,15 +659,22 @@ function buildLegacyItems(items, side) {
 }
 
 function buildYears() {
-  if (groupForm.startDate && groupForm.endDate) {
-    return `${groupForm.startDate} 至 ${groupForm.endDate}`
+  const start = groupForm.startDate || ''
+  const end = groupForm.endDate || ''
+  if (!start && !end) return '-'
+  const normalizedStart = start || OPEN_AGE_RANGE_START
+  const normalizedEnd = end || OPEN_AGE_RANGE_END
+  if (normalizedStart > normalizedEnd) {
+    throw new Error('出生日期开始时间不能晚于结束时间')
   }
-  return '-'
+  return `${normalizedStart} 至 ${normalizedEnd}`
 }
 
 function parseYears(value) {
   const parts = String(value || '').split('至').map(item => item.trim())
-  return { start: parts[0] && parts[0] !== '-' ? parts[0] : '', end: parts[1] || '' }
+  const start = parts[0] && parts[0] !== '-' && parts[0] !== OPEN_AGE_RANGE_START ? parts[0] : ''
+  const end = parts[1] && parts[1] !== OPEN_AGE_RANGE_END ? parts[1] : ''
+  return { start, end }
 }
 
 function isGroupUsed(groupId) {
@@ -662,6 +688,17 @@ function isContestUsed(contestId) {
 function normalizeAgePolicy(agePolicy) {
   return agePolicy === AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR
     ? AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR
+    : AGE_POLICY_STRICT
+}
+
+function supportsYoungerWithAnchor(project) {
+  const signupType = getAllowedSignupTypeForProject(project)
+  return signupType === 'team' || signupType === 'mixed'
+}
+
+function getAgePolicyForProject(project) {
+  return supportsYoungerWithAnchor(project)
+    ? normalizeAgePolicy(projectForm.agePolicy)
     : AGE_POLICY_STRICT
 }
 
@@ -726,12 +763,15 @@ function getAgePolicyLabel(agePolicy) {
             </div>
             <label class="age-policy-field">
               <span>年龄规则</span>
-              <select v-model="projectForm.agePolicy">
+              <select v-model="projectForm.agePolicy" :disabled="!canConfigureYoungerWithAnchor">
                 <option v-for="option in agePolicyOptions" :key="option.value" :value="option.value">
                   {{ option.label }}
                 </option>
               </select>
-              <small>{{ agePolicyOptions.find(option => option.value === projectForm.agePolicy)?.description }}</small>
+              <small v-if="canConfigureYoungerWithAnchor">
+                {{ agePolicyOptions.find(option => option.value === projectForm.agePolicy)?.description }}
+              </small>
+              <small v-else>个人项目固定按年龄组严格报名；低龄跨组仅适用于团体或混双。</small>
             </label>
             <p class="form-hint">
               {{ getProjectFormHint() }}

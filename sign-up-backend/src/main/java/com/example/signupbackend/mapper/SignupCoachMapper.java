@@ -11,6 +11,11 @@ public interface SignupCoachMapper {
     @Select("SELECT * FROM signup_coach WHERE signup_id = #{signupId}")
     List<SignupCoach> findBySignupId(Long signupId);
 
+    @Select("<script>SELECT * FROM signup_coach WHERE signup_id IN " +
+            "<foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach> " +
+            "ORDER BY signup_id, id</script>")
+    List<SignupCoach> findBySignupIds(@Param("signupIds") List<Long> signupIds);
+
     @Select("SELECT * FROM signup_coach WHERE id = #{id}")
     SignupCoach findById(Long id);
 
@@ -26,4 +31,8 @@ public interface SignupCoachMapper {
 
     @Delete("<script>DELETE FROM signup_coach WHERE signup_id = #{signupId}</script>")
     void deleteBySignupId(Long signupId);
+
+    @Delete("<script>DELETE FROM signup_coach WHERE signup_id IN " +
+            "<foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach></script>")
+    void deleteBySignupIds(@Param("signupIds") List<Long> signupIds);
 }

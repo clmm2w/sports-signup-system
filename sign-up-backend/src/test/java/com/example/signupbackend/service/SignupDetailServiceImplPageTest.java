@@ -96,7 +96,7 @@ class SignupDetailServiceImplPageTest {
     }
 
     @Test
-    void findGroupedListReturnsAllOrderedRowsAsOneCompleteHierarchy() {
+    void findGroupedListPagesByProjectAndReturnsAllRowsForSelectedProjects() {
         SignupDetailVO first = new SignupDetailVO();
         first.setId(1L);
         first.setParticipantId(51L);
@@ -105,19 +105,38 @@ class SignupDetailServiceImplPageTest {
         second.setParticipantId(52L);
         SignupDetailStats stats = new SignupDetailStats();
 
-        when(signupDetailMapper.findGroupedList(11L, null, null, null, null))
+        when(signupDetailMapper.findGroupedContestIds(11L, null, null, null, null, 0, 5))
+                .thenReturn(List.of(3L, 4L));
+        when(signupDetailMapper.findGroupedList(11L, null, null, null, null, List.of(3L, 4L)))
                 .thenReturn(List.of(first, second));
         when(signupDetailMapper.findParticipantMemberRows(List.of(51L, 52L))).thenReturn(List.of());
         when(signupDetailMapper.findStats(11L, null, null, null, null)).thenReturn(stats);
         when(signupDetailMapper.countDistinctAthletes(11L, null, null, null, null)).thenReturn(2L);
+        when(signupDetailMapper.countGroupedContests(11L, null, null, null, null)).thenReturn(2L);
 
         SignupDetailPageResult result = signupDetailService.findGroupedList(
-                11L, null, null, null, null);
+                11L, null, null, null, 1, 5, true, null);
 
         assertEquals(2L, result.getTotal());
         assertEquals(1, result.getPages());
         assertEquals(2, result.getItems().size());
         assertEquals(2L, result.getStats().getAthleteCount());
+    }
+
+    @Test
+    void findGroupedListSkipsGlobalStatsOnPageNavigation() {
+        when(signupDetailMapper.findGroupedContestIds(11L, null, null, null, null, 5, 5))
+                .thenReturn(List.of());
+        when(signupDetailMapper.countGroupedContests(11L, null, null, null, null)).thenReturn(8L);
+
+        SignupDetailPageResult result = signupDetailService.findGroupedList(
+                11L, null, null, null, 2, 5, false, null);
+
+        assertTrue(result.getItems().isEmpty());
+        assertEquals(8L, result.getTotal());
+        assertEquals(2, result.getPages());
+        verify(signupDetailMapper, never()).findStats(11L, null, null, null, null);
+        verify(signupDetailMapper, never()).countDistinctAthletes(11L, null, null, null, null);
     }
 
     private ParticipantMemberRow member(Long participantId, Long athleteId, String name) {

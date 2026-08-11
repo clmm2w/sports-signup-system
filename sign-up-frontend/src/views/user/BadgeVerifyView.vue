@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { BadgeCheck, CircleX, LoaderCircle } from '@lucide/vue'
+import { BadgeCheck, CircleX, Clock3, LoaderCircle } from '@lucide/vue'
 import { badgeApi } from '../../utils/api'
 import BrandMark from '../../components/ui/BrandMark.vue'
 
@@ -11,6 +11,12 @@ const verifyInfo = ref(null)
 const errorMessage = ref('')
 
 const isValid = computed(() => verifyInfo.value?.valid === true)
+const isExpired = computed(() => verifyInfo.value?.state === 'expired')
+const isReadableBadge = computed(() => isValid.value || isExpired.value)
+const projects = computed(() => {
+  if (!Array.isArray(verifyInfo.value?.projects)) return []
+  return [...new Set(verifyInfo.value.projects.map(value => String(value || '').trim()).filter(Boolean))]
+})
 
 onMounted(async () => {
   const token = String(route.query.token || '')
@@ -23,7 +29,7 @@ onMounted(async () => {
   try {
     const res = await badgeApi.verify(token)
     verifyInfo.value = res.data
-    if (!res.data?.valid) {
+    if (!res.data?.valid && res.data?.state !== 'expired') {
       errorMessage.value = '名牌核验未通过'
     }
   } catch (error) {
@@ -38,15 +44,19 @@ onMounted(async () => {
 <template>
   <main class="verify-page">
     <section class="verify-panel">
-      <div class="verify-ribbon" :class="{ invalid: !isValid && !loading }"></div>
+      <div class="verify-ribbon" :class="{ invalid: !isReadableBadge && !loading, expired: isExpired }"></div>
       <BrandMark />
       <p class="verify-kicker">BADGE CHECK · 名牌核验</p>
-      <h1>{{ loading ? '正在核验' : (isValid ? '核验有效' : '核验无效') }}</h1>
+      <h1>{{ loading ? '正在核验' : (isValid ? '核验有效' : (isExpired ? '历史名牌' : '核验无效')) }}</h1>
 
       <div v-if="loading" class="verify-state"><LoaderCircle :size="18" />正在读取二维码信息...</div>
 
-      <div v-else-if="isValid" class="verify-card">
-        <div class="verify-status"><BadgeCheck :size="17" />有效名牌</div>
+      <div v-else-if="isReadableBadge" class="verify-card" :class="{ expired: isExpired }">
+        <div class="verify-status">
+          <Clock3 v-if="isExpired" :size="17" />
+          <BadgeCheck v-else :size="17" />
+          {{ isExpired ? '赛事已结束 · 仅供历史查阅' : '有效名牌' }}
+        </div>
         <dl>
           <div>
             <dt>赛事</dt>
@@ -56,6 +66,10 @@ onMounted(async () => {
             <dt>单位</dt>
             <dd>{{ verifyInfo.unitName || '-' }}</dd>
           </div>
+          <div v-if="verifyInfo.delegationName">
+            <dt>队伍</dt>
+            <dd>{{ verifyInfo.delegationName }}</dd>
+          </div>
           <div>
             <dt>姓名</dt>
             <dd>{{ verifyInfo.name || '-' }}</dd>
@@ -63,6 +77,14 @@ onMounted(async () => {
           <div>
             <dt>角色</dt>
             <dd>{{ verifyInfo.role || '-' }}</dd>
+          </div>
+          <div v-if="projects.length" class="project-row">
+            <dt>参赛项目</dt>
+            <dd>
+              <ul class="project-list">
+                <li v-for="project in projects" :key="project">{{ project }}</li>
+              </ul>
+            </dd>
           </div>
         </dl>
       </div>
@@ -111,6 +133,10 @@ onMounted(async () => {
   background: linear-gradient(90deg, #64748b, #dc2626);
 }
 
+.verify-ribbon.expired {
+  background: linear-gradient(90deg, #64748b, #94a3b8);
+}
+
 .verify-kicker {
   margin: 0.6rem 0 0.35rem;
   color: var(--brand);
@@ -149,6 +175,11 @@ h1 {
   background: #fff7f7;
 }
 
+.verify-card.expired {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
 .verify-status {
   display: inline-flex;
   align-items: center;
@@ -163,6 +194,10 @@ h1 {
 
 .verify-card.invalid .verify-status {
   background: #dc2626;
+}
+
+.verify-card.expired .verify-status {
+  background: #64748b;
 }
 
 dl {
@@ -187,6 +222,23 @@ dd {
   color: var(--ink);
   line-height: 1.55;
   overflow-wrap: anywhere;
+}
+
+.project-row {
+  margin-top: 0.12rem;
+  border-top: 1px solid rgba(33, 102, 243, 0.14);
+  padding-top: 0.78rem;
+}
+
+.project-list {
+  margin: 0;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 0.28rem;
+}
+
+.project-list li::marker {
+  color: var(--brand);
 }
 
 p {

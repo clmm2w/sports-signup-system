@@ -13,6 +13,7 @@ import com.example.signupbackend.mapper.EventUnitParticipationMapper;
 import com.example.signupbackend.mapper.SignupIntentionMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.SignupIntentionService;
+import com.example.signupbackend.service.EventAthleteUnitClaimService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +39,9 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
     @Autowired
     private EventUnitParticipationMapper participationMapper;
 
+    @Autowired
+    private EventAthleteUnitClaimService claimService;
+
     @Override
     @Transactional
     public SignupIntention create(SignupIntention intention, User currentUser) {
@@ -54,7 +58,8 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
             throw new IllegalArgumentException("请先完成该单位绑定和运动员档案绑定");
         }
         Athlete athlete = athleteMapper.findById(binding.getAthleteId());
-        if (athlete == null || !Objects.equals(athlete.getUnitId(), binding.getUnitId())) {
+        if (athlete == null || "removed".equals(athlete.getStatus())
+                || !Objects.equals(athlete.getUnitId(), binding.getUnitId())) {
             throw new IllegalArgumentException("运动员档案与代表单位不一致");
         }
 
@@ -81,6 +86,7 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
         intention.setSignupType("individual");
         intention.setParticipantName(athlete.getName());
         intention.setStatus("pending");
+        claimService.claim(intention.getEventId(), intention.getUnitId(), List.of(athlete));
         intentionMapper.insert(intention);
         return intentionMapper.findById(intention.getId());
     }
@@ -123,6 +129,11 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
         intention.setReviewerId(currentUser.getId());
         intention.setRejectReason("rejected".equals(status) ? blankToDefault(auditRequest.getRejectReason(), "审核不通过") : null);
         intentionMapper.updateAudit(intention);
+        if ("rejected".equals(status)) {
+            Athlete athlete = athleteMapper.findById(intention.getAthleteId());
+            claimService.releaseIfUnused(intention.getEventId(), intention.getUnitId(),
+                    athlete == null ? List.of() : List.of(athlete));
+        }
         return intentionMapper.findById(id);
     }
 

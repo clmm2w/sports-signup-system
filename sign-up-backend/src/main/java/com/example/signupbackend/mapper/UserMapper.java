@@ -29,6 +29,9 @@ public interface UserMapper {
     @Select("SELECT * FROM user WHERE id = #{id}")
     User findById(Long id);
 
+    @Select("SELECT COUNT(*) FROM user WHERE unit_id = #{unitId}")
+    int countByUnitId(Long unitId);
+
     @Select("SELECT * FROM user")
     List<User> findAll();
 
@@ -46,17 +49,28 @@ public interface UserMapper {
             "<if test='role != null and role != \"\"'> AND role = #{role}</if>" +
             "<if test='unitId != null'> AND unit_id = #{unitId}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%') OR id_card LIKE CONCAT('%', #{keyword}, '%'))</if>" +
+            "<if test='username != null and username != \"\"'> AND username LIKE CONCAT('%', #{username}, '%')</if>" +
+            "<if test='nickname != null and nickname != \"\"'> AND (nickname LIKE CONCAT('%', #{nickname}, '%') OR real_name LIKE CONCAT('%', #{nickname}, '%'))</if>" +
+            "<if test='phone != null and phone != \"\"'> AND phone LIKE CONCAT('%', #{phone}, '%')</if>" +
             " ORDER BY created_at DESC" +
             " LIMIT #{offset}, #{limit}" +
             "</script>")
-    List<User> findByConditionsWithPage(@Param("role") String role, @Param("unitId") Long unitId, @Param("keyword") String keyword, @Param("offset") int offset, @Param("limit") int limit);
+    List<User> findByConditionsWithPage(@Param("role") String role, @Param("unitId") Long unitId,
+                                        @Param("keyword") String keyword, @Param("username") String username,
+                                        @Param("nickname") String nickname, @Param("phone") String phone,
+                                        @Param("offset") int offset, @Param("limit") int limit);
 
     @Select("<script>SELECT COUNT(*) FROM user WHERE 1=1" +
             "<if test='role != null and role != \"\"'> AND role = #{role}</if>" +
             "<if test='unitId != null'> AND unit_id = #{unitId}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (username LIKE CONCAT('%', #{keyword}, '%') OR nickname LIKE CONCAT('%', #{keyword}, '%') OR real_name LIKE CONCAT('%', #{keyword}, '%') OR phone LIKE CONCAT('%', #{keyword}, '%') OR id_card LIKE CONCAT('%', #{keyword}, '%'))</if>" +
+            "<if test='username != null and username != \"\"'> AND username LIKE CONCAT('%', #{username}, '%')</if>" +
+            "<if test='nickname != null and nickname != \"\"'> AND (nickname LIKE CONCAT('%', #{nickname}, '%') OR real_name LIKE CONCAT('%', #{nickname}, '%'))</if>" +
+            "<if test='phone != null and phone != \"\"'> AND phone LIKE CONCAT('%', #{phone}, '%')</if>" +
             "</script>")
-    int countByConditions(@Param("role") String role, @Param("unitId") Long unitId, @Param("keyword") String keyword);
+    int countByConditions(@Param("role") String role, @Param("unitId") Long unitId,
+                          @Param("keyword") String keyword, @Param("username") String username,
+                          @Param("nickname") String nickname, @Param("phone") String phone);
 
     @Insert("INSERT INTO user (username, password, nickname, real_name, phone, identity_type, issuing_country, id_card, gender, birthdate, avatar_url, role, user_type, unit_id, enabled, created_at, updated_at) " +
             "VALUES (#{username}, #{password}, #{nickname}, #{realName}, #{phone}, #{identityType}, #{issuingCountry}, #{idCard}, #{gender}, #{birthdate}, #{avatarUrl}, #{role}, #{userType}, #{unitId}, #{enabled}, NOW(), NOW())")

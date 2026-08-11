@@ -6,18 +6,28 @@ import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
+import { useWeighInSheetExport } from '../../../composables/useWeighInSheetExport'
 import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
+import BadgeTemplatePanel from '../../../components/BadgeTemplatePanel.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
 import { loadXlsx } from '../../../utils/xlsxLoader'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
-const { exportSingleEvent } = useSignupExport()
-const { exportGeneratedOrderBook } = useOrderBook()
-const { exportBadges, badgeExporting, badgeExportLabel } = useBadgeExport()
+const { exportSingleEvent, signupExporting, signupExportProgressLabel } = useSignupExport()
+const { exportGeneratedOrderBook, orderBookExporting, orderBookExportProgressLabel } = useOrderBook()
+const {
+  exportBadges,
+  downloadCurrentBadges,
+  badgeExportTask,
+  badgeExporting,
+  badgeExportLabel,
+} = useBadgeExport()
+const { exportWeighInSheet, weighInSheetExporting, weighInSheetExportProgressLabel } = useWeighInSheetExport()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -123,7 +133,7 @@ async function adminDownloadSignup() {
   await exportSingleEvent(
     adminEventSelectedId.value,
     adminSelectedEvent.value,
-    (id) => signupApi.getFullInfoByEventId(id),
+    (id, onDownloadProgress) => signupApi.getFullInfoByEventId(id, onDownloadProgress),
     showToast
   )
 }
@@ -151,6 +161,14 @@ async function exportCurrentEventBadges() {
     return
   }
   await exportBadges({ eventId: adminEventSelectedId.value }, showToast)
+}
+
+function openBadgeTemplatePanel() {
+  document.getElementById('badge-template-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function exportCurrentWeighInSheet() {
+  await exportWeighInSheet(adminEventSelectedId.value, adminSelectedEvent.value, showToast)
 }
 
 async function adminDownloadConfigTemplate() {
@@ -576,40 +594,29 @@ async function submitAdminSignup() {
       return
     }
 
-    const signupData = {
-      eventId: adminEventSelectedId.value,
-      unitId: adminSelectedUnit.value.id,
-      userId: currentUser.value.id,
-      status: 'pending'
-    }
-
-    const signupRes = await signupApi.create(signupData)
-    const signupId = signupRes.data.id
-
     const selectedCoaches = [
       ...adminHeadCoaches.value.filter(c => c.checked),
       ...adminLeaders.value.filter(c => c.checked),
       ...adminStaff.value.filter(c => c.checked)
     ]
+    const items = adminRegisteredAthletes.value
+      .map(athlete => ({ athlete, selection: getAthleteSelection(athlete.id) }))
+      .filter(({ selection }) => selection.groupId)
+      .map(({ athlete, selection }) => ({
+        delegationNo: 1,
+        signupType: 'individual',
+        participantName: athlete.name,
+        athleteIds: [athlete.id],
+        contestGroupId: parseInt(selection.groupId),
+        item: selection.levelName || ''
+      }))
 
-    for (const coach of selectedCoaches) {
-      await signupCoachApi.create({
-        signupId: signupId,
-        coachId: coach.id
-      })
-    }
-
-    for (const athlete of adminRegisteredAthletes.value) {
-      const selection = getAthleteSelection(athlete.id)
-      if (selection.groupId) {
-        await signupDetailApi.create({
-          signupId: signupId,
-          athleteId: athlete.id,
-          contestGroupId: parseInt(selection.groupId),
-          item: selection.levelName || ''
-        })
-      }
-    }
+    await signupApi.saveFull({
+      eventId: adminEventSelectedId.value,
+      unitId: adminSelectedUnit.value.id,
+      coachIds: selectedCoaches.map(coach => coach.id),
+      items
+    })
 
     showToast('报名成功', 'success')
     adminCurrentStep.value = 5
@@ -694,7 +701,7 @@ onMounted(() => {
 
     <section v-if="adminSelectedEvent" class="admin-event-hero">
       <div class="admin-event-logo" aria-hidden="true">
-        <img v-if="adminSelectedEvent.coverUrl" :src="adminSelectedEvent.coverUrl" alt="" />
+        <img v-if="adminSelectedEvent.coverUrl" :src="getThumbnailUrl(adminSelectedEvent.coverUrl, { width: 1200, height: 640, quality: 86 })" alt="" decoding="async" fetchpriority="high" />
         <span v-else>赛事图</span>
       </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
@@ -704,10 +711,17 @@ onMounted(() => {
       </div>
       <div class="admin-event-hero-actions">
         <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
-        <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
-        <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
-        <button type="button" class="btn btn-outline" :disabled="badgeExporting" @click="exportCurrentEventBadges">
-          {{ badgeExportLabel }}
+        <button type="button" class="btn btn-outline" :disabled="signupExporting" @click="adminDownloadSignup">
+          {{ signupExporting ? signupExportProgressLabel : '报名信息下载' }}
+        </button>
+        <button type="button" class="btn btn-outline" :disabled="orderBookExporting" @click="handleExportOrderBook">
+          {{ orderBookExporting ? orderBookExportProgressLabel : '导出秩序册' }}
+        </button>
+        <button type="button" class="btn btn-outline" :disabled="weighInSheetExporting" @click="exportCurrentWeighInSheet">
+          {{ weighInSheetExporting ? weighInSheetExportProgressLabel : '导出称重表' }}
+        </button>
+        <button type="button" class="btn btn-outline" @click="openBadgeTemplatePanel">
+          名牌模板与导出
         </button>
       </div>
     </section>
@@ -742,6 +756,16 @@ onMounted(() => {
       v-if="adminSelectedEvent"
       :event="adminSelectedEvent"
       @updated="handleRegulationUpdated"
+    />
+
+    <BadgeTemplatePanel
+      v-if="adminSelectedEvent"
+      :event="adminSelectedEvent"
+      :badge-exporting="badgeExporting"
+      :badge-export-label="badgeExportLabel"
+      :badge-export-task="badgeExportTask"
+      @export="exportCurrentEventBadges"
+      @download="downloadCurrentBadges(showToast)"
     />
 
     <section v-if="adminSelectedEvent" class="admin-contest-section">
@@ -890,7 +914,7 @@ onMounted(() => {
               <div class="admin-member-list">
                 <div v-for="coach in adminHeadCoaches" :key="coach.id" class="admin-member-item">
                   <div class="admin-roster-avatar">
-                    <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                    <img v-if="coach.photoUrl" :src="getThumbnailUrl(coach.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
                   </div>
                   <div class="admin-member-name">{{ coach.name }}</div>
@@ -906,7 +930,7 @@ onMounted(() => {
               <div class="admin-member-list">
                 <div v-for="leader in adminLeaders" :key="leader.id" class="admin-member-item">
                   <div class="admin-roster-avatar">
-                    <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                    <img v-if="leader.photoUrl" :src="getThumbnailUrl(leader.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
                   </div>
                   <div class="admin-member-name">{{ leader.name }}</div>
@@ -924,7 +948,7 @@ onMounted(() => {
               <div class="admin-member-list">
                 <div v-for="staff in adminStaff" :key="staff.id" class="admin-member-item">
                   <div class="admin-roster-avatar">
-                    <img v-if="staff.photoUrl" :src="staff.photoUrl" alt="" />
+                    <img v-if="staff.photoUrl" :src="getThumbnailUrl(staff.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (staff.name || '工').slice(0, 1) }}</span>
                   </div>
                   <div class="admin-member-name">{{ staff.name }}</div>
@@ -967,7 +991,7 @@ onMounted(() => {
             <div v-else class="admin-registered-athlete-list">
               <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-athlete-item">
                 <div class="admin-roster-avatar athlete">
-                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <img v-if="athlete.photoUrl" :src="getThumbnailUrl(athlete.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
                 </div>
                 <div class="admin-athlete-info">
@@ -1018,7 +1042,7 @@ onMounted(() => {
             <div class="admin-selected-members">
               <div v-for="coach in adminHeadCoaches.filter(c => c.checked)" :key="coach.id" class="admin-selected-member">
                 <span class="admin-roster-avatar compact">
-                  <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                  <img v-if="coach.photoUrl" :src="getThumbnailUrl(coach.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
                 </span>
                 <span>{{ coach.name }}</span>
@@ -1026,7 +1050,7 @@ onMounted(() => {
               </div>
               <div v-for="leader in adminLeaders.filter(l => l.checked)" :key="leader.id" class="admin-selected-member">
                 <span class="admin-roster-avatar compact">
-                  <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                  <img v-if="leader.photoUrl" :src="getThumbnailUrl(leader.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
                 </span>
                 <span>{{ leader.name }}</span>
@@ -1034,7 +1058,7 @@ onMounted(() => {
               </div>
               <div v-for="staff in adminStaff.filter(s => s.checked)" :key="staff.id" class="admin-selected-member">
                 <span class="admin-roster-avatar compact">
-                  <img v-if="staff.photoUrl" :src="staff.photoUrl" alt="" />
+                  <img v-if="staff.photoUrl" :src="getThumbnailUrl(staff.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (staff.name || '工').slice(0, 1) }}</span>
                 </span>
                 <span>{{ staff.name }}</span>
@@ -1047,7 +1071,7 @@ onMounted(() => {
             <div class="admin-registered-list">
               <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-item">
                 <div class="admin-athlete-avatar">
-                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <img v-if="athlete.photoUrl" :src="getThumbnailUrl(athlete.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
                 </div>
                 <div class="admin-athlete-info">
@@ -1158,7 +1182,7 @@ onMounted(() => {
             <div v-for="athlete in adminAthletes" :key="athlete.id" class="admin-athlete-select-row">
               <div class="admin-select-col-name admin-select-athlete-name">
                 <span class="admin-roster-avatar compact">
-                  <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                  <img v-if="athlete.photoUrl" :src="getThumbnailUrl(athlete.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
                 </span>
                 <span>{{ athlete.name }}</span>

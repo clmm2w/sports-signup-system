@@ -21,6 +21,8 @@ const {
   formatUploadedAt,
   uploadRegulation,
   previewRegulation,
+  regulationDownloading,
+  regulationDownloadLabel,
   deleteRegulation,
 } = useEventRegulation()
 
@@ -96,7 +98,9 @@ async function remove() {
 
     <div class="regulation-actions">
       <input ref="fileInput" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" @change="handleFileChange" />
-      <button v-if="event.hasRegulation" type="button" class="regulation-btn secondary" :disabled="busy" @click="preview">查看文件</button>
+      <button v-if="event.hasRegulation" type="button" class="regulation-btn secondary" :disabled="busy || regulationDownloading" @click="preview">
+        {{ regulationDownloading ? regulationDownloadLabel : '查看文件' }}
+      </button>
       <button type="button" class="regulation-btn primary" :disabled="busy" @click="chooseFile">
         {{ busy ? '处理中...' : (event.hasRegulation ? '上传替换' : '上传规程') }}
       </button>

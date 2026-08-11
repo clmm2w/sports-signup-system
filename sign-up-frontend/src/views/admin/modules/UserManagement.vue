@@ -12,8 +12,23 @@ const units = ref([])
 async function loadUsers() {
   loading.value = true
   try {
-    const response = await userApi.getList()
-    users.value = response.data.map(user => ({
+    const role = userFilters.type === '编排方'
+      ? 'organizer'
+      : userFilters.type === '管理员'
+        ? 'admin'
+        : userFilters.type === '报名方'
+          ? 'user'
+          : undefined
+    const response = await userApi.getListWithPage({
+      role,
+      username: userFilters.username.trim() || undefined,
+      nickname: userFilters.name.trim() || undefined,
+      phone: userFilters.phone.trim() || undefined,
+      page: userCurrentPage.value,
+      size: userPageSize.value,
+    })
+    const pageData = response.data || {}
+    users.value = (pageData.list || []).map(user => ({
       id: `u-${user.id}`,
       username: user.username,
       name: user.nickname || user.username,
@@ -27,6 +42,12 @@ async function loadUsers() {
       unitId: user.unitId ? `unit-${user.unitId}` : null,
       _rawUnitId: user.unitId
     }))
+    userTotal.value = Number(pageData.total || 0)
+    userTotalPages.value = Math.max(1, Number(pageData.pages || 1))
+    if (userCurrentPage.value > userTotalPages.value) {
+      userCurrentPage.value = userTotalPages.value
+      return await loadUsers()
+    }
   } catch (error) {
     console.error('加载用户列表失败:', error)
     showToast('加载用户列表失败', 'error')
@@ -64,6 +85,8 @@ const userFilters = reactive({
 })
 const userPageSize = ref(20)
 const userCurrentPage = ref(1)
+const userTotal = ref(0)
+const userTotalPages = ref(1)
 const userTypeOptions = ['编排方', '报名方', '管理员']
 const signupUserTypeOptions = [
   { label: '运动员', value: 'athlete' },
@@ -93,36 +116,15 @@ const userPasswordForm = reactive({
   confirmPassword: '',
 })
 const addUserForm = reactive({
-  username: '',
   password: '',
   confirmPassword: '',
   name: '',
   phone: '',
-  role: 'user',
-  userType: 'athlete',
+  role: 'organizer',
 })
 const pendingUnitId = ref('')
 
-const filteredUsers = computed(() => {
-  const username = userFilters.username.trim().toLowerCase()
-  const name = userFilters.name.trim().toLowerCase()
-  const phone = userFilters.phone.trim()
-
-  return users.value.filter((item) => {
-    const usernameMatched = !username || item.username.toLowerCase().includes(username)
-    const nameMatched = !name || item.name.toLowerCase().includes(name)
-    const phoneMatched = !phone || item.phone.includes(phone)
-    const typeMatched = !userFilters.type || item.type === userFilters.type
-    return usernameMatched && nameMatched && phoneMatched && typeMatched
-  })
-})
-
-const userTotal = computed(() => filteredUsers.value.length)
-const userTotalPages = computed(() => Math.max(1, Math.ceil(userTotal.value / userPageSize.value)))
-const pagedUsers = computed(() => {
-  const start = (userCurrentPage.value - 1) * userPageSize.value
-  return filteredUsers.value.slice(start, start + userPageSize.value)
-})
+const pagedUsers = computed(() => users.value)
 const allUsersChecked = computed(() => {
   if (pagedUsers.value.length === 0) return false
   return pagedUsers.value.every((item) => checkedUserIds.value.includes(item.id))
@@ -139,28 +141,26 @@ const bindModalUnits = computed(() => {
   return units.value.filter((item) => item.name.toLowerCase().includes(keyword))
 })
 
-function updateUsers(newUsers) {
-  users.value = newUsers
-}
-
 function getUserTypeLabel(userType) {
   if (userType === 'unit_admin') return '单位管理员'
   if (userType === 'athlete') return '运动员'
   return '-'
 }
 
-function queryUsers() {
+async function queryUsers() {
   userCurrentPage.value = 1
   checkedUserIds.value = []
+  await loadUsers()
 }
 
-function resetUsers() {
+async function resetUsers() {
   userFilters.username = ''
   userFilters.name = ''
   userFilters.phone = ''
   userFilters.type = ''
   userCurrentPage.value = 1
   checkedUserIds.value = []
+  await loadUsers()
 }
 
 function toggleCheckAllUsers() {
@@ -180,23 +180,25 @@ function toggleCheckOneUser(id) {
   checkedUserIds.value = [...checkedUserIds.value, id]
 }
 
-function toUserPage(page) {
+async function toUserPage(page) {
   if (page < 1 || page > userTotalPages.value) return
   userCurrentPage.value = page
+  checkedUserIds.value = []
+  await loadUsers()
 }
 
-function onUserPageSizeChange() {
+async function onUserPageSizeChange() {
   userCurrentPage.value = 1
+  checkedUserIds.value = []
+  await loadUsers()
 }
 
 function addUser() {
-  addUserForm.username = ''
   addUserForm.password = ''
   addUserForm.confirmPassword = ''
   addUserForm.name = ''
   addUserForm.phone = ''
-  addUserForm.role = 'user'
-  addUserForm.userType = 'athlete'
+  addUserForm.role = 'organizer'
   showAddUserModal.value = true
 }
 
@@ -205,7 +207,7 @@ function closeAddUserModal() {
 }
 
 async function submitAddUser() {
-  if (!addUserForm.username.trim() || !addUserForm.password || !addUserForm.confirmPassword || !addUserForm.name.trim() || !addUserForm.phone.trim()) {
+  if (!addUserForm.password || !addUserForm.confirmPassword || !addUserForm.name.trim() || !addUserForm.phone.trim()) {
     showToast('请完整填写注册信息', 'error')
     return
   }
@@ -216,12 +218,10 @@ async function submitAddUser() {
 
   try {
     await userApi.create({
-      username: addUserForm.username.trim(),
       password: addUserForm.password,
       nickname: addUserForm.name.trim(),
       phone: addUserForm.phone.trim(),
-      role: addUserForm.role,
-      userType: addUserForm.role === 'user' ? addUserForm.userType : null
+      role: addUserForm.role
     })
     showAddUserModal.value = false
     showToast('创建成功', 'success')
@@ -261,8 +261,7 @@ async function saveUserEdit() {
       phone: userEditForm.phone.trim(),
       role: userEditForm.type === '编排方' ? 'organizer' : (userEditForm.type === '管理员' ? 'admin' : 'user'),
       userType: userEditForm.type === '报名方' ? userEditForm.userType : null,
-      enabled: userEditForm.enabled ? 1 : 0,
-      unitId: userEditForm.unitId ? userEditForm.unitId.replace('unit-', '') : null
+      enabled: userEditForm.enabled ? 1 : 0
     })
     showUserEditModal.value = false
     showToast('用户信息已保存', 'success')
@@ -449,8 +448,9 @@ async function deleteBatchUsers() {
           <section class="binding-section">
             <div class="binding-head">
               <h4>关联单位</h4>
-              <button class="btn btn-primary" type="button" @click="openUserUnitBindModal">单位绑定</button>
             </div>
+
+            <p class="form-hint">单位关联只能通过运动员本人提交申请、单位审核后建立；此处仅展示当前状态。</p>
 
             <article v-if="selectedUserUnit" class="bound-unit-card">
               <h5>单位名称</h5>
@@ -459,7 +459,6 @@ async function deleteBatchUsers() {
                 <div><strong>地区</strong><span>{{ selectedUserUnit.region }}</span></div>
                 <div><strong>单位类型</strong><span>{{ selectedUserUnit.type }}</span></div>
               </div>
-              <button class="text-op danger" type="button" @click="unbindUserUnit">取消绑定</button>
             </article>
             <p v-else class="empty-bind">暂未绑定单位</p>
           </section>
@@ -525,11 +524,10 @@ async function deleteBatchUsers() {
     <div class="modal-mask" v-if="showAddUserModal" @click.self="closeAddUserModal">
       <section class="register-modal">
         <header class="simple-modal-head">
-          <h3>Register</h3>
+          <h3>创建后台账号</h3>
           <button type="button" class="modal-close" @click="closeAddUserModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
         <div class="simple-modal-body register-body">
-          <label><input v-model="addUserForm.username" type="text" placeholder="请输入用户名" /></label>
           <label><input v-model="addUserForm.password" type="password" placeholder="请输入密码" /></label>
           <label><input v-model="addUserForm.confirmPassword" type="password" placeholder="请确认密码" /></label>
           <label><input v-model="addUserForm.name" type="text" placeholder="姓名" /></label>
@@ -537,17 +535,11 @@ async function deleteBatchUsers() {
           <label>
             <span class="required">系统角色</span>
             <select v-model="addUserForm.role">
-              <option value="user">报名方</option>
               <option value="organizer">编排方</option>
               <option value="admin">管理员</option>
             </select>
           </label>
-          <label v-if="addUserForm.role === 'user'">
-            <span class="required">报名账号类型</span>
-            <select v-model="addUserForm.userType">
-              <option v-for="type in signupUserTypeOptions" :key="type.value" :value="type.value">{{ type.label }}</option>
-            </select>
-          </label>
+          <p class="form-hint">手机号将作为登录账号。运动员账号必须由本人在小程序完成实名注册，单位账号须走单位申请流程。</p>
         </div>
         <div class="modal-actions roomy-actions single-cta">
           <button class="btn btn-register" type="button" @click="submitAddUser">注册</button>

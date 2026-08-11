@@ -26,6 +26,13 @@ public class UnitBindingController {
         return Response.success(unitBindingService.findMyBindings(currentUser));
     }
 
+    @PutMapping("/{id}/select")
+    public Response<UserUnitBinding> select(@RequestHeader(value = "Authorization", required = false) String token,
+                                            @PathVariable Long id) {
+        User currentUser = authUserResolver.resolve(token);
+        return Response.success(unitBindingService.select(id, currentUser));
+    }
+
     @PutMapping("/{id}/unbind")
     public Response<?> unbind(@RequestHeader(value = "Authorization", required = false) String token,
                               @PathVariable Long id,

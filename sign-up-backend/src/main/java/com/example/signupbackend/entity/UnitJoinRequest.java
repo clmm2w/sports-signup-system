@@ -29,4 +29,8 @@ public class UnitJoinRequest {
     private String nickname;
     private String reviewerName;
     private String athleteName;
+    private Long matchedAthleteId;
+    private String matchedAthleteName;
+    private String matchedAthleteIdentityType;
+    private String matchedAthleteIssuingCountry;
 }

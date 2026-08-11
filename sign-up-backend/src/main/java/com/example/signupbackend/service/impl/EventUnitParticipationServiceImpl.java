@@ -83,13 +83,12 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
 
     @Override
     @Transactional
-    public EventUnitParticipation cancel(Long id, User currentUser) {
+    public EventUnitParticipation cancel(Long id, String reason, User currentUser) {
         requireLogin(currentUser);
         EventUnitParticipation participation = participationMapper.findById(id);
         if (participation == null) {
             throw new IllegalArgumentException("参赛确认记录不存在");
         }
-        requireCanManageUnit(currentUser, participation.getUnitId());
         if (!"confirmed".equals(participation.getStatus())) {
             throw new IllegalArgumentException("只有已确认参赛的记录可以取消");
         }
@@ -97,20 +96,31 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
-        if (event.getSignupEnd() != null && LocalDateTime.now().isAfter(event.getSignupEnd())) {
-            throw new IllegalArgumentException("报名已结束，不能取消参赛确认");
+        boolean unitOperator = isUnitAdmin(currentUser)
+                && Objects.equals(currentUser.getUnitId(), participation.getUnitId());
+        boolean backofficeOperator = canManageEvent(currentUser, event);
+        if (!unitOperator && !backofficeOperator) {
+            throw new IllegalArgumentException("无权取消该单位参赛");
+        }
+        if (unitOperator && event.getSignupEnd() != null && LocalDateTime.now().isAfter(event.getSignupEnd())) {
+            throw new IllegalArgumentException("报名已结束，单位不能再取消参赛，请联系赛事管理方");
+        }
+        String normalizedReason = normalizeReason(reason);
+        if (backofficeOperator && !unitOperator && normalizedReason == null) {
+            throw new IllegalArgumentException("后台取消参赛必须填写原因");
         }
         if (intentionMapper.countEffectiveByEventAndUnit(participation.getEventId(), participation.getUnitId()) > 0) {
-            throw new IllegalArgumentException("该赛事已有有效报名意向，不能取消参赛确认");
+            throw new IllegalArgumentException("该赛事已有待处理或已通过的报名意向，不能取消参赛");
         }
         Signup signup = signupMapper.findByEventIdAndUnitId(participation.getEventId(), participation.getUnitId());
-        if (signup != null) {
-            throw new IllegalArgumentException("该赛事已有正式报名，不能取消参赛确认");
+        if (signup != null && ("pending".equals(signup.getStatus()) || "approved".equals(signup.getStatus()))) {
+            throw new IllegalArgumentException("该赛事存在待审核或已通过的正式报名，请先处理报名后再取消参赛");
         }
 
         participation.setStatus("cancelled");
         participation.setCancelledBy(currentUser.getId());
         participation.setCancelledAt(LocalDateTime.now());
+        participation.setCancelReason(normalizedReason == null ? "单位主动取消参赛" : normalizedReason);
         participationMapper.updateCancelled(participation);
         return participationMapper.findById(id);
     }
@@ -169,6 +179,22 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
             return;
         }
         throw new IllegalArgumentException("无权处理该单位参赛确认");
+    }
+
+    private boolean canManageEvent(User user, Event event) {
+        if ("admin".equals(user.getRole())) {
+            return true;
+        }
+        return "organizer".equals(user.getRole())
+                && (Objects.equals(event.getOrganizerId(), user.getId())
+                || Objects.equals(event.getCreatorId(), user.getId()));
+    }
+
+    private String normalizeReason(String reason) {
+        if (reason == null || reason.trim().isEmpty()) {
+            return null;
+        }
+        return reason.trim();
     }
 
     private boolean isUnitAdmin(User user) {

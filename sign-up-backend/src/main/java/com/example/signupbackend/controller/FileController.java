@@ -91,6 +91,7 @@ public class FileController {
             ObjectMetadata metadata = new ObjectMetadata();
             metadata.setContentType(contentType);
             metadata.setContentLength(file.getSize());
+            metadata.setCacheControl("public, max-age=31536000, immutable");
             PutObjectRequest request = new PutObjectRequest(bucket, objectKey, file.getInputStream(), metadata);
             ossClient.putObject(request);
             return Response.success(new ImageUploadResult(buildPublicUrl(objectKey), objectKey));

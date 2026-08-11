@@ -1,12 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import HomeView from '../views/user/HomeView.vue'
-import LoginView from '../views/user/LoginView.vue'
-import EventDetailView from '../views/user/EventDetailView.vue'
-import ProfileView from '../views/user/ProfileView.vue'
-import UnitDetailView from '../views/user/UnitDetailView.vue'
-import BadgeVerifyView from '../views/user/BadgeVerifyView.vue'
-import AdminConsoleView from '../views/admin/AdminConsoleView.vue'
 import { useAuth } from '../composables/useAuth'
 import {
   getRoleHomePath,
@@ -16,6 +9,14 @@ import {
   isRegistrationRoute,
   isUnitAdminUser,
 } from '../utils/authNavigation'
+
+const HomeView = () => import('../views/user/HomeView.vue')
+const LoginView = () => import('../views/user/LoginView.vue')
+const EventDetailView = () => import('../views/user/EventDetailView.vue')
+const ProfileView = () => import('../views/user/ProfileView.vue')
+const UnitDetailView = () => import('../views/user/UnitDetailView.vue')
+const BadgeVerifyView = () => import('../views/user/BadgeVerifyView.vue')
+const AdminConsoleView = () => import('../views/admin/AdminConsoleView.vue')
 
 const router = createRouter({
   history: createWebHistory(),
@@ -41,13 +42,11 @@ const router = createRouter({
         { path: 'group', name: 'admin-group', component: () => import('../views/admin/modules/GroupManagement.vue') },
         { path: 'level', name: 'admin-level', component: () => import('../views/admin/modules/LevelManagement.vue') },
         { path: 'project-catalog', name: 'admin-project-catalog', component: () => import('../views/admin/modules/ProjectCatalogManagement.vue') },
-        { path: 'account', name: 'admin-account', component: () => import('../views/admin/modules/AccountManagement.vue') },
         { path: 'system-config', name: 'admin-system-config', component: () => import('../views/admin/modules/SystemConfig.vue') },
         { path: 'single-signup', name: 'admin-signup', component: () => import('../views/admin/modules/SingleSignup.vue') },
         { path: 'signup-audit', name: 'admin-signup-audit', component: () => import('../views/admin/modules/SignupAudit.vue') },
         { path: 'personal-info', name: 'admin-personal-info', component: () => import('../views/admin/modules/PersonalInfo.vue') },
         { path: 'athlete', name: 'admin-athlete', component: () => import('../views/admin/modules/AthleteManagement.vue') },
-        { path: 'team', name: 'admin-team', component: () => import('../views/admin/modules/TeamManagement.vue') },
         { path: 'org-dashboard', name: 'organizer-dashboard', component: () => import('../views/admin/organizer/OrganizerDashboard.vue'), meta: { role: 'organizer' } },
         { path: 'org-event', name: 'organizer-event', component: () => import('../views/admin/modules/EventManagement.vue'), meta: { role: 'organizer' } },
         { path: 'org-event-home', name: 'organizer-event-home', component: () => import('../views/admin/organizer/OrganizerEventHome.vue'), meta: { role: 'organizer' } },

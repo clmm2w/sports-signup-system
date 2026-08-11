@@ -13,6 +13,7 @@ import com.example.signupbackend.mapper.UserMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UnitJoinRequestService;
 import com.example.signupbackend.utils.IdCardUtils;
+import com.example.signupbackend.utils.IdentityDocumentUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -42,8 +43,10 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
     @Transactional
     public UnitJoinRequest create(UnitJoinRequest request, User currentUser) {
         requireUser(currentUser);
-        if (!"user".equals(currentUser.getRole())) {
-            throw new IllegalArgumentException("当前账号不能申请加入单位");
+        if (!"user".equals(currentUser.getRole())
+                || "unit_admin".equals(currentUser.getUserType())
+                || "unit_applicant".equals(currentUser.getUserType())) {
+            throw new IllegalArgumentException("只有运动员账号可以申请加入单位");
         }
         if (request == null || request.getUnitId() == null) {
             throw new IllegalArgumentException("请选择单位");
@@ -55,16 +58,22 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
         requireText(request.getApplicantName(), "请填写申请人姓名");
         requireText(request.getIdCard(), "请填写证件号");
         requireText(request.getPhone(), "请填写手机号");
+        IdentityDocumentUtils.IdentityDocument accountIdentity = accountIdentity(currentUser);
+        IdentityDocumentUtils.IdentityDocument requestedIdentity = IdentityDocumentUtils.normalizeAndValidateManual(
+                accountIdentity.type(), accountIdentity.country(), request.getIdCard());
+        if (!accountIdentity.number().equals(requestedIdentity.number())) {
+            throw new IllegalArgumentException("加入申请的证件号必须与当前账号一致");
+        }
         if (bindingMapper.findActiveByUserIdAndUnitId(currentUser.getId(), request.getUnitId()) != null) {
             throw new IllegalArgumentException("当前账号已绑定该单位，不能重复申请");
         }
-        if (requestMapper.countPendingByUserAndUnit(currentUser.getId(), request.getUnitId()) > 0) {
+        if (requestMapper.findPendingIdByUserAndUnitForUpdate(currentUser.getId(), request.getUnitId()) != null) {
             throw new IllegalArgumentException("已有待审核的加入申请");
         }
         request.setUserId(currentUser.getId());
         request.setApplicantName(request.getApplicantName().trim());
-        request.setIdCard(request.getIdCard().trim());
-        request.setPhone(request.getPhone().trim());
+        request.setIdCard(accountIdentity.number());
+        request.setPhone(blankToDefault(currentUser.getPhone(), request.getPhone()));
         request.setStatus("pending");
         requestMapper.insert(request);
         return requestMapper.findById(request.getId());
@@ -96,17 +105,30 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
         }
         String status = auditRequest == null ? null : auditRequest.getStatus();
         if ("rejected".equals(status)) {
-            request.setStatus("rejected");
-            request.setRejectReason(blankToDefault(auditRequest.getRejectReason(), "审核不通过"));
-            request.setReviewerId(currentUser.getId());
-            requestMapper.updateAudit(request);
+            int rejected = requestMapper.rejectPending(
+                    request.getId(),
+                    currentUser.getId(),
+                    blankToDefault(auditRequest.getRejectReason(), "审核不通过")
+            );
+            if (rejected == 0) {
+                throw new IllegalArgumentException("该申请已被其他审核操作处理");
+            }
             return requestMapper.findById(id);
         }
         if (!"approved".equals(status)) {
             throw new IllegalArgumentException("审核状态不正确");
         }
+        if (requestMapper.claimPendingForApproval(request.getId(), currentUser.getId()) == 0) {
+            throw new IllegalArgumentException("该申请已被其他审核操作处理");
+        }
+        if (bindingMapper.findActiveByUserIdAndUnitIdForUpdate(request.getUserId(), request.getUnitId()) != null) {
+            throw new IllegalArgumentException("申请账号已绑定当前单位");
+        }
 
         Long athleteId = resolveAthleteId(request, auditRequest);
+        if (bindingMapper.findActiveByAthleteIdForUpdate(athleteId) != null) {
+            throw new IllegalArgumentException("该运动员档案已被其他账号认领");
+        }
 
         UserUnitBinding binding = new UserUnitBinding();
         binding.setUserId(request.getUserId());
@@ -126,7 +148,7 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
         request.setStatus("approved");
         request.setRejectReason(null);
         request.setReviewerId(currentUser.getId());
-        request.setAthleteId(auditRequest.getAthleteId());
+        request.setAthleteId(athleteId);
         requestMapper.updateAudit(request);
         return requestMapper.findById(id);
     }
@@ -135,30 +157,71 @@ public class UnitJoinRequestServiceImpl implements UnitJoinRequestService {
         if (auditRequest == null) {
             throw new IllegalArgumentException("审核信息不能为空");
         }
-        String idCard = IdCardUtils.normalize(blankToDefault(auditRequest.getIdCard(), request.getIdCard()));
-        String idCardError = IdCardUtils.validate(idCard);
-        if (!idCardError.isEmpty()) {
-            throw new IllegalArgumentException(idCardError);
+        User applicant = userMapper.findById(request.getUserId());
+        if (applicant == null) {
+            throw new IllegalArgumentException("申请账号不存在");
         }
-        Athlete existing = athleteMapper.findByIdCard(idCard);
+        IdentityDocumentUtils.IdentityDocument accountIdentity = accountIdentity(applicant);
+        String auditIdCard = blankToDefault(auditRequest.getIdCard(), request.getIdCard());
+        IdentityDocumentUtils.IdentityDocument auditIdentity = IdentityDocumentUtils.normalizeAndValidateManual(
+                accountIdentity.type(), accountIdentity.country(), auditIdCard);
+        if (!accountIdentity.number().equals(auditIdentity.number())) {
+            throw new IllegalArgumentException("申请证件号与申请账号不一致，请使用运动员本人账号申请");
+        }
+        String idCard = accountIdentity.number();
+        Athlete existing = athleteMapper.findByUnitIdAndIdCardForUpdate(request.getUnitId(), idCard);
         if (existing != null) {
-            throw new IllegalArgumentException("该身份证号对应的运动员档案已存在，请让学生使用已导入生成的账号登录");
+            if (!sameIdentity(existing, accountIdentity)) {
+                throw new IllegalArgumentException("单位已有同证件号档案，但证件类型或签发地区不一致，请联系单位管理员核验");
+            }
+            if (!sameName(existing.getName(), request.getApplicantName())) {
+                throw new IllegalArgumentException("单位已有同证件号档案，但姓名不一致，请先人工核验后再审核");
+            }
+            if ("removed".equals(existing.getStatus())) {
+                athleteMapper.reactivate(existing.getId());
+            }
+            return existing.getId();
         }
         Athlete athlete = new Athlete();
         athlete.setUnitId(request.getUnitId());
         athlete.setName(blankToDefault(auditRequest.getName(), request.getApplicantName()));
+        athlete.setIdentityType(accountIdentity.type());
+        athlete.setIssuingCountry(accountIdentity.country());
         athlete.setIdCard(idCard);
         athlete.setPhone(blankToDefault(auditRequest.getPhone(), request.getPhone()));
         athlete.setGender(blankToDefault(auditRequest.getGender(), IdCardUtils.gender(idCard)));
         athlete.setBirthdate(auditRequest.getBirthdate() != null ? auditRequest.getBirthdate() : IdCardUtils.birthdate(idCard));
-        User applicant = userMapper.findById(request.getUserId());
-        if (applicant != null) {
-            athlete.setPhotoUrl(applicant.getAvatarUrl());
-        }
+        athlete.setPhotoUrl(applicant.getAvatarUrl());
         requireAthleteFields(athlete);
         athleteMapper.insert(athlete);
         request.setCreatedAthleteId(athlete.getId());
         return athlete.getId();
+    }
+
+    private IdentityDocumentUtils.IdentityDocument accountIdentity(User user) {
+        if (user == null || user.getIdCard() == null || user.getIdCard().isBlank()) {
+            throw new IllegalArgumentException("当前账号未完成实名信息，无法申请加入单位");
+        }
+        String type = IdentityDocumentUtils.normalizeType(user.getIdentityType());
+        if (type.isEmpty() || IdentityDocumentUtils.LEGACY_UNKNOWN.equals(type)) {
+            type = IdentityDocumentUtils.inferSupportedType(user.getIdCard());
+        }
+        String country = IdentityDocumentUtils.normalizeCountry(user.getIssuingCountry());
+        return IdentityDocumentUtils.normalizeAndValidateManual(type, country, user.getIdCard());
+    }
+
+    private boolean sameIdentity(Athlete athlete, IdentityDocumentUtils.IdentityDocument accountIdentity) {
+        return athlete != null
+                && Objects.equals(athlete.getIdCard(), accountIdentity.number())
+                && Objects.equals(IdentityDocumentUtils.normalizeType(athlete.getIdentityType()), accountIdentity.type())
+                && Objects.equals(IdentityDocumentUtils.normalizeCountry(athlete.getIssuingCountry()), accountIdentity.country());
+    }
+
+    private boolean sameName(String athleteName, String applicantName) {
+        return Objects.equals(
+                athleteName == null ? "" : athleteName.trim(),
+                applicantName == null ? "" : applicantName.trim()
+        );
     }
 
     private void requireAthleteFields(Athlete athlete) {

@@ -5,12 +5,14 @@ import { buildSignupDetailGroups } from '../utils/signupDetailGrouping'
 const props = defineProps({
   visible: { type: Boolean, default: false },
   signup: { type: Object, default: null },
+  loading: { type: Boolean, default: false },
   coaches: { type: Array, default: () => [] },
   athletes: { type: Array, default: () => [] },
   showUnitName: { type: Boolean, default: true },
   canExportBadges: { type: Boolean, default: false },
   canExportRoster: { type: Boolean, default: false },
-  rosterExporting: { type: Boolean, default: false }
+  rosterExporting: { type: Boolean, default: false },
+  rosterExportLabel: { type: String, default: '正在生成 1%' }
 })
 
 const emit = defineEmits(['close', 'export-badges', 'export-roster'])
@@ -90,6 +92,11 @@ function statusTone(status) {
       </header>
 
       <div class="signup-detail-body">
+        <div v-if="loading" class="detail-loading" role="status" aria-live="polite">
+          <span class="detail-loading-spinner" aria-hidden="true"></span>
+          正在加载报名详情…
+        </div>
+
         <div class="detail-summary">
           <div class="summary-item event-name">
             <span class="summary-label">比赛名称</span>
@@ -158,6 +165,7 @@ function statusTone(status) {
                         <article v-for="athlete in levelGroup.items" :key="athlete.id" class="entry-row">
                           <div class="entry-main">
                             <strong>{{ athlete.name }}</strong>
+                            <span v-if="athlete.delegationName" class="delegation-tag">{{ athlete.delegationName }}</span>
                             <span v-if="athlete.athleteNumber && athlete.athleteNumber !== '—'" class="number-tag">
                               {{ athlete.athleteNumber }}
                             </span>
@@ -181,7 +189,7 @@ function statusTone(status) {
 
       <div class="signup-detail-actions">
         <button v-if="canExportRoster" class="btn btn-primary" type="button" :disabled="rosterExporting" @click="exportRoster">
-          {{ rosterExporting ? '正在导出…' : '导出报名名单' }}
+          {{ rosterExporting ? rosterExportLabel : '导出报名名单' }}
         </button>
         <button v-if="canExportBadges" class="btn btn-green" type="button" @click="exportBadges">导出名牌</button>
         <button class="btn btn-outline" type="button" @click="closeModal">关闭</button>
@@ -247,8 +255,35 @@ function statusTone(status) {
 }
 
 .signup-detail-body {
+  position: relative;
   overflow: auto;
   padding: 1.15rem 1.25rem;
+}
+
+.detail-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  background: rgba(255, 255, 255, 0.9);
+  color: #475569;
+  font-weight: 600;
+}
+
+.detail-loading-spinner {
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 2px solid #cbd5e1;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: detail-loading-spin 0.75s linear infinite;
+}
+
+@keyframes detail-loading-spin {
+  to { transform: rotate(360deg); }
 }
 
 .detail-summary {
@@ -284,6 +319,16 @@ function statusTone(status) {
   padding: 0.26rem 0.72rem;
   font-size: 0.84rem;
   font-weight: 700;
+}
+
+.delegation-tag {
+  width: fit-content;
+  border-radius: 999px;
+  padding: 0.2rem 0.55rem;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 0.78rem;
+  font-weight: 750;
 }
 
 .status-tag.pending { background: #fef3c7; color: #92400e; }

@@ -2,7 +2,9 @@ package com.example.signupbackend.config;
 
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.UserMapper;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.JwtUtils;
+import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -26,7 +28,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final List<String> WHITE_LIST = List.of(
             "/api/user/login",
             "/api/user/register",
-            "/api/user/register-unit-applicant"
+            "/api/user/register-unit-applicant",
+            "/api/user/sms/send-code",
+            "/api/user/reset-password-by-sms"
     );
 
     private static final List<String> PUBLIC_GET_EXACT_PATHS = List.of(
@@ -78,6 +82,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         if ("GET".equalsIgnoreCase(request.getMethod()) && isPublicGetPath(path)) {
+            if (isPublicMetadataPath(path)) {
+                response.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+            }
             filterChain.doFilter(request, response);
             return;
         }
@@ -92,12 +99,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         String token = authHeader.substring(7);
 
         try {
-            if (!jwtUtils.validateToken(token)) {
-                writeUnauthorized(response);
-                return;
-            }
-
-            String username = (String) jwtUtils.parseToken(token).get("username");
+            Claims claims = jwtUtils.parseToken(token);
+            String username = claims.get("username", String.class);
             User user = userMapper.findByUsernameOrPhone(username);
 
             if (user == null || user.getEnabled() == null || user.getEnabled() == 0) {
@@ -107,6 +110,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
+            request.setAttribute(AuthUserResolver.AUTHENTICATED_USER_ATTRIBUTE, user);
             filterChain.doFilter(request, response);
 
         } catch (Exception e) {
@@ -145,6 +149,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicOrderBookPath(String path) {
-        return path.matches("^/api/event/\\d+/(order-book(/export)?|regulation)$");
+        return path.matches("^/api/event/\\d+/(order-book|regulation)$");
+    }
+
+    private boolean isPublicMetadataPath(String path) {
+        return PUBLIC_GET_EXACT_PATHS.contains(path)
+                || PUBLIC_GET_PREFIX_PATHS.stream().anyMatch(path::startsWith);
     }
 }

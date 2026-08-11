@@ -13,17 +13,20 @@ import java.util.List;
 
 @Mapper
 public interface EventMapper {
-    @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id ORDER BY e.date DESC")
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id ORDER BY e.date DESC")
     List<Event> findAll();
 
-    @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.id = #{id}")
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.id = #{id}")
     Event findById(Long id);
 
-    @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.audit_status = 'approved' ORDER BY e.date DESC")
+    @Select("SELECT * FROM event WHERE id = #{id} FOR UPDATE")
+    Event findByIdForUpdate(Long id);
+
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.audit_status = 'approved' ORDER BY e.date DESC")
     List<Event> findApproved();
 
     @Select("<script>" +
-            "SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE 1=1" +
+            "SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE 1=1" +
             "<if test='status != null and status != \"\"'> AND e.status = #{status}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (e.name LIKE CONCAT('%', #{keyword}, '%') OR o.nickname LIKE CONCAT('%', #{keyword}, '%') OR e.location LIKE CONCAT('%', #{keyword}, '%'))</if>" +
             " ORDER BY e.date DESC" +
@@ -31,7 +34,7 @@ public interface EventMapper {
     List<Event> findByConditions(@Param("status") String status, @Param("keyword") String keyword);
 
     @Select("<script>" +
-            "SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE 1=1" +
+            "SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE 1=1" +
             "<if test='status != null and status != \"\"'> AND e.status = #{status}</if>" +
             "<if test='auditStatus != null and auditStatus != \"\"'> AND e.audit_status = #{auditStatus}</if>" +
             "<if test='keyword != null and keyword != \"\"'> AND (e.name LIKE CONCAT('%', #{keyword}, '%') OR o.nickname LIKE CONCAT('%', #{keyword}, '%') OR e.location LIKE CONCAT('%', #{keyword}, '%'))</if>" +
@@ -47,10 +50,10 @@ public interface EventMapper {
             "</script>")
     int countByConditions(@Param("status") String status, @Param("auditStatus") String auditStatus, @Param("keyword") String keyword);
 
-    @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.creator_id = #{creatorId} ORDER BY e.date DESC")
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.creator_id = #{creatorId} ORDER BY e.date DESC")
     List<Event> findByCreatorId(Long creatorId);
 
-    @Select("SELECT e.*, u.nickname as creatorName, o.nickname as organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.organizer_id = #{organizerId} ORDER BY e.date DESC")
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.organizer_id = #{organizerId} ORDER BY e.date DESC")
     List<Event> findByOrganizerId(Long organizerId);
 
     @Insert("INSERT INTO event (name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, cover_url, creator_id, created_at, updated_at) VALUES (#{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{coverUrl}, #{creatorId}, NOW(), NOW())")
@@ -63,8 +66,13 @@ public interface EventMapper {
     @Update("UPDATE event SET status = #{status}, updated_at = NOW() WHERE id = #{id}")
     void updateStatus(@Param("id") Long id, @Param("status") String status);
 
-    @Update("UPDATE event SET audit_status = #{auditStatus}, updated_at = NOW() WHERE id = #{id}")
-    void updateAuditStatus(@Param("id") Long id, @Param("auditStatus") String auditStatus);
+    @Update("UPDATE event SET audit_status = #{auditStatus}, " +
+            "reject_reason = CASE WHEN #{auditStatus} = 'approved' THEN NULL ELSE #{rejectReason} END, " +
+            "audited_by = #{auditedBy}, audited_at = NOW(), updated_at = NOW() WHERE id = #{id}")
+    void updateAuditStatus(@Param("id") Long id,
+                           @Param("auditStatus") String auditStatus,
+                           @Param("rejectReason") String rejectReason,
+                           @Param("auditedBy") Long auditedBy);
 
     @Update("UPDATE event SET order_book_path = #{orderBookPath}, updated_at = NOW() WHERE id = #{id}")
     void updateOrderBookPath(@Param("id") Long id, @Param("orderBookPath") String orderBookPath);

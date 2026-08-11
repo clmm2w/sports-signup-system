@@ -23,8 +23,20 @@ public interface SignupMapper {
     @Update("UPDATE signup SET status = #{status}, updated_at = NOW() WHERE id = #{id}")
     void updateStatus(@Param("id") Long id, @Param("status") String status);
 
+    @Update("UPDATE signup SET status = #{status}, " +
+            "reject_reason = CASE WHEN #{status} = 'approved' THEN NULL ELSE #{rejectReason} END, " +
+            "audited_by = #{auditedBy}, audited_at = NOW(), updated_at = NOW() WHERE id = #{id}")
+    void updateAuditStatus(@Param("id") Long id,
+                           @Param("status") String status,
+                           @Param("rejectReason") String rejectReason,
+                           @Param("auditedBy") Long auditedBy);
+
     @Select("SELECT * FROM signup WHERE id = #{id}")
     Signup findById(Long id);
+
+    @Select("<script>SELECT * FROM signup WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<Signup> findByIds(@Param("ids") List<Long> ids);
 
     @Select("SELECT * FROM signup WHERE event_id = #{eventId}")
     List<Signup> findByEventId(Long eventId);
@@ -34,6 +46,9 @@ public interface SignupMapper {
 
     @Select("SELECT * FROM signup WHERE unit_id = #{unitId}")
     List<Signup> findByUnitId(Long unitId);
+
+    @Select("SELECT COUNT(*) FROM signup WHERE unit_id = #{unitId}")
+    int countByUnitId(Long unitId);
 
     @Select("SELECT * FROM signup WHERE user_id = #{userId}")
     List<Signup> findByUserId(Long userId);
@@ -78,6 +93,15 @@ public interface SignupMapper {
 
     @Update("<script>UPDATE signup SET status = #{status}, updated_at = NOW() WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     void updateStatusBatch(@Param("ids") List<Long> ids, @Param("status") String status);
+
+    @Update("<script>UPDATE signup SET status = #{status}, " +
+            "reject_reason = CASE WHEN #{status} = 'approved' THEN NULL ELSE #{rejectReason} END, " +
+            "audited_by = #{auditedBy}, audited_at = NOW(), updated_at = NOW() WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    void updateAuditStatusBatch(@Param("ids") List<Long> ids,
+                                @Param("status") String status,
+                                @Param("rejectReason") String rejectReason,
+                                @Param("auditedBy") Long auditedBy);
     
     @Delete("DELETE FROM signup WHERE unit_id = #{unitId}")
     void deleteByUnitId(Long unitId);

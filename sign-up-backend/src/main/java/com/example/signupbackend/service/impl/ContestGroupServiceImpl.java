@@ -8,12 +8,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class ContestGroupServiceImpl implements ContestGroupService {
+    private static final Pattern YEAR_RANGE_PATTERN = Pattern.compile(
+            "^\\s*(\\d{4}-\\d{1,2}-\\d{1,2})\\s*至\\s*(\\d{4}-\\d{1,2}-\\d{1,2})\\s*$"
+    );
     @Autowired
     private ContestGroupMapper contestGroupMapper;
     @Autowired
@@ -46,6 +53,8 @@ public class ContestGroupServiceImpl implements ContestGroupService {
 
     @Override
     public Map<String, Object> findByConditionsWithPage(Long eventId, Long contestId, String keyword, int page, int size) {
+        page = Math.max(1, page);
+        size = Math.max(1, Math.min(size, 100));
         int offset = (page - 1) * size;
         List<ContestGroup> groups = contestGroupMapper.findByConditionsWithPage(eventId, contestId, keyword, offset, size);
         int total = contestGroupMapper.countByConditions(eventId, contestId, keyword);
@@ -62,12 +71,14 @@ public class ContestGroupServiceImpl implements ContestGroupService {
 
     @Override
     public void createContestGroup(ContestGroup contestGroup) {
+        normalizeAndValidateYearRange(contestGroup);
         contestGroupMapper.insert(contestGroup);
     }
 
     @Override
     public List<ContestGroup> createBatch(List<ContestGroup> contestGroups) {
         for (ContestGroup group : contestGroups) {
+            normalizeAndValidateYearRange(group);
             contestGroupMapper.insert(group);
         }
         return contestGroups;
@@ -81,6 +92,7 @@ public class ContestGroupServiceImpl implements ContestGroupService {
         if (signupDetailMapper.countByContestGroupId(contestGroup.getId()) > 0) {
             throw new IllegalArgumentException("该组别已有报名数据，不能修改");
         }
+        normalizeAndValidateYearRange(contestGroup);
         contestGroupMapper.update(contestGroup);
     }
 
@@ -101,5 +113,35 @@ public class ContestGroupServiceImpl implements ContestGroupService {
             }
         }
         contestGroupMapper.deleteBatch(ids);
+    }
+
+    private void normalizeAndValidateYearRange(ContestGroup contestGroup) {
+        if (contestGroup == null) {
+            throw new IllegalArgumentException("组别信息不能为空");
+        }
+        String years = contestGroup.getYears() == null ? "" : contestGroup.getYears().trim();
+        if (years.isEmpty() || "-".equals(years)) {
+            contestGroup.setYears("-");
+            return;
+        }
+        Matcher matcher = YEAR_RANGE_PATTERN.matcher(years);
+        if (!matcher.matches()) {
+            throw new IllegalArgumentException("出生日期范围格式不正确");
+        }
+        try {
+            LocalDate start = LocalDate.parse(normalizeDate(matcher.group(1)));
+            LocalDate end = LocalDate.parse(normalizeDate(matcher.group(2)));
+            if (start.isAfter(end)) {
+                throw new IllegalArgumentException("出生日期开始时间不能晚于结束时间");
+            }
+            contestGroup.setYears(start + " 至 " + end);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("出生日期范围包含无效日期");
+        }
+    }
+
+    private String normalizeDate(String value) {
+        String[] parts = value.split("-");
+        return String.format("%s-%02d-%02d", parts[0], Integer.parseInt(parts[1]), Integer.parseInt(parts[2]));
     }
 }

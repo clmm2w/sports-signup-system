@@ -1,6 +1,8 @@
 package com.example.signupbackend.mapper;
 
 import java.util.Map;
+import java.util.List;
+import java.util.stream.Collectors;
 
 public class SignupDetailSqlProvider {
     private static final String BASE_FROM = " FROM signup_detail sd "
@@ -16,13 +18,16 @@ public class SignupDetailSqlProvider {
             + "s.unit_id, u.name AS unit_name, sd.athlete_id, a.name AS athlete_name, "
             + "a.gender AS athlete_gender, a.photo_url, sd.participant_id, "
             + "COALESCE(sd.signup_type, sp.participant_type, 'individual') AS signup_type, "
+            + "COALESCE(sp.delegation_no, 1) AS delegation_no, "
+            + "EXISTS(SELECT 1 FROM event_delegation_rule edr WHERE edr.event_id = s.event_id) AS delegation_enabled, "
             + "sp.name AS participant_name, sp.participant_number, cg.id AS contest_group_id, "
             + "cg.name AS contest_group_name, cg.name AS level_name, c.id AS contest_id, "
             + "c.name AS match_type_name, sd.item, cg.male_items, cg.female_items, "
             + "s.status, sp.participant_number AS athlete_number, sd.created_at, sd.updated_at";
 
     private static final String GROUPED_ORDER = " ORDER BY c.project_code IS NULL, c.project_code, c.name, cg.name, "
-            + "COALESCE(NULLIF(sd.item, ''), cg.name), u.name, sp.participant_number, sd.id";
+            + "COALESCE(NULLIF(sd.item, ''), cg.name), u.name, COALESCE(sp.delegation_no, 1), "
+            + "sp.participant_number, sd.id";
 
     public String selectPage(Map<String, Object> params) {
         return PAGE_COLUMNS + BASE_FROM + filters(params)
@@ -31,7 +36,18 @@ public class SignupDetailSqlProvider {
     }
 
     public String selectGroupedList(Map<String, Object> params) {
-        return PAGE_COLUMNS + BASE_FROM + filters(params) + GROUPED_ORDER;
+        return PAGE_COLUMNS + BASE_FROM + filters(params) + contestPageFilter(params) + GROUPED_ORDER;
+    }
+
+    public String selectGroupedContestIds(Map<String, Object> params) {
+        return "SELECT c.id" + BASE_FROM + filters(params)
+                + " GROUP BY c.id, c.project_code, c.name"
+                + " ORDER BY c.project_code IS NULL, c.project_code, c.name"
+                + " LIMIT #{size} OFFSET #{offset}";
+    }
+
+    public String countGroupedContests(Map<String, Object> params) {
+        return "SELECT COUNT(DISTINCT c.id)" + BASE_FROM + filters(params);
     }
 
     public String countPage(Map<String, Object> params) {
@@ -70,6 +86,19 @@ public class SignupDetailSqlProvider {
             sql.append(" AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))");
         }
         return sql.toString();
+    }
+
+    private String contestPageFilter(Map<String, Object> params) {
+        Object value = params.get("contestIds");
+        if (!(value instanceof List<?> ids) || ids.isEmpty()) {
+            return " AND 1 = 0";
+        }
+        String joinedIds = ids.stream()
+                .filter(Number.class::isInstance)
+                .map(Number.class::cast)
+                .map(number -> Long.toString(number.longValue()))
+                .collect(Collectors.joining(","));
+        return joinedIds.isEmpty() ? " AND 1 = 0" : " AND c.id IN (" + joinedIds + ")";
     }
 
     private boolean hasText(Object value) {

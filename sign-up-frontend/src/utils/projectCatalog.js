@@ -13,7 +13,8 @@ export const FALLBACK_PROJECT_CATALOG = [
   { code: 11, name: '跆拳道品势(团体)', signupTypes: ['team'] },
   { code: 12, name: '跆拳道击破', signupTypes: ['individual'] },
   { code: 13, name: '跆拳道幼儿体适能', signupTypes: ['individual'] },
-  { code: 14, name: '跆拳道舞', signupTypes: ['team'] }
+  { code: 14, name: '跆拳道舞', signupTypes: ['team'] },
+  { code: 15, name: '电子竞速', signupTypes: ['individual'] }
 ]
 
 export async function loadProjectCatalog(contestApi) {

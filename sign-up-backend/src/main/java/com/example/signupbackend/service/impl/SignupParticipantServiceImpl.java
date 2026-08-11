@@ -30,16 +30,24 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
 
     @Override
     @Transactional
-    public SignupParticipant getOrCreateParticipant(Long signupId, Long eventId, Long unitId, String participantType, String name, List<Long> athleteIds) {
+    public SignupParticipant getOrCreateParticipant(Long signupId, Long eventId, Long unitId, Integer delegationNo,
+                                                    String participantType, String name, List<Long> athleteIds) {
         List<Long> normalizedAthleteIds = normalizeAthleteIds(athleteIds);
         String type = normalizeType(participantType);
         String rosterKey = buildRosterKey(normalizedAthleteIds);
         String participantName = normalizeName(name, type, normalizedAthleteIds);
+        int normalizedDelegationNo = delegationNo == null ? 1 : delegationNo;
+        if (normalizedDelegationNo < 1) {
+            throw new IllegalArgumentException("队伍编号必须大于0");
+        }
 
         for (int i = 0; i < 5; i++) {
             SignupParticipant existing = signupParticipantMapper.findByIdentity(eventId, unitId, type, participantName, rosterKey);
             if (existing != null) {
-                existing.setMembers(signupParticipantMemberMapper.findMemberInfos(existing.getId()));
+                if (existing.getDelegationNo() == null || existing.getDelegationNo() != normalizedDelegationNo) {
+                    signupParticipantMapper.updateDelegationNo(existing.getId(), normalizedDelegationNo);
+                    existing.setDelegationNo(normalizedDelegationNo);
+                }
                 return existing;
             }
 
@@ -47,6 +55,7 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
             participant.setEventId(eventId);
             participant.setUnitId(unitId);
             participant.setSignupId(signupId);
+            participant.setDelegationNo(normalizedDelegationNo);
             participant.setParticipantType(type);
             participant.setName(participantName);
             participant.setRosterKey(rosterKey);
@@ -55,12 +64,14 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
             try {
                 signupParticipantMapper.insert(participant);
                 replaceMembers(participant.getId(), normalizedAthleteIds);
-                participant.setMembers(signupParticipantMemberMapper.findMemberInfos(participant.getId()));
                 return participant;
             } catch (DuplicateKeyException e) {
                 SignupParticipant saved = signupParticipantMapper.findByIdentity(eventId, unitId, type, participantName, rosterKey);
                 if (saved != null) {
-                    saved.setMembers(signupParticipantMemberMapper.findMemberInfos(saved.getId()));
+                    if (saved.getDelegationNo() == null || saved.getDelegationNo() != normalizedDelegationNo) {
+                        signupParticipantMapper.updateDelegationNo(saved.getId(), normalizedDelegationNo);
+                        saved.setDelegationNo(normalizedDelegationNo);
+                    }
                     return saved;
                 }
             }
@@ -86,6 +97,21 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
         if (signupDetailMapper.countByParticipantId(participantId) == 0) {
             signupParticipantMemberMapper.deleteByParticipantId(participantId);
             signupParticipantMapper.delete(participantId);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void deleteIfUnused(List<Long> participantIds) {
+        if (participantIds == null || participantIds.isEmpty()) {
+            return;
+        }
+        List<Long> normalizedIds = participantIds.stream()
+                .filter(id -> id != null)
+                .distinct()
+                .toList();
+        if (!normalizedIds.isEmpty()) {
+            signupParticipantMapper.deleteUnusedByIds(normalizedIds);
         }
     }
 

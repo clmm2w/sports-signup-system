@@ -20,7 +20,7 @@ const STAGE_LABELS = {
   preparing: '正在准备名牌',
   downloading_photos: '正在下载照片',
   rendering: '正在生成名牌',
-  uploading: '正在上传名牌',
+  uploading: '正在上传压缩包，请稍候',
   completed: '名牌已生成',
   failed: '名牌生成失败',
   expired: '名牌文件已过期'
@@ -109,12 +109,12 @@ async function pollTask(taskId) {
   } catch (error) {
     consecutivePollErrors += 1
     console.error('查询名牌导出进度失败:', error)
-    if (consecutivePollErrors >= 5) {
+    if (consecutivePollErrors === 5) {
       toastHandler?.('暂时无法查询名牌进度，任务仍会在后台继续', 'error')
-      return
     }
   }
-  pollTimer = window.setTimeout(() => pollTask(taskId), POLL_INTERVAL)
+  const nextPollDelay = consecutivePollErrors >= 5 ? 10000 : POLL_INTERVAL
+  pollTimer = window.setTimeout(() => pollTask(taskId), nextPollDelay)
 }
 
 async function restoreLastTask() {

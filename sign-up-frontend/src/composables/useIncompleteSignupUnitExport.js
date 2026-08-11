@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { eventUnitParticipationApi } from '../utils/api'
+import { useDownloadProgress } from './useDownloadProgress'
 
 const INCOMPLETE_SIGNUP_STATES = new Set(['incomplete', 'missed', 'draft', 'withdrawn', 'rejected'])
 
@@ -52,6 +53,13 @@ async function getBlobErrorMessage(error) {
 
 export function useIncompleteSignupUnitExport() {
   const exportingIncompleteSignupUnits = ref(false)
+  const {
+    label: incompleteSignupExportLabel,
+    start: startExportProgress,
+    onDownloadProgress: updateExportProgress,
+    finish: finishExportProgress,
+    fail: failExportProgress,
+  } = useDownloadProgress('正在生成')
 
   async function exportIncompleteSignupUnits(event, showToast) {
     if (!event?.id) {
@@ -61,8 +69,9 @@ export function useIncompleteSignupUnitExport() {
     if (exportingIncompleteSignupUnits.value) return
 
     exportingIncompleteSignupUnits.value = true
+    startExportProgress()
     try {
-      const response = await eventUnitParticipationApi.exportIncompleteSignupUnits(Number(event.id))
+      const response = await eventUnitParticipationApi.exportIncompleteSignupUnits(Number(event.id), updateExportProgress)
       const blob = response?.data
       const contentType = String(response?.headers?.get?.('content-type') ||
         response?.headers?.['content-type'] || blob?.type || '').toLowerCase()
@@ -75,8 +84,10 @@ export function useIncompleteSignupUnitExport() {
 
       const fallbackName = `${event.name || '赛事'}_未完成报名单位名单.docx`
       downloadBlob(response, parseFileName(response, fallbackName))
+      finishExportProgress()
       showToast('未完成报名单位名单导出成功', 'success')
     } catch (error) {
+      failExportProgress()
       console.error('导出未完成报名单位名单失败:', error)
       const message = await getBlobErrorMessage(error)
       showToast(message || '导出未完成报名单位名单失败，请稍后重试', 'error')
@@ -87,6 +98,7 @@ export function useIncompleteSignupUnitExport() {
 
   return {
     exportingIncompleteSignupUnits,
+    incompleteSignupExportLabel,
     exportIncompleteSignupUnits
   }
 }

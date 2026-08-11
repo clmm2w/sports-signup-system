@@ -23,6 +23,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,6 +66,42 @@ class EventControllerRegulationTest {
 
         assertEquals(200, response.getCode());
         assertEquals(88L, ((Map<?, ?>) response.getData()).get("id"));
+    }
+
+    @Test
+    void rejectedOrganizerEventCanBeResubmittedAndIsForcedBackToPending() {
+        User organizer = new User();
+        organizer.setId(2L);
+        organizer.setRole("organizer");
+        organizer.setEnabled(1);
+        Event existing = event(10L, "rejected", 2L, null);
+        Event update = event(10L, "approved", 99L, null);
+        when(authUserResolver.resolve("Bearer organizer")).thenReturn(organizer);
+        when(eventService.findById(10L)).thenReturn(existing);
+
+        Response<?> response = controller.updateEvent("Bearer organizer", update);
+
+        assertEquals(200, response.getCode());
+        verify(eventService).updateEvent(argThat(event ->
+                "pending".equals(event.getAuditStatus())
+                        && Long.valueOf(2L).equals(event.getOrganizerId())));
+    }
+
+    @Test
+    void approvedOrganizerEventStillCannotBeEdited() {
+        User organizer = new User();
+        organizer.setId(2L);
+        organizer.setRole("organizer");
+        organizer.setEnabled(1);
+        Event existing = event(10L, "approved", 2L, null);
+        Event update = event(10L, "pending", 2L, null);
+        when(authUserResolver.resolve("Bearer organizer")).thenReturn(organizer);
+        when(eventService.findById(10L)).thenReturn(existing);
+
+        Response<?> response = controller.updateEvent("Bearer organizer", update);
+
+        assertEquals(403, response.getCode());
+        verify(eventService, never()).updateEvent(any());
     }
 
     @Test

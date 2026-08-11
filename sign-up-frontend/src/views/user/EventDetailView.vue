@@ -11,13 +11,22 @@ import { buildContestDisplayGroups, formatTeamMemberRule, isTeamMemberRuleSatisf
 import { useEventRegulation } from '../../composables/useEventRegulation'
 import { useToast } from '../../composables/useToast'
 import { loadXlsx } from '../../utils/xlsxLoader'
+import { getThumbnailUrl } from '../../utils/imageUrl'
+import { ELIGIBILITY_STATUS, evaluateSignupProjects } from '../../utils/signupEligibility'
 import athleteTemplateUrl from '../../assets/files/运动员批量导入模板.xlsx?url'
 import BrandMark from '../../components/ui/BrandMark.vue'
+import SignupEligibilityDialog from '../../components/SignupEligibilityDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { currentUser, isAuthenticated } = useAuth()
-const { formatFileSize, formatUploadedAt, previewRegulation } = useEventRegulation()
+const {
+  formatFileSize,
+  formatUploadedAt,
+  previewRegulation,
+  regulationDownloading,
+  regulationDownloadLabel,
+} = useEventRegulation()
 const { showToast } = useToast()
 const AGE_POLICY_STRICT = 'strict'
 const AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = 'allow_younger_with_anchor'
@@ -32,6 +41,10 @@ const currentUnitSignup = ref(null)
 const isResubmittingSignup = ref(false)
 const isReeditingSubmittedSignup = ref(false)
 const existingSignupDetailsLoaded = ref(false)
+const delegationRules = ref([])
+const delegationCount = ref(1)
+const athleteDelegations = ref({})
+const activeDelegationNo = ref(1)
 
 async function openEventRegulation() {
   if (!eventData.value?.id || !eventData.value?.hasRegulation) return
@@ -52,13 +65,17 @@ async function loadEventData(eventId) {
       gamePeriod: response.data.gameStart ? `${response.data.gameStart.split('T')[0]} 至 ${response.data.gameEnd.split('T')[0]}` : '未知',
     }
 
-    const [groupRes, contestRes, itemRes] = await Promise.all([
+    const [groupRes, contestRes, itemRes, delegationRes] = await Promise.all([
       contestGroupApi.getList({ eventId: eventId }),
       contestApi.getList(eventId),
-      contestGroupItemApi.getList({ eventId: eventId })
+      contestGroupItemApi.getList({ eventId: eventId }),
+      eventApi.getDelegationRules(eventId)
     ])
 
     contestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [], itemRes.data || [])
+    delegationRules.value = delegationRes.data?.rules || []
+    delegationCount.value = Math.max(1, delegationRules.value.length)
+    activeDelegationNo.value = 1
 
     openKeys.value = new Set(contestGroups.value.map((g) => g.key));
   } catch (error) {
@@ -111,6 +128,19 @@ const canConfirmParticipation = computed(() => {
   return new Date() <= new Date(eventData.value.signupEnd)
 })
 
+const canCancelParticipation = computed(() => {
+  if (!canConfirmParticipation.value) return false
+  return !['pending', 'approved'].includes(currentUnitSignup.value?.status)
+})
+
+const participationCancelHint = computed(() => {
+  if (!canConfirmParticipation.value) return '报名已截止，请联系赛事管理方取消参赛'
+  if (['pending', 'approved'].includes(currentUnitSignup.value?.status)) {
+    return '请先处理待审核或已通过的正式报名'
+  }
+  return '取消本单位参加该赛事'
+})
+
 const currentUnit = computed(() => currentUser.value?.unit || null)
 
 const isUnitAdmin = computed(() => {
@@ -160,6 +190,7 @@ const signupButtonText = computed(() => {
   if (eventData.value?.status !== 'open') return '报名已结束'
   if (currentUnitSignup.value?.status === 'draft' && canSignup.value) return '继续报名'
   if (currentUnitSignup.value?.status === 'pending' && canSignup.value) return '修改报名'
+  if (currentUnitSignup.value?.status === 'approved' && canSignup.value) return '修改报名（需重新审核）'
   if (isCurrentUnitSignupResubmittable.value && canSignup.value) return '修改后重新提交'
   if (hasIncompleteConfirmedSignup.value && canSignup.value) return '继续报名'
   return '点击报名'
@@ -226,6 +257,20 @@ async function confirmCurrentParticipation() {
   } catch (error) {
     console.error('确认参赛失败:', error)
     alert(error?.message || '确认参赛失败，请稍后再试')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function cancelCurrentParticipation() {
+  if (!eventParticipation.value?.id || loading.value) return
+  if (!window.confirm('确定取消参赛吗？取消后，本单位将不再出现在该赛事的待报名单位中。')) return
+  loading.value = true
+  try {
+    eventParticipation.value = (await eventUnitParticipationApi.cancel(eventParticipation.value.id)).data
+    alert('已取消参赛')
+  } catch (error) {
+    alert(error?.message || '取消参赛失败')
   } finally {
     loading.value = false
   }
@@ -306,6 +351,10 @@ const draftItemName = ref('')
 const draftContestIds = ref([])
 const draftProjectChoices = ref({})
 const draftParticipantName = ref('')
+const activeEligibilityDetail = ref(null)
+const showEligibilityDialog = ref(false)
+const expandedUnavailableGroupProjects = ref([])
+const expandedUnavailableLevelKeys = ref([])
 const showInlineAthleteModal = ref(false)
 const inlineAthleteMode = ref('add')
 const showInlineTeamModal = ref(false)
@@ -337,7 +386,58 @@ const serverDraftError = ref('')
 let pendingSignupDraftConfirmResolve = null
 let serverDraftTimer = null
 let serverDraftSavePromise = null
+let queuedServerDraftSave = null
+let lastServerDraftPayloadFingerprint = ''
+let signupSubmissionInProgress = false
 const SIGNUP_DRAFT_STORAGE_PREFIX = 'signup-flow-draft:v1'
+
+const delegationRulesEnabled = computed(() => delegationRules.value.length > 0)
+const availableDelegations = computed(() =>
+  Array.from({ length: Math.max(1, delegationCount.value) }, (_, index) => index + 1)
+)
+
+function normalizeDelegationNo(value) {
+  const delegationNo = Number(value)
+  return Number.isInteger(delegationNo) && delegationNo > 0 ? delegationNo : 1
+}
+
+function getDelegationShortName(delegationNo) {
+  const names = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
+  const normalized = normalizeDelegationNo(delegationNo)
+  return `${names[normalized - 1] || normalized}队`
+}
+
+function getDelegationFullName(delegationNo) {
+  return `${selectedUnit.value?.name || currentUnit.value?.name || ''}${getDelegationShortName(delegationNo)}`
+}
+
+function getDelegationMaxAthletes(delegationNo) {
+  if (!delegationRulesEnabled.value) return null
+  const normalized = normalizeDelegationNo(delegationNo)
+  const rule = [...delegationRules.value]
+    .filter(item => Number(item.delegationNo) <= normalized)
+    .sort((a, b) => Number(b.delegationNo) - Number(a.delegationNo))[0]
+  return rule?.maxAthletes ?? null
+}
+
+function getDelegationAthleteCount(delegationNo) {
+  const normalized = normalizeDelegationNo(delegationNo)
+  return selectedEventAthleteIds.value.filter(id =>
+    normalizeDelegationNo(athleteDelegations.value[String(id)]) === normalized
+  ).length
+}
+
+function addDelegation() {
+  if (!delegationRulesEnabled.value) return
+  delegationCount.value += 1
+  activeDelegationNo.value = delegationCount.value
+  resetDraft(false)
+}
+
+function switchDelegation(delegationNo) {
+  activeDelegationNo.value = normalizeDelegationNo(delegationNo)
+  resetDraft(false)
+}
 
 function getSignupDraftKey(userId, eventId, unitId) {
   if (!userId || !eventId || !unitId) return ''
@@ -371,18 +471,22 @@ function applyCheckedIds(list, ids) {
 
 function buildSignupDraftPayload() {
   return {
-    version: 1,
+    version: 2,
     eventId: Number(selectedId.value),
     unitId: Number(selectedUnit.value?.id),
     userId: Number(currentUser.value?.id),
     currentStep: clampSignupDraftStep(currentStep.value),
     selectedSignupType: selectedSignupType.value,
     selectedEventAthleteIds: normalizeDraftIds(selectedEventAthleteIds.value),
+    athleteDelegations: { ...athleteDelegations.value },
+    delegationCount: delegationCount.value,
+    activeDelegationNo: activeDelegationNo.value,
     headCoachIds: getCheckedIds(headCoaches.value),
     leaderIds: getCheckedIds(leaders.value),
     staffIds: getCheckedIds(staff.value),
     signupItems: signupItems.value.map(item => ({
       id: item.id,
+      delegationNo: normalizeDelegationNo(item.delegationNo),
       signupType: item.signupType,
       participantName: item.participantName,
       participantNumber: item.participantNumber,
@@ -401,6 +505,14 @@ function buildSignupDraftPayload() {
     draftContestIds: normalizeDraftIds(draftContestIds.value),
     draftProjectChoices: { ...draftProjectChoices.value },
     draftParticipantName: draftParticipantName.value
+  }
+}
+
+function buildServerSignupDraftState() {
+  const draft = buildSignupDraftPayload()
+  return {
+    ...draft,
+    signupItems: draft.signupItems.map(({ members, ...item }) => item)
   }
 }
 
@@ -451,6 +563,50 @@ function loadSignupDraft(userId, eventId, unitId) {
     localStorage.removeItem(key)
     return null
   }
+}
+
+function normalizeServerSignupDraft(snapshot) {
+  const payload = snapshot?.payload
+  if (!payload) return null
+  const state = payload.draftState && typeof payload.draftState === 'object'
+    ? payload.draftState
+    : {}
+  const signupItems = Array.isArray(state.signupItems)
+    ? state.signupItems
+    : (Array.isArray(payload.items) ? payload.items : [])
+  const selectedEventAthleteIds = normalizeDraftIds(
+    state.selectedEventAthleteIds ||
+    signupItems.flatMap(item => item?.athleteIds || [])
+  )
+  return {
+    version: state.version || 3,
+    eventId: Number(payload.eventId),
+    unitId: Number(payload.unitId),
+    userId: Number(payload.userId),
+    currentStep: state.currentStep || (signupItems.length > 0 ? 5 : 1),
+    selectedSignupType: state.selectedSignupType || 'individual',
+    selectedEventAthleteIds,
+    athleteDelegations: state.athleteDelegations || {},
+    delegationCount: state.delegationCount || 1,
+    activeDelegationNo: state.activeDelegationNo || 1,
+    headCoachIds: state.headCoachIds || payload.coachIds || [],
+    leaderIds: state.leaderIds || payload.coachIds || [],
+    staffIds: state.staffIds || payload.coachIds || [],
+    signupItems,
+    draftMemberIds: state.draftMemberIds || [],
+    draftContestId: state.draftContestId || '',
+    draftGroupId: state.draftGroupId || '',
+    draftItemName: state.draftItemName || '',
+    draftContestIds: state.draftContestIds || [],
+    draftProjectChoices: state.draftProjectChoices || {},
+    draftParticipantName: state.draftParticipantName || '',
+    updatedAt: snapshot.updatedAt
+  }
+}
+
+function getSignupDraftTimestamp(draft) {
+  const timestamp = new Date(draft?.updatedAt || 0).getTime()
+  return Number.isFinite(timestamp) ? timestamp : 0
 }
 
 function clearSignupDraft(userId = currentUser.value?.id, eventId = selectedId.value, unitId = selectedUnit.value?.id) {
@@ -515,6 +671,7 @@ function normalizeSignupDraftItems(items) {
       return {
         ...item,
         id: item.id || `draft-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        delegationNo: normalizeDelegationNo(item.delegationNo),
         signupType: ['individual', 'team', 'mixed'].includes(item.signupType) ? item.signupType : 'individual',
         participantName: item.participantName || getDefaultParticipantName(item.signupType || 'individual', members),
         participantNumber: item.participantNumber || '提交后生成',
@@ -539,13 +696,37 @@ function restoreSignupDraft(draft) {
   applyCheckedIds(leaders.value, draft.leaderIds)
   applyCheckedIds(staff.value, draft.staffIds)
   selectedEventAthleteIds.value = normalizeDraftIds(draft.selectedEventAthleteIds).filter(id => athleteIdSet.has(id))
+  athleteDelegations.value = Object.fromEntries(
+    selectedEventAthleteIds.value.map(id => [
+      String(id),
+      normalizeDelegationNo(draft.athleteDelegations?.[String(id)])
+    ])
+  )
   signupItems.value = normalizeSignupDraftItems(draft.signupItems)
   const selectedIds = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
   signupItems.value.forEach(item => {
-    item.athleteIds.forEach(id => selectedIds.add(Number(id)))
+    item.athleteIds.forEach(id => {
+      selectedIds.add(Number(id))
+      athleteDelegations.value[String(id)] = normalizeDelegationNo(item.delegationNo)
+    })
   })
   normalizeDraftIds(draft.draftMemberIds).forEach(id => selectedIds.add(Number(id)))
   selectedEventAthleteIds.value = Array.from(selectedIds).filter(id => athleteIdSet.has(id))
+  selectedEventAthleteIds.value.forEach(id => {
+    if (!athleteDelegations.value[String(id)]) {
+      athleteDelegations.value[String(id)] = normalizeDelegationNo(draft.activeDelegationNo)
+    }
+  })
+  delegationCount.value = Math.max(
+    1,
+    delegationRules.value.length,
+    Number(draft.delegationCount) || 1,
+    ...Object.values(athleteDelegations.value).map(normalizeDelegationNo)
+  )
+  activeDelegationNo.value = Math.min(
+    normalizeDelegationNo(draft.activeDelegationNo),
+    delegationCount.value
+  )
   draftMemberIds.value = normalizeDraftIds(draft.draftMemberIds).filter(id => athleteIdSet.has(id))
   draftContestId.value = draft.draftContestId || ''
   draftGroupId.value = draft.draftGroupId || ''
@@ -572,7 +753,9 @@ function buildSignupSubmissionPayload() {
     userId: Number(currentUser.value?.id),
     coachIds: selectedCoaches.map(coach => coach.id),
     existingDetailsLoaded: existingSignupDetailsLoaded.value,
+    draftState: buildServerSignupDraftState(),
     items: signupItems.value.map(item => ({
+      delegationNo: normalizeDelegationNo(item.delegationNo),
       signupType: item.signupType,
       participantName: item.participantName,
       athleteIds: item.athleteIds,
@@ -583,33 +766,30 @@ function buildSignupSubmissionPayload() {
 }
 
 function canSaveServerSignupDraft() {
-  return showSignupModal.value &&
+  return !signupSubmissionInProgress &&
+    showSignupModal.value &&
     currentStep.value < 6 &&
     selectedId.value &&
     selectedUnit.value?.id &&
     currentUser.value?.id
 }
 
-async function saveServerSignupDraft({ notify = false } = {}) {
-  saveSignupDraft()
-  if (!canSaveServerSignupDraft()) return null
+function getServerDraftFingerprint(payload) {
+  return JSON.stringify(payload)
+}
 
-  const payload = buildSignupSubmissionPayload()
+async function persistServerSignupDraft(payload, fingerprint, notify) {
   serverDraftSaving.value = true
   serverDraftError.value = ''
+  serverDraftSavePromise = signupApi.saveDraft(payload)
   try {
-    serverDraftSavePromise = signupApi.saveDraft(payload)
     const response = await serverDraftSavePromise
-    const savedSignup = response.data || null
-    if (savedSignup) {
-      currentUnitSignup.value = savedSignup
-      existingSignupDetailsLoaded.value = true
-    }
-    lastServerDraftSavedAt.value = new Date().toISOString()
+    lastServerDraftPayloadFingerprint = fingerprint
+    lastServerDraftSavedAt.value = response.data?.updatedAt || new Date().toISOString()
     if (notify) {
-      alert('已暂存，可稍后继续报名')
+      alert(response.data?.changed === false ? '草稿内容没有变化' : '已暂存，可稍后继续报名')
     }
-    return savedSignup
+    return response.data || null
   } catch (error) {
     console.error('服务端暂存报名失败:', error)
     serverDraftError.value = error?.message || '暂存失败'
@@ -618,9 +798,41 @@ async function saveServerSignupDraft({ notify = false } = {}) {
     }
     return null
   } finally {
-    serverDraftSaving.value = false
     serverDraftSavePromise = null
+    const queued = queuedServerDraftSave
+    queuedServerDraftSave = null
+    if (queued && !signupSubmissionInProgress && queued.fingerprint !== lastServerDraftPayloadFingerprint) {
+      void persistServerSignupDraft(queued.payload, queued.fingerprint, queued.notify)
+    } else {
+      serverDraftSaving.value = false
+    }
   }
+}
+
+async function saveServerSignupDraft({ notify = false } = {}) {
+  const localDraft = buildSignupDraftPayload()
+  saveSignupDraft(localDraft)
+  if (!canSaveServerSignupDraft()) return null
+  if (!hasSignupDraftProgress(localDraft)) {
+    if (notify) {
+      alert('当前还没有需要暂存的报名内容')
+    }
+    return null
+  }
+
+  const payload = buildSignupSubmissionPayload()
+  const fingerprint = getServerDraftFingerprint(payload)
+  if (fingerprint === lastServerDraftPayloadFingerprint) {
+    if (notify) {
+      alert('草稿内容没有变化')
+    }
+    return null
+  }
+  if (serverDraftSavePromise) {
+    queuedServerDraftSave = { payload, fingerprint, notify }
+    return serverDraftSavePromise
+  }
+  return persistServerSignupDraft(payload, fingerprint, notify)
 }
 
 function scheduleServerSignupDraftSave() {
@@ -632,14 +844,15 @@ function scheduleServerSignupDraftSave() {
   serverDraftTimer = window.setTimeout(() => {
     serverDraftTimer = null
     saveServerSignupDraft()
-  }, 900)
+  }, 4000)
 }
 
-async function flushPendingServerDraftSave() {
+async function waitForActiveServerDraftSave() {
   if (serverDraftTimer) {
     clearTimeout(serverDraftTimer)
     serverDraftTimer = null
   }
+  queuedServerDraftSave = null
   if (serverDraftSavePromise) {
     try {
       await serverDraftSavePromise
@@ -656,12 +869,13 @@ async function manualSaveSignupDraft() {
 const filteredAthletes = computed(() => {
   const keyword = athleteSearch.value.trim().toLowerCase()
   return selectedEventAthletes.value.filter(athlete => {
+    const delegationMatched = normalizeDelegationNo(athleteDelegations.value[String(athlete.id)]) === activeDelegationNo.value
     const genderMatched = !athleteGenderFilter.value || athlete.gender === athleteGenderFilter.value
     const keywordMatched = !keyword ||
       String(athlete.name || '').toLowerCase().includes(keyword) ||
       String(athlete.idCard || '').toLowerCase().includes(keyword) ||
       String(athlete.phone || '').toLowerCase().includes(keyword)
-    return genderMatched && keywordMatched
+    return delegationMatched && genderMatched && keywordMatched
   })
 })
 
@@ -704,10 +918,29 @@ const draftProjectBlockReason = computed(() => {
 
 const canChooseDraftProjects = computed(() => !draftProjectBlockReason.value)
 
+const signupProjectEvaluations = computed(() => {
+  const duplicateContestIds = signupContests.value
+    .filter(contest => isDraftProjectDuplicate(contest.id))
+    .map(contest => contest.id)
+  return evaluateSignupProjects({
+    contests: signupContests.value,
+    groups: signupContestGroups.value,
+    items: signupContestGroupItems.value,
+    signupType: selectedSignupType.value,
+    members: selectedDraftAthletes.value,
+    duplicateContestIds
+  })
+})
+
+const draftProjectEligibilityMap = computed(() => {
+  return new Map(signupProjectEvaluations.value.map(evaluation => [
+    Number(evaluation.contest.id),
+    evaluation
+  ]))
+})
+
 const draftContests = computed(() => {
-  return signupContests.value.filter(contest =>
-    getDraftGroupsByContest(contest.id).some(group => getDraftLevelsForGroup(group).length > 0)
-  )
+  return signupProjectEvaluations.value.map(evaluation => evaluation.contest)
 })
 
 const draftProjectForms = computed(() => {
@@ -715,16 +948,25 @@ const draftProjectForms = computed(() => {
     .map(contestId => {
       const contest = draftContests.value.find(item => Number(item.id) === Number(contestId))
       if (!contest) return null
-      const groups = getDraftGroupsByContest(contest.id)
+      const evaluation = getDraftProjectEligibility(contest.id)
+      if (!evaluation || evaluation.status === ELIGIBILITY_STATUS.BLOCKED) return null
+      const groups = evaluation.eligibleGroups.map(result => result.group)
       const choice = getDraftProjectChoice(contest.id)
       const selectedGroup = groups.find(group => Number(group.id) === Number(choice.groupId)) || null
-      const levels = selectedGroup ? getDraftLevelsForGroup(selectedGroup) : []
+      const selectedGroupEvaluation = evaluation.eligibleGroups.find(result =>
+        Number(result.group.id) === Number(selectedGroup?.id)
+      ) || null
+      const levels = selectedGroupEvaluation?.eligibleLevels.map(level => level.name) || []
       return {
         contest,
+        evaluation,
         groups,
         choice,
         selectedGroup,
-        levels
+        selectedGroupEvaluation,
+        levels,
+        unavailableGroups: evaluation.ineligibleGroups,
+        unavailableLevels: selectedGroupEvaluation?.ineligibleLevels || []
       }
     })
     .filter(Boolean)
@@ -755,44 +997,22 @@ const draftLevels = computed(() => {
 })
 
 function getDraftGroupsByContest(contestId = '') {
-  const baseGroups = contestId
-    ? signupContestGroups.value.filter(group => group.contestId === Number(contestId))
-    : signupContestGroups.value
-  const members = selectedDraftAthletes.value
-  if (members.length === 0) return baseGroups
-
-  const birthdates = members.map(member => getBirthdateForAgeGroup(member)).filter(Boolean)
-  if (birthdates.length !== members.length) return []
-
-  return baseGroups.filter(group => {
-    const range = parseGroupYearRange(group.years)
-    if (!range) return true
-    return isGroupAgeEligible(group, birthdates, range)
-  })
+  if (!contestId) {
+    return signupProjectEvaluations.value.flatMap(evaluation =>
+      evaluation.eligibleGroups.map(result => result.group)
+    )
+  }
+  const evaluation = getDraftProjectEligibility(contestId)
+  return evaluation?.eligibleGroups.map(result => result.group) || []
 }
 
 function getDraftLevelsForGroup(group) {
-  const scopeSet = getDraftGenderScopes(group)
-  const groupItems = signupContestGroupItems.value.filter(item => Number(item.contestGroupId) === Number(group.id))
-  const typedItems = getCompatibleConfiguredItems(group)
-  if (typedItems.length > 0) {
-    return Array.from(new Set(typedItems.flatMap(item => splitItems(item.itemName))))
-  }
-  if (groupItems.length > 0) {
-    return []
-  }
-  if (selectedSignupType.value !== 'individual') {
-    return []
-  }
-
-  const fallbackItems = []
-  if (scopeSet.has('male') || scopeSet.has('all') || scopeSet.has('mixed')) {
-    fallbackItems.push(...splitItems(group.maleItems))
-  }
-  if (scopeSet.has('female') || scopeSet.has('all') || scopeSet.has('mixed')) {
-    fallbackItems.push(...splitItems(group.femaleItems))
-  }
-  return Array.from(new Set(fallbackItems))
+  if (!group) return []
+  const evaluation = getDraftProjectEligibility(group.contestId)
+  const groupEvaluation = evaluation?.eligibleGroups.find(result =>
+    Number(result.group.id) === Number(group.id)
+  )
+  return groupEvaluation?.eligibleLevels.map(level => level.name) || []
 }
 
 function getCompatibleConfiguredItems(group, itemName = '') {
@@ -829,6 +1049,22 @@ function getDraftProjectChoice(contestId) {
   return draftProjectChoices.value[String(contestId)] || { groupId: '', itemName: '' }
 }
 
+function getDraftProjectEligibility(contestId) {
+  return draftProjectEligibilityMap.value.get(Number(contestId)) || null
+}
+
+function getDraftProjectStatusClass(contestId) {
+  return getDraftProjectEligibility(contestId)?.status || ELIGIBILITY_STATUS.BLOCKED
+}
+
+function getDraftProjectStatusLabel(contestId) {
+  return getDraftProjectEligibility(contestId)?.statusLabel || '当前不可报名'
+}
+
+function getDraftProjectShortReason(contestId) {
+  return getDraftProjectEligibility(contestId)?.shortReason || '当前配置无法匹配'
+}
+
 function getDefaultDraftGroupId(contestId) {
   const groups = getDraftGroupsByContest(contestId)
   const compatibleGroup = groups.find(group => getDraftLevelsForGroup(group).length > 0)
@@ -836,7 +1072,9 @@ function getDefaultDraftGroupId(contestId) {
 }
 
 function normalizeDraftProjectChoices() {
-  const availableContestIds = new Set(draftContests.value.map(contest => Number(contest.id)))
+  const availableContestIds = new Set(signupProjectEvaluations.value
+    .filter(evaluation => evaluation.status !== ELIGIBILITY_STATUS.BLOCKED)
+    .map(evaluation => Number(evaluation.contest.id)))
   draftContestIds.value = draftContestIds.value.filter(contestId => availableContestIds.has(Number(contestId)))
 
   const nextChoices = {}
@@ -867,29 +1105,96 @@ function isDraftProjectDuplicate(contestId) {
 }
 
 function isDraftProjectDisabled(contestId) {
-  return !canChooseDraftProjects.value || isDraftProjectDuplicate(contestId)
+  return getDraftProjectEligibility(contestId)?.status === ELIGIBILITY_STATUS.BLOCKED
 }
 
-function toggleDraftContest(contestId) {
-  if (!canChooseDraftProjects.value) {
-    alert(draftProjectBlockReason.value)
+function openDraftEligibilityDialog(contestId) {
+  activeEligibilityDetail.value = getDraftProjectEligibility(contestId)
+  if (!activeEligibilityDetail.value) return
+  showEligibilityDialog.value = true
+}
+
+function closeDraftEligibilityDialog() {
+  showEligibilityDialog.value = false
+  activeEligibilityDetail.value = null
+}
+
+function handleDraftProjectClick(contestId) {
+  const evaluation = getDraftProjectEligibility(contestId)
+  if (!evaluation) return
+  if (evaluation.status === ELIGIBILITY_STATUS.ELIGIBLE) {
+    toggleDraftContest(contestId, { reviewConfirmed: true })
     return
   }
-  if (isDraftProjectDuplicate(contestId)) {
-    const contestName = getContestName(contestId)
-    alert(`这个参赛人/队伍已经报名过「${contestName}」，不能重复报名同一个项目。如需调整，请先删除清单里的原报名项。`)
-    return
+  openDraftEligibilityDialog(contestId)
+}
+
+function confirmDraftEligibilityReview() {
+  const contestId = activeEligibilityDetail.value?.contest?.id
+  if (!contestId) return
+  if (isDraftContestSelected(contestId)) {
+    removeDraftContest(contestId)
+  } else {
+    toggleDraftContest(contestId, { reviewConfirmed: true })
   }
+  closeDraftEligibilityDialog()
+}
+
+function removeDraftContest(contestId) {
   const existingIndex = draftContestIds.value.findIndex(id => Number(id) === Number(contestId))
-  if (existingIndex >= 0) {
-    draftContestIds.value.splice(existingIndex, 1)
-    const nextChoices = { ...draftProjectChoices.value }
-    delete nextChoices[String(contestId)]
-    draftProjectChoices.value = nextChoices
+  if (existingIndex < 0) return
+  draftContestIds.value.splice(existingIndex, 1)
+  const nextChoices = { ...draftProjectChoices.value }
+  delete nextChoices[String(contestId)]
+  draftProjectChoices.value = nextChoices
+}
+
+function toggleDraftContest(contestId, { reviewConfirmed = false } = {}) {
+  if (isDraftContestSelected(contestId)) {
+    removeDraftContest(contestId)
+    return
+  }
+  const evaluation = getDraftProjectEligibility(contestId)
+  if (!evaluation || evaluation.status === ELIGIBILITY_STATUS.BLOCKED) {
+    openDraftEligibilityDialog(contestId)
+    return
+  }
+  if (evaluation.status === ELIGIBILITY_STATUS.REVIEW && !reviewConfirmed) {
+    openDraftEligibilityDialog(contestId)
     return
   }
   draftContestIds.value.push(contestId)
   normalizeDraftProjectChoices()
+}
+
+function isUnavailableGroupsExpanded(contestId) {
+  return expandedUnavailableGroupProjects.value.some(id => Number(id) === Number(contestId))
+}
+
+function toggleUnavailableGroups(contestId) {
+  if (isUnavailableGroupsExpanded(contestId)) {
+    expandedUnavailableGroupProjects.value = expandedUnavailableGroupProjects.value
+      .filter(id => Number(id) !== Number(contestId))
+    return
+  }
+  expandedUnavailableGroupProjects.value = [...expandedUnavailableGroupProjects.value, contestId]
+}
+
+function getUnavailableLevelKey(contestId, groupId) {
+  return `${contestId}-${groupId}`
+}
+
+function isUnavailableLevelsExpanded(contestId, groupId) {
+  return expandedUnavailableLevelKeys.value.includes(getUnavailableLevelKey(contestId, groupId))
+}
+
+function toggleUnavailableLevels(contestId, groupId) {
+  const key = getUnavailableLevelKey(contestId, groupId)
+  if (expandedUnavailableLevelKeys.value.includes(key)) {
+    expandedUnavailableLevelKeys.value = expandedUnavailableLevelKeys.value.filter(item => item !== key)
+    return
+  }
+  expandedUnavailableLevelKeys.value = [...expandedUnavailableLevelKeys.value, key]
 }
 
 function setDraftProjectGroup(contestId, groupId) {
@@ -912,10 +1217,12 @@ function setDraftProjectItem(contestId, itemName) {
 const groupedSignupItems = computed(() => {
   const map = new Map()
   signupItems.value.forEach(item => {
-    const key = `${item.signupType}|${item.participantName}|${item.athleteIds.join(',')}`
+    const delegationNo = normalizeDelegationNo(item.delegationNo)
+    const key = `${delegationNo}|${item.signupType}|${item.participantName}|${item.athleteIds.join(',')}`
     if (!map.has(key)) {
       map.set(key, {
         key,
+        delegationNo,
         signupType: item.signupType,
         participantName: item.participantName,
         participantNumber: item.participantNumber,
@@ -929,7 +1236,10 @@ const groupedSignupItems = computed(() => {
 })
 
 const currentSignupItems = computed(() => {
-  return signupItems.value.filter(item => item.signupType === selectedSignupType.value)
+  return signupItems.value.filter(item =>
+    item.signupType === selectedSignupType.value &&
+    normalizeDelegationNo(item.delegationNo) === activeDelegationNo.value
+  )
 })
 
 const currentSignupTypeLabel = computed(() => getSignupTypeLabel(selectedSignupType.value))
@@ -1047,16 +1357,28 @@ function toggleEventAthlete(athleteId) {
       signupItems.value = signupItems.value.filter(item => !item.athleteIds.some(id => Number(id) === Number(athleteId)))
     }
     selectedEventAthleteIds.value.splice(existing, 1)
+    const nextDelegations = { ...athleteDelegations.value }
+    delete nextDelegations[String(athleteId)]
+    athleteDelegations.value = nextDelegations
     removeDraftMember(athleteId)
     return
   }
   selectedEventAthleteIds.value.push(athleteId)
+  athleteDelegations.value = {
+    ...athleteDelegations.value,
+    [String(athleteId)]: 1
+  }
 }
 
 function selectAllFilteredEventAthletes() {
   const next = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
-  filteredEventAthletes.value.forEach(athlete => next.add(Number(athlete.id)))
+  const nextDelegations = { ...athleteDelegations.value }
+  filteredEventAthletes.value.forEach(athlete => {
+    next.add(Number(athlete.id))
+    nextDelegations[String(athlete.id)] = nextDelegations[String(athlete.id)] || 1
+  })
   selectedEventAthleteIds.value = Array.from(next)
+  athleteDelegations.value = nextDelegations
 }
 
 function areAllFilteredEventAthletesSelected() {
@@ -1082,7 +1404,42 @@ function toggleAllFilteredEventAthletes(event) {
     signupItems.value = signupItems.value.filter(item => !item.athleteIds.some(id => filteredIds.has(Number(id))))
   }
   selectedEventAthleteIds.value = selectedEventAthleteIds.value.filter(id => !filteredIds.has(Number(id)))
+  athleteDelegations.value = Object.fromEntries(
+    Object.entries(athleteDelegations.value).filter(([id]) => !filteredIds.has(Number(id)))
+  )
   draftMemberIds.value = draftMemberIds.value.filter(id => isAthleteSelectedForEvent(id))
+}
+
+function setAthleteDelegation(athleteId, delegationNo) {
+  const targetDelegationNo = normalizeDelegationNo(delegationNo)
+  const linkedAthleteIds = new Set([Number(athleteId)])
+  let changed = true
+  while (changed) {
+    changed = false
+    signupItems.value.forEach(item => {
+      if (!item.athleteIds.some(id => linkedAthleteIds.has(Number(id)))) return
+      item.athleteIds.forEach(id => {
+        if (!linkedAthleteIds.has(Number(id))) {
+          linkedAthleteIds.add(Number(id))
+          changed = true
+        }
+      })
+    })
+  }
+  if (linkedAthleteIds.size > 1 && !confirm('该运动员已有团队或混双报名项，调整队伍会同步移动同一参赛组合中的所有运动员，是否继续？')) {
+    return
+  }
+  const nextDelegations = { ...athleteDelegations.value }
+  linkedAthleteIds.forEach(id => {
+    nextDelegations[String(id)] = targetDelegationNo
+  })
+  athleteDelegations.value = nextDelegations
+  signupItems.value = signupItems.value.map(item => {
+    if (!item.athleteIds.some(id => linkedAthleteIds.has(Number(id)))) return item
+    return { ...item, delegationNo: targetDelegationNo }
+  })
+  delegationCount.value = Math.max(delegationCount.value, targetDelegationNo)
+  resetDraft(false)
 }
 
 function switchSignupType(type) {
@@ -1240,6 +1597,7 @@ function addSignupItem() {
     }
     nextItems.push({
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}-${form.contest.id}`,
+      delegationNo: activeDelegationNo.value,
       signupType: selectedSignupType.value,
       participantName,
       participantNumber: '提交后生成',
@@ -1289,6 +1647,35 @@ function validateSignupItems() {
     alert('请至少添加一个报名项目')
     return false
   }
+  const athletesByDelegation = new Map()
+  for (const item of signupItems.value) {
+    const delegationNo = normalizeDelegationNo(item.delegationNo)
+    if (!athletesByDelegation.has(delegationNo)) {
+      athletesByDelegation.set(delegationNo, new Set())
+    }
+    for (const athleteId of item.athleteIds) {
+      const assignedDelegationNo = normalizeDelegationNo(athleteDelegations.value[String(athleteId)])
+      if (assignedDelegationNo !== delegationNo) {
+        alert('报名项目中的运动员队伍不一致，请返回上一步重新分队')
+        return false
+      }
+      athletesByDelegation.get(delegationNo).add(Number(athleteId))
+    }
+  }
+  const lastDelegationNo = Math.max(...athletesByDelegation.keys())
+  for (let delegationNo = 1; delegationNo <= lastDelegationNo; delegationNo += 1) {
+    if (!athletesByDelegation.has(delegationNo)) {
+      alert(`报名项目必须从一队开始连续分队，${getDelegationShortName(delegationNo)}还没有报名项目`)
+      return false
+    }
+  }
+  for (const [delegationNo, athleteIds] of athletesByDelegation.entries()) {
+    const maxAthletes = getDelegationMaxAthletes(delegationNo)
+    if (maxAthletes != null && athleteIds.size > Number(maxAthletes)) {
+      alert(`${getDelegationShortName(delegationNo)}最多可报${maxAthletes}名运动员，报名项目中共有${athleteIds.size}名`)
+      return false
+    }
+  }
   return true
 }
 
@@ -1301,6 +1688,28 @@ function validateEventAthletes() {
   if (missingAthletes.length > 0) {
     alert('已选择的运动员中存在信息缺失或身份证号无效，请先补全姓名、性别和有效身份证号')
     return false
+  }
+  const usedDelegations = new Set(selectedEventAthleteIds.value.map(id =>
+    normalizeDelegationNo(athleteDelegations.value[String(id)])
+  ))
+  const lastDelegationNo = Math.max(...usedDelegations)
+  for (let delegationNo = 1; delegationNo <= lastDelegationNo; delegationNo += 1) {
+    if (!usedDelegations.has(delegationNo)) {
+      alert(`队伍必须从一队开始连续使用，不能跳过${getDelegationShortName(delegationNo)}`)
+      return false
+    }
+  }
+  for (const delegationNo of usedDelegations) {
+    if (!delegationRulesEnabled.value && delegationNo > 1) {
+      alert('该赛事未启用多队报名')
+      return false
+    }
+    const maxAthletes = getDelegationMaxAthletes(delegationNo)
+    const athleteCount = getDelegationAthleteCount(delegationNo)
+    if (maxAthletes != null && athleteCount > Number(maxAthletes)) {
+      alert(`${getDelegationShortName(delegationNo)}最多可报${maxAthletes}名运动员，当前已选${athleteCount}名`)
+      return false
+    }
   }
   return true
 }
@@ -1388,6 +1797,7 @@ async function loadExistingSignupItems() {
         id: `existing-${detail.id}`,
         detailId: detail.id,
         participantId: detail.participantId,
+        delegationNo: normalizeDelegationNo(detail.delegationNo),
         signupType: detail.signupType || 'individual',
         participantName: detail.participantName || getDefaultParticipantName(detail.signupType || 'individual', members.map(member => ({
           name: member.name,
@@ -1405,9 +1815,17 @@ async function loadExistingSignupItems() {
     })
     const existingAthleteIds = new Set(selectedEventAthleteIds.value.map(id => Number(id)))
     signupItems.value.forEach(item => {
-      item.athleteIds.forEach(id => existingAthleteIds.add(Number(id)))
+      item.athleteIds.forEach(id => {
+        existingAthleteIds.add(Number(id))
+        athleteDelegations.value[String(id)] = normalizeDelegationNo(item.delegationNo)
+      })
     })
     selectedEventAthleteIds.value = Array.from(existingAthleteIds)
+    delegationCount.value = Math.max(
+      1,
+      delegationRules.value.length,
+      ...signupItems.value.map(item => normalizeDelegationNo(item.delegationNo))
+    )
     existingSignupDetailsLoaded.value = true
     return true
   } catch (error) {
@@ -1622,7 +2040,7 @@ async function handleInlineAthleteImportChange(event) {
     try {
       await athleteApi.batchCreate(records)
       await loadAthletesForUnit(selectedUnit.value.id)
-      alert(`导入完成：共${records.length}条数据`)
+      alert(`导入完成：共${records.length}条数据。仅创建运动员档案，运动员可在小程序注册后申请认领。`)
     } catch (apiError) {
       console.error('批量导入失败:', apiError)
       alert(`导入失败：${apiError?.message || '保存到数据库时出错'}`)
@@ -1684,7 +2102,9 @@ async function saveInlineAthlete() {
     }
     showInlineAthleteModal.value = false
     await loadAthletesForUnit(selectedUnit.value.id)
-    alert(inlineAthleteMode.value === 'edit' ? '运动员信息已更新' : '运动员新增成功，请在列表中选择参赛人员')
+    alert(inlineAthleteMode.value === 'edit'
+      ? '运动员信息已更新'
+      : '运动员档案已创建，未创建登录账号；运动员可在小程序注册后申请认领。请在列表中选择参赛人员')
   } catch (error) {
     console.error('保存运动员失败:', error)
     alert(error?.message || '保存运动员失败')
@@ -1812,10 +2232,14 @@ async function openSignup() {
     if (existingSignup) {
       currentUnitSignup.value = existingSignup
       if (existingSignup.status === 'approved') {
-        alert('该单位报名已通过审核，不能修改。')
-        return
+        const confirmed = confirm('该报名已通过审核。修改并重新提交后将回到待审核状态，是否继续？')
+        if (!confirmed) return
+        const editRes = await signupApi.startEdit(existingSignup.id)
+        existingSignup = editRes.data || { ...existingSignup, status: 'draft' }
+        currentUnitSignup.value = existingSignup
+        isReeditingSubmittedSignup.value = true
       }
-      if (existingSignup.status === 'pending') {
+      else if (existingSignup.status === 'pending') {
         const confirmed = confirm('该赛事已存在待审核报名信息，是否基于上一次报名继续编辑？')
         if (!confirmed) return
         const editRes = await signupApi.startEdit(existingSignup.id)
@@ -1842,7 +2266,18 @@ async function openSignup() {
     return
   }
 
-  const savedDraft = loadSignupDraft(currentUser.value.id, selectedId.value, selectedUnit.value.id)
+  const localDraft = loadSignupDraft(currentUser.value.id, selectedId.value, selectedUnit.value.id)
+  let serverDraft = null
+  try {
+    const draftRes = await signupApi.getDraft(selectedId.value, selectedUnit.value.id)
+    serverDraft = normalizeServerSignupDraft(draftRes.data)
+  } catch (error) {
+    console.warn('读取服务端报名草稿失败，继续使用本机草稿:', error)
+  }
+  const savedDraft = getSignupDraftTimestamp(serverDraft) > getSignupDraftTimestamp(localDraft)
+    ? serverDraft
+    : localDraft
+  const restoringServerDraft = Boolean(savedDraft && savedDraft === serverDraft)
   if (savedDraft) {
     const updatedAtText = formatSignupDraftUpdatedAt(savedDraft.updatedAt)
     const shouldContinue = await askContinueSignupDraft(updatedAtText)
@@ -1853,28 +2288,42 @@ async function openSignup() {
       draftToRestore = savedDraft
     } else {
       clearSignupDraft(currentUser.value.id, selectedId.value, selectedUnit.value.id)
+      if (serverDraft) {
+        try {
+          await signupApi.deleteDraft(selectedId.value, selectedUnit.value.id)
+        } catch (error) {
+          console.warn('清除服务端报名草稿失败:', error)
+        }
+      }
     }
   }
 
   if (selectedId.value) {
     try {
-      const [groupRes, contestRes, itemRes] = await Promise.all([
+      const [groupRes, contestRes, itemRes, delegationRes] = await Promise.all([
         contestGroupApi.getList({ eventId: selectedId.value }),
         contestApi.getList(selectedId.value),
-        contestGroupItemApi.getList({ eventId: selectedId.value })
+        contestGroupItemApi.getList({ eventId: selectedId.value }),
+        eventApi.getDelegationRules(selectedId.value)
       ])
       signupContestGroups.value = groupRes.data || []
       signupContests.value = contestRes.data || []
       signupContestGroupItems.value = itemRes.data || []
+      delegationRules.value = delegationRes.data?.rules || []
+      delegationCount.value = Math.max(1, delegationRules.value.length)
     } catch (error) {
       console.error('加载数据失败:', error)
       signupContestGroups.value = []
       signupContests.value = []
       signupContestGroupItems.value = []
+      delegationRules.value = []
+      delegationCount.value = 1
     }
   }
 
   signupItems.value = []
+  athleteDelegations.value = {}
+  activeDelegationNo.value = 1
   resetDraft(false)
   await loadTeamMembersForUnit(currentUser.value.unit.id)
   await loadAthletesForUnit(currentUser.value.unit.id)
@@ -1894,6 +2343,9 @@ async function openSignup() {
     }
   } else if (draftToRestore) {
     restoreSignupDraft(draftToRestore)
+  }
+  if (restoringServerDraft && draftToRestore) {
+    lastServerDraftPayloadFingerprint = getServerDraftFingerprint(buildSignupSubmissionPayload())
   }
   if (athletes.value.length === 0) {
     alert('本单位还没有运动员。你可以先进入报名流程，并在“选择参赛运动员”步骤新增或批量导入。')
@@ -1926,6 +2378,9 @@ function closeSignup() {
   staff.value = []
   athletes.value = []
   selectedEventAthleteIds.value = []
+  athleteDelegations.value = {}
+  delegationCount.value = Math.max(1, delegationRules.value.length)
+  activeDelegationNo.value = 1
   eventAthleteSearch.value = ''
   eventAthleteGenderFilter.value = ''
   signupItems.value = []
@@ -1980,6 +2435,7 @@ watch(showSignupModal, (visible) => {
   if (visible) {
     lockBodyScroll()
   } else {
+    closeDraftEligibilityDialog()
     showSignupListDrawer.value = false
     unlockBodyScroll()
   }
@@ -1994,6 +2450,9 @@ watch([
   selectedUnit,
   selectedSignupType,
   selectedEventAthleteIds,
+  athleteDelegations,
+  delegationCount,
+  activeDelegationNo,
   draftMemberIds,
   draftContestId,
   draftGroupId,
@@ -2094,6 +2553,7 @@ async function submitSignup() {
   }
 
   loading.value = true
+  signupSubmissionInProgress = true
   try {
     if (!validateSignupItems()) {
       loading.value = false
@@ -2102,8 +2562,9 @@ async function submitSignup() {
 
     const signupData = buildSignupSubmissionPayload()
 
-    await flushPendingServerDraftSave()
+    await waitForActiveServerDraftSave()
     await signupApi.saveFull(signupData)
+    lastServerDraftPayloadFingerprint = ''
     clearSignupDraft(currentUser.value.id, selectedId.value, selectedUnit.value.id)
     await loadCurrentUnitSignup()
 
@@ -2116,6 +2577,7 @@ async function submitSignup() {
     console.error('提交报名失败:', error)
     alert(error?.message || '报名失败，请重试')
   } finally {
+    signupSubmissionInProgress = false
     loading.value = false
   }
 }
@@ -2140,7 +2602,7 @@ async function submitSignup() {
 
       <section class="hero-card glass">
         <div class="hero-logo" aria-hidden="true">
-          <img v-if="eventData?.coverUrl" :src="eventData.coverUrl" alt="" />
+          <img v-if="eventData?.coverUrl" :src="getThumbnailUrl(eventData.coverUrl, { width: 1200, height: 640, quality: 86 })" alt="" decoding="async" fetchpriority="high" />
           <Trophy v-else :size="34" />
         </div>
         <h2>{{ eventData?.name }}</h2>
@@ -2160,6 +2622,16 @@ async function submitSignup() {
           >
             {{ participationButtonText }}
           </button>
+          <button
+            v-if="isUnitAdmin && isParticipationConfirmed"
+            type="button"
+            class="participation-btn"
+            :disabled="loading || !canCancelParticipation"
+            :title="participationCancelHint"
+            @click="cancelCurrentParticipation"
+          >
+            取消参赛
+          </button>
           <button 
             type="button" 
             class="signup-btn" 
@@ -2177,6 +2649,10 @@ async function submitSignup() {
         <div v-if="hasIncompleteConfirmedSignup" class="signup-warning">
           <strong>未完成报名</strong>
           <span>已确认参加，但还需提交运动员和项目报名信息，报名才算完成。</span>
+        </div>
+        <div v-if="currentUnitSignup?.rejectReason" class="signup-warning">
+          <strong>上次驳回原因</strong>
+          <span>{{ currentUnitSignup.rejectReason }}</span>
         </div>
       </section>
 
@@ -2215,7 +2691,9 @@ async function submitSignup() {
           </template>
           <p v-else class="public-regulation-empty">暂无赛事规程</p>
         </div>
-        <button v-if="eventData?.hasRegulation" type="button" class="regulation-preview-btn" @click="openEventRegulation">查看规程</button>
+        <button v-if="eventData?.hasRegulation" type="button" class="regulation-preview-btn" :disabled="regulationDownloading" @click="openEventRegulation">
+          {{ regulationDownloading ? regulationDownloadLabel : '查看规程' }}
+        </button>
       </section>
 
       <section class="contest-section">
@@ -2361,7 +2839,7 @@ async function submitSignup() {
               <div class="member-list">
                 <div v-for="coach in headCoaches" :key="coach.id" class="member-item">
                   <div class="roster-avatar">
-                    <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                    <img v-if="coach.photoUrl" :src="getThumbnailUrl(coach.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
                   </div>
                   <div class="member-name">{{ coach.name }}</div>
@@ -2378,7 +2856,7 @@ async function submitSignup() {
               <div class="member-list">
                 <div v-for="leader in leaders" :key="leader.id" class="member-item">
                   <div class="roster-avatar">
-                    <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                    <img v-if="leader.photoUrl" :src="getThumbnailUrl(leader.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
                   </div>
                   <div class="member-name">{{ leader.name }}</div>
@@ -2395,7 +2873,7 @@ async function submitSignup() {
               <div class="member-list">
                 <div v-for="staffMember in staff" :key="staffMember.id" class="member-item">
                   <div class="roster-avatar">
-                    <img v-if="staffMember.photoUrl" :src="staffMember.photoUrl" alt="" />
+                    <img v-if="staffMember.photoUrl" :src="getThumbnailUrl(staffMember.photoUrl)" alt="" loading="lazy" decoding="async" />
                     <span v-else>{{ (staffMember.name || '工').slice(0, 1) }}</span>
                   </div>
                   <div class="member-name">{{ staffMember.name }}</div>
@@ -2417,6 +2895,25 @@ async function submitSignup() {
               </div>
             </div>
 
+            <div v-if="delegationRulesEnabled" class="delegation-assignment-panel">
+              <div class="delegation-assignment-head">
+                <div>
+                  <strong>手动分队</strong>
+                  <p>每名运动员只能属于一个队；教练、领队和工作人员由所有队伍共享。</p>
+                </div>
+                <button type="button" class="inline-secondary-btn" @click="addDelegation">增加下一队</button>
+              </div>
+              <div class="delegation-summary-list">
+                <span v-for="delegationNo in availableDelegations" :key="delegationNo">
+                  {{ getDelegationFullName(delegationNo) }}：
+                  {{ getDelegationAthleteCount(delegationNo) }}人
+                  <template v-if="getDelegationMaxAthletes(delegationNo) != null">
+                    / 上限{{ getDelegationMaxAthletes(delegationNo) }}人
+                  </template>
+                </span>
+              </div>
+            </div>
+
             <div class="event-athlete-toolbar">
               <input v-model="eventAthleteSearch" type="search" placeholder="搜索姓名 / 身份证 / 手机号" />
               <select v-model="eventAthleteGenderFilter">
@@ -2428,7 +2925,7 @@ async function submitSignup() {
 
             <div class="event-athlete-list">
               <div class="event-athlete-table">
-                <div class="event-athlete-table-head">
+                <div class="event-athlete-table-head" :class="{ 'multi-delegation': delegationRulesEnabled }">
                   <label class="event-athlete-check">
                     <input
                       type="checkbox"
@@ -2438,6 +2935,7 @@ async function submitSignup() {
                     />
                   </label>
                   <span>运动员</span>
+                  <span v-if="delegationRulesEnabled">所属队伍</span>
                   <span>性别</span>
                   <span>年龄</span>
                   <span>身份证/手机号</span>
@@ -2448,7 +2946,7 @@ async function submitSignup() {
                   v-for="athlete in filteredEventAthletes"
                   :key="athlete.id"
                   class="event-athlete-row"
-                  :class="{ selected: isAthleteSelectedForEvent(athlete.id), used: isAthleteInSignupItems(athlete.id), missing: isAthleteInfoMissing(athlete) }"
+                  :class="{ selected: isAthleteSelectedForEvent(athlete.id), used: isAthleteInSignupItems(athlete.id), missing: isAthleteInfoMissing(athlete), 'multi-delegation': delegationRulesEnabled }"
                 >
                   <span class="event-athlete-check">
                     <input
@@ -2459,13 +2957,25 @@ async function submitSignup() {
                   </span>
                   <span class="athlete-identity">
                     <span class="roster-avatar athlete">
-                      <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                      <img v-if="athlete.photoUrl" :src="getThumbnailUrl(athlete.photoUrl)" alt="" loading="lazy" decoding="async" />
                       <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
                     </span>
                     <span class="athlete-name-block">
                       <strong>{{ athlete.name || '未填写姓名' }}</strong>
                       <button type="button" class="inline-text-btn" @click.prevent.stop="editInlineAthlete(athlete)">编辑资料</button>
                     </span>
+                  </span>
+                  <span v-if="delegationRulesEnabled" @click.stop>
+                    <select
+                      class="delegation-select"
+                      :value="normalizeDelegationNo(athleteDelegations[String(athlete.id)])"
+                      :disabled="!isAthleteSelectedForEvent(athlete.id)"
+                      @change="setAthleteDelegation(athlete.id, $event.target.value)"
+                    >
+                      <option v-for="delegationNo in availableDelegations" :key="delegationNo" :value="delegationNo">
+                        {{ getDelegationShortName(delegationNo) }}
+                      </option>
+                    </select>
                   </span>
                   <span>{{ athlete.gender || '未知' }}</span>
                   <span :class="{ 'age-error-text': getIdCardError(athlete.idCard) || !getBirthdateForAgeGroup(athlete) }">{{ getAthleteAgeText(athlete) }}</span>
@@ -2487,6 +2997,19 @@ async function submitSignup() {
           </div>
 
           <div v-if="currentStep === 4" class="step-content signup-step-content">
+            <div v-if="delegationRulesEnabled" class="delegation-tabs">
+              <button
+                v-for="delegationNo in availableDelegations"
+                :key="delegationNo"
+                type="button"
+                :class="{ active: activeDelegationNo === delegationNo }"
+                @click="switchDelegation(delegationNo)"
+              >
+                <strong>{{ getDelegationFullName(delegationNo) }}</strong>
+                <span>{{ getDelegationAthleteCount(delegationNo) }}人</span>
+              </button>
+              <button type="button" class="add-delegation-tab" @click="addDelegation">+ 下一队</button>
+            </div>
             <div class="athlete-type-tabs">
               <button
                 v-for="type in athleteTypes"
@@ -2520,7 +3043,7 @@ async function submitSignup() {
                     @click="toggleDraftMember(athlete.id)"
                   >
                     <span class="roster-avatar athlete">
-                      <img v-if="athlete.photoUrl" :src="athlete.photoUrl" alt="" />
+                      <img v-if="athlete.photoUrl" :src="getThumbnailUrl(athlete.photoUrl)" alt="" loading="lazy" decoding="async" />
                       <span v-else>{{ (athlete.name || '运').slice(0, 1) }}</span>
                     </span>
                     <span class="athlete-pool-main">
@@ -2565,23 +3088,34 @@ async function submitSignup() {
 
                   <div class="project-choice-panel">
                     <div class="level-radio-title">选择项目</div>
-                    <div v-if="draftContests.length === 0" class="level-empty">当前类型暂无可报名项目</div>
+                    <div v-if="draftContests.length === 0" class="level-empty">当前报名类型没有配置相关项目</div>
                     <div v-else class="project-choice-list">
-                      <label
+                      <button
                         v-for="contest in draftContests"
                         :key="contest.id"
+                        type="button"
                         class="project-choice-option"
-                        :class="{ selected: isDraftContestSelected(contest.id), disabled: isDraftProjectDisabled(contest.id) }"
+                        :class="[
+                          getDraftProjectStatusClass(contest.id),
+                          { selected: isDraftContestSelected(contest.id) }
+                        ]"
+                        role="checkbox"
+                        :aria-checked="isDraftContestSelected(contest.id)"
+                        :aria-disabled="isDraftProjectDisabled(contest.id)"
+                        :aria-label="`${contest.name}，${getDraftProjectStatusLabel(contest.id)}，${getDraftProjectShortReason(contest.id)}`"
+                        @click="handleDraftProjectClick(contest.id)"
+                        @keydown.enter.prevent="handleDraftProjectClick(contest.id)"
+                        @keydown.space.prevent="handleDraftProjectClick(contest.id)"
                       >
-                        <input
-                          type="checkbox"
-                          :checked="isDraftContestSelected(contest.id)"
-                          :disabled="isDraftProjectDisabled(contest.id)"
-                          @change="toggleDraftContest(contest.id)"
-                        />
-                        <span>{{ contest.name }}</span>
-                        <small v-if="isDraftProjectDuplicate(contest.id)">已在清单</small>
-                      </label>
+                        <span class="project-choice-check" aria-hidden="true">
+                          {{ isDraftContestSelected(contest.id) ? '✓' : '' }}
+                        </span>
+                        <span class="project-choice-copy">
+                          <strong>{{ contest.name }}</strong>
+                          <small>{{ getDraftProjectShortReason(contest.id) }}</small>
+                        </span>
+                        <span class="project-status-tag">{{ getDraftProjectStatusLabel(contest.id) }}</span>
+                      </button>
                     </div>
                   </div>
                   <div v-if="draftProjectBlockReason" class="group-auto-hint">{{ draftProjectBlockReason }}</div>
@@ -2612,7 +3146,35 @@ async function submitSignup() {
                             <strong v-else class="project-group-badge muted">无匹配组别</strong>
                           </div>
                         </div>
-                        <button type="button" @click="toggleDraftContest(form.contest.id)">移除</button>
+                        <button type="button" @click="removeDraftContest(form.contest.id)">移除</button>
+                      </div>
+                      <div v-if="form.unavailableGroups.length" class="unavailable-disclosure">
+                        <button
+                          type="button"
+                          class="unavailable-toggle"
+                          :aria-expanded="isUnavailableGroupsExpanded(form.contest.id)"
+                          @click="toggleUnavailableGroups(form.contest.id)"
+                        >
+                          {{ isUnavailableGroupsExpanded(form.contest.id) ? '收起' : '查看' }}{{ form.unavailableGroups.length }}个不适用组别
+                          <span aria-hidden="true">{{ isUnavailableGroupsExpanded(form.contest.id) ? '⌃' : '⌄' }}</span>
+                        </button>
+                        <div
+                          v-if="isUnavailableGroupsExpanded(form.contest.id)"
+                          class="unavailable-list"
+                        >
+                          <div
+                            v-for="groupResult in form.unavailableGroups"
+                            :key="groupResult.group.id"
+                            class="unavailable-row"
+                            aria-disabled="true"
+                          >
+                            <div>
+                              <strong>{{ groupResult.group.name }}</strong>
+                              <small v-if="groupResult.group.years">{{ groupResult.group.years }}</small>
+                            </div>
+                            <span>{{ groupResult.reasons[0]?.summary || '当前配置不适用' }}</span>
+                          </div>
+                        </div>
                       </div>
                       <div class="level-radio-panel project-level-panel">
                         <div class="level-radio-title">选择级别</div>
@@ -2630,6 +3192,31 @@ async function submitSignup() {
                             <span>{{ level }}</span>
                             <small v-if="getDraftLevelRuleText(form.choice.groupId, level)" class="level-rule-text">{{ getDraftLevelRuleText(form.choice.groupId, level) }}</small>
                           </label>
+                        </div>
+                        <div v-if="form.unavailableLevels.length" class="unavailable-disclosure level-disclosure">
+                          <button
+                            type="button"
+                            class="unavailable-toggle"
+                            :aria-expanded="isUnavailableLevelsExpanded(form.contest.id, form.choice.groupId)"
+                            @click="toggleUnavailableLevels(form.contest.id, form.choice.groupId)"
+                          >
+                            {{ isUnavailableLevelsExpanded(form.contest.id, form.choice.groupId) ? '收起' : '查看' }}{{ form.unavailableLevels.length }}个不适用级别
+                            <span aria-hidden="true">{{ isUnavailableLevelsExpanded(form.contest.id, form.choice.groupId) ? '⌃' : '⌄' }}</span>
+                          </button>
+                          <div
+                            v-if="isUnavailableLevelsExpanded(form.contest.id, form.choice.groupId)"
+                            class="unavailable-list"
+                          >
+                            <div
+                              v-for="levelResult in form.unavailableLevels"
+                              :key="levelResult.name"
+                              class="unavailable-row"
+                              aria-disabled="true"
+                            >
+                              <div><strong>{{ levelResult.name }}</strong></div>
+                              <span>{{ levelResult.reasons[0]?.summary || '当前成员组合不适用' }}</span>
+                            </div>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -2673,7 +3260,7 @@ async function submitSignup() {
                       <div class="item-subtitle with-avatars">
                         <span v-for="member in item.members" :key="member.athleteId || member.name" class="mini-member">
                           <span class="roster-avatar mini">
-                            <img v-if="member.photoUrl" :src="member.photoUrl" alt="" />
+                            <img v-if="member.photoUrl" :src="getThumbnailUrl(member.photoUrl, { width: 96, height: 96 })" alt="" loading="lazy" decoding="async" />
                             <span v-else>{{ (member.name || '运').slice(0, 1) }}</span>
                           </span>
                           <span>{{ member.name }}</span>
@@ -2718,7 +3305,7 @@ async function submitSignup() {
                       <div class="item-subtitle with-avatars">
                         <span v-for="member in item.members" :key="member.athleteId || member.name" class="mini-member">
                           <span class="roster-avatar mini">
-                            <img v-if="member.photoUrl" :src="member.photoUrl" alt="" />
+                            <img v-if="member.photoUrl" :src="getThumbnailUrl(member.photoUrl, { width: 96, height: 96 })" alt="" loading="lazy" decoding="async" />
                             <span v-else>{{ (member.name || '运').slice(0, 1) }}</span>
                           </span>
                           <span>{{ member.name }}</span>
@@ -2742,7 +3329,7 @@ async function submitSignup() {
             <div class="selected-members">
               <div v-for="coach in headCoaches.filter(c => c.checked)" :key="coach.id" class="selected-member">
                 <span class="roster-avatar compact">
-                  <img v-if="coach.photoUrl" :src="coach.photoUrl" alt="" />
+                  <img v-if="coach.photoUrl" :src="getThumbnailUrl(coach.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (coach.name || '教').slice(0, 1) }}</span>
                 </span>
                 <span>{{ coach.name }}</span>
@@ -2750,7 +3337,7 @@ async function submitSignup() {
               </div>
               <div v-for="leader in leaders.filter(l => l.checked)" :key="leader.id" class="selected-member">
                 <span class="roster-avatar compact">
-                  <img v-if="leader.photoUrl" :src="leader.photoUrl" alt="" />
+                  <img v-if="leader.photoUrl" :src="getThumbnailUrl(leader.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (leader.name || '领').slice(0, 1) }}</span>
                 </span>
                 <span>{{ leader.name }}</span>
@@ -2758,7 +3345,7 @@ async function submitSignup() {
               </div>
               <div v-for="staffMember in staff.filter(s => s.checked)" :key="staffMember.id" class="selected-member">
                 <span class="roster-avatar compact">
-                  <img v-if="staffMember.photoUrl" :src="staffMember.photoUrl" alt="" />
+                  <img v-if="staffMember.photoUrl" :src="getThumbnailUrl(staffMember.photoUrl)" alt="" loading="lazy" decoding="async" />
                   <span v-else>{{ (staffMember.name || '工').slice(0, 1) }}</span>
                 </span>
                 <span>{{ staffMember.name }}</span>
@@ -2774,6 +3361,7 @@ async function submitSignup() {
               <div v-for="group in groupedSignupItems" :key="group.key" class="participant-confirm-block">
                 <div class="participant-confirm-head">
                   <div>
+                    <span v-if="delegationRulesEnabled" class="delegation-badge">{{ getDelegationFullName(group.delegationNo) }}</span>
                     <span class="type-badge">{{ getSignupTypeLabel(group.signupType) }}</span>
                     <strong>{{ group.participantName }}</strong>
                   </div>
@@ -2782,7 +3370,7 @@ async function submitSignup() {
                 <div class="member-line with-avatars">
                   <span v-for="member in group.members" :key="member.athleteId || member.name" class="mini-member">
                     <span class="roster-avatar mini">
-                      <img v-if="member.photoUrl" :src="member.photoUrl" alt="" />
+                      <img v-if="member.photoUrl" :src="getThumbnailUrl(member.photoUrl, { width: 96, height: 96 })" alt="" loading="lazy" decoding="async" />
                       <span v-else>{{ (member.name || '运').slice(0, 1) }}</span>
                     </span>
                     <span>{{ member.name }}({{ member.gender || '-' }})</span>
@@ -2835,7 +3423,7 @@ async function submitSignup() {
             </div>
 
             <button class="inline-avatar-upload" type="button" @click="openInlineAthletePhotoUpload">
-              <img v-if="inlineAthleteForm.photoUrl" :src="inlineAthleteForm.photoUrl" alt="运动员头像" />
+              <img v-if="inlineAthleteForm.photoUrl" :src="getThumbnailUrl(inlineAthleteForm.photoUrl, { width: 320, height: 320 })" alt="运动员头像" decoding="async" />
               <span v-else>＋<br />头像</span>
             </button>
             <input
@@ -2903,7 +3491,7 @@ async function submitSignup() {
             </div>
 
             <button class="inline-avatar-upload" type="button" @click="openInlineTeamPhotoUpload">
-              <img v-if="inlineTeamForm.photoUrl" :src="inlineTeamForm.photoUrl" alt="成员头像" />
+              <img v-if="inlineTeamForm.photoUrl" :src="getThumbnailUrl(inlineTeamForm.photoUrl, { width: 320, height: 320 })" alt="成员头像" decoding="async" />
               <span v-else>＋<br />头像</span>
             </button>
             <input
@@ -2980,6 +3568,16 @@ async function submitSignup() {
       </div>
     </div>
     </Transition>
+    <SignupEligibilityDialog
+      :visible="showEligibilityDialog"
+      :evaluation="activeEligibilityDetail"
+      :members="selectedDraftAthletes"
+      :selected="Boolean(activeEligibilityDetail && isDraftContestSelected(activeEligibilityDetail.contest.id))"
+      :has-regulation="Boolean(eventData?.hasRegulation)"
+      @close="closeDraftEligibilityDialog"
+      @confirm="confirmDraftEligibilityReview"
+      @open-regulation="openEventRegulation"
+    />
   </main>
 </template>
 
@@ -4435,6 +5033,89 @@ async function submitSignup() {
   padding: 0.75rem 0.9rem;
 }
 
+.event-athlete-table-head.multi-delegation,
+.event-athlete-row.multi-delegation {
+  grid-template-columns: 56px minmax(150px, 1.15fr) 110px 0.45fr minmax(96px, 0.72fr) 1.55fr 120px;
+}
+
+.delegation-assignment-panel {
+  display: grid;
+  gap: 0.8rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: #eff6ff;
+}
+
+.delegation-assignment-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.delegation-assignment-head p {
+  margin: 0.25rem 0 0;
+  color: #64748b;
+  font-size: 0.86rem;
+}
+
+.delegation-summary-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.delegation-summary-list span,
+.delegation-badge {
+  padding: 0.3rem 0.58rem;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 0.82rem;
+  font-weight: 750;
+}
+
+.delegation-select {
+  width: 100%;
+  height: 34px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e3a8a;
+  padding: 0 0.45rem;
+}
+
+.delegation-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-bottom: 0.8rem;
+}
+
+.delegation-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border: 1px solid #bfdbfe;
+  border-radius: 10px;
+  background: #fff;
+  color: #475569;
+  padding: 0.55rem 0.8rem;
+  cursor: pointer;
+}
+
+.delegation-tabs button.active {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.delegation-tabs span {
+  color: #64748b;
+  font-size: 0.8rem;
+}
+
 .event-athlete-table-head {
   position: sticky;
   top: 0;
@@ -4845,43 +5526,135 @@ async function submitSignup() {
 }
 
 .project-choice-list {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 0.65rem;
 }
 
 .project-choice-option {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  min-height: 40px;
-  padding: 0.48rem 0.78rem;
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.6rem;
+  min-height: 64px;
+  padding: 0.65rem 0.72rem;
   border: 1px solid rgba(148, 163, 184, 0.36);
-  border-radius: 999px;
-  background: #f8fafc;
+  border-radius: 10px;
+  background: #ffffff;
   color: #334155;
-  font-weight: 800;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
-.project-choice-option input {
-  accent-color: #2563eb;
+.project-choice-option:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.project-choice-option:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.24);
+  outline-offset: 2px;
+}
+
+.project-choice-check {
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  margin-top: 0.08rem;
+  border: 1.5px solid #94a3b8;
+  border-radius: 5px;
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 900;
+}
+
+.project-choice-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.project-choice-copy strong {
+  overflow: hidden;
+  color: #1e293b;
+  font-size: 0.86rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+}
+
+.project-choice-copy small {
+  color: #64748b;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.project-status-tag {
+  padding: 0.16rem 0.42rem;
+  border-radius: 6px;
+  background: #dcfce7;
+  color: #15803d;
+  font-size: 0.68rem;
+  font-weight: 850;
+  white-space: nowrap;
 }
 
 .project-choice-option.selected {
   border-color: #2563eb;
   background: #eff6ff;
-  color: #1d4ed8;
+  box-shadow: inset 3px 0 0 #2563eb;
 }
 
-.project-choice-option.disabled {
-  cursor: not-allowed;
-  opacity: 0.62;
+.project-choice-option.selected .project-choice-check {
+  border-color: #2563eb;
+  background: #2563eb;
 }
 
-.project-choice-option small {
+.project-choice-option.blocked {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  cursor: help;
+}
+
+.project-choice-option.blocked .project-choice-copy strong,
+.project-choice-option.blocked .project-choice-copy small {
   color: #64748b;
-  font-size: 0.72rem;
+}
+
+.project-choice-option.blocked .project-status-tag {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.project-choice-option.review {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+
+.project-choice-option.review:hover {
+  border-color: #f59e0b;
+  background: #fef3c7;
+}
+
+.project-choice-option.review .project-status-tag {
+  background: #fef3c7;
+  color: #a16207;
+}
+
+.project-choice-option.review.selected {
+  border-color: #d97706;
+  background: #fffbeb;
+  box-shadow: inset 3px 0 0 #d97706;
+}
+
+.project-choice-option.review.selected .project-choice-check {
+  border-color: #d97706;
+  background: #d97706;
 }
 
 .project-config-empty {
@@ -4958,6 +5731,71 @@ async function submitSignup() {
 .project-group-badge.muted {
   background: #f1f5f9;
   color: #64748b;
+}
+
+.unavailable-disclosure {
+  display: grid;
+  gap: 0.45rem;
+  margin: -0.15rem 0 0.7rem;
+}
+
+.level-disclosure {
+  margin: 0.6rem 0 0;
+}
+
+.unavailable-toggle {
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.unavailable-toggle:hover,
+.unavailable-toggle:focus-visible {
+  color: #2563eb;
+  outline: none;
+}
+
+.unavailable-list {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.unavailable-row {
+  display: grid;
+  grid-template-columns: minmax(120px, auto) minmax(0, 1fr);
+  gap: 0.7rem;
+  align-items: center;
+  padding: 0.52rem 0.62rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.unavailable-row > div {
+  min-width: 0;
+  display: grid;
+  gap: 0.08rem;
+}
+
+.unavailable-row strong {
+  color: #475569;
+  font-size: 0.8rem;
+}
+
+.unavailable-row small,
+.unavailable-row > span {
+  color: #64748b;
+  font-size: 0.74rem;
+  line-height: 1.4;
 }
 
 .level-radio-panel {

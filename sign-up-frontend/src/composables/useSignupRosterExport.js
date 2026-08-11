@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { signupApi } from '../utils/api'
+import { useDownloadProgress } from './useDownloadProgress'
 
 const EXPORTABLE_ROSTER_STATUSES = new Set(['pending', 'approved', 'rejected'])
 
@@ -52,6 +53,14 @@ async function getBlobErrorMessage(error) {
 
 export function useSignupRosterExport() {
   const exportingSignupId = ref(null)
+  const {
+    percent: rosterExportProgress,
+    label: rosterExportProgressLabel,
+    start: startRosterProgress,
+    onDownloadProgress: updateRosterProgress,
+    finish: finishRosterProgress,
+    fail: failRosterProgress,
+  } = useDownloadProgress('正在生成')
 
   function isExportingRoster(signupId) {
     return exportingSignupId.value === Number(signupId)
@@ -66,9 +75,10 @@ export function useSignupRosterExport() {
     const signupId = Number(signup.id)
     if (exportingSignupId.value !== null) return
     exportingSignupId.value = signupId
+    startRosterProgress()
 
     try {
-      const response = await signupApi.exportRoster(signupId)
+      const response = await signupApi.exportRoster(signupId, updateRosterProgress)
       const blob = response?.data
       const contentType = String(response?.headers?.get?.('content-type') ||
         response?.headers?.['content-type'] || blob?.type || '').toLowerCase()
@@ -81,8 +91,10 @@ export function useSignupRosterExport() {
 
       const fallbackName = `${signup.eventName || '赛事'}_报名名单.docx`
       downloadBlob(response, parseFileName(response, fallbackName))
+      finishRosterProgress()
       showToast('报名名单导出成功', 'success')
     } catch (error) {
+      failRosterProgress()
       console.error('导出报名名单失败:', error)
       const message = await getBlobErrorMessage(error)
       showToast(message || '导出报名名单失败，请稍后重试', 'error')
@@ -94,6 +106,8 @@ export function useSignupRosterExport() {
   return {
     exportingSignupId,
     isExportingRoster,
+    rosterExportProgress,
+    rosterExportProgressLabel,
     exportSignupRoster
   }
 }

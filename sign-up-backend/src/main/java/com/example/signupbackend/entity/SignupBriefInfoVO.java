@@ -5,6 +5,8 @@ import lombok.Data;
 @Data
 public class SignupBriefInfoVO {
     private String unitName;
+    private Integer delegationNo;
+    private String delegationName;
     private String signupType;
     private String gender;
     private String participantName;

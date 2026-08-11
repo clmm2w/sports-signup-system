@@ -25,4 +25,8 @@ public class User {
     private Integer enabled;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    // 仅用于个人资料更新响应，不落库。
+    private Integer releasedBindingCount;
+    private Boolean reLoginRequired;
 }

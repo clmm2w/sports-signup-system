@@ -1,13 +1,14 @@
 <script setup>
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowLeft, Badge, Phone, UserRound } from '@lucide/vue'
+import { ArrowLeft, Badge, Building2, Check, Phone, UserRound } from '@lucide/vue'
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
 import { useToast } from '../../composables/useToast'
 import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, getIdCardGender } from '../../utils/idCard'
+import { getThumbnailUrl } from '../../utils/imageUrl'
 import {
   IDENTITY_TYPES,
   getFixedIssuingCountry,
@@ -18,7 +19,7 @@ import {
 } from '../../utils/identityDocument'
 
 const router = useRouter()
-const { currentUser, isAuthenticated, updateProfile, updateUnit, unbindUnit, clearLocalUnit, changePassword } = useAuth()
+const { currentUser, isAuthenticated, refreshCurrentUser, updateProfile, updateUnit, unbindUnit, clearLocalUnit, changePassword, logout } = useAuth()
 const { showToast } = useToast()
 
 const editProfile = ref(false)
@@ -28,6 +29,7 @@ const isEditingUnit = ref(false)
 const passwordError = ref('')
 const unitStateLoading = ref(false)
 const unitCreateRequests = ref([])
+const unitBindings = ref([])
 const avatarInput = ref(null)
 
 const profileForm = reactive({
@@ -58,6 +60,8 @@ const passwordForm = reactive({
 })
 
 const user = computed(() => currentUser.value)
+const isAthleteAccount = computed(() => user.value?.role === 'user' && user.value?.userType === 'athlete')
+const activeUnitBindings = computed(() => unitBindings.value.filter(item => item.status === 'active'))
 const latestUnitCreateRequest = computed(() => unitCreateRequests.value[0] || null)
 const profileIdentityAutoDetected = computed(() => isMainlandIdentity(profileForm.identityType) && Boolean(getIdCardGender(profileForm.idCard)))
 
@@ -91,22 +95,31 @@ async function loadUnitState() {
       unitBindingApi.getMy(),
     ])
     unitCreateRequests.value = requestResponse.data || []
+    unitBindings.value = bindingResponse.data || []
 
-    const activeBinding = (bindingResponse.data || []).find(item => item.status === 'active')
+    const bindings = activeUnitBindings.value
+    let activeBinding = bindings.find(item => Number(item.unitId) === Number(currentUser.value?.unitId))
+    if (isAthleteAccount.value && !activeBinding && bindings.length > 0) {
+      await unitBindingApi.select(bindings[0].id)
+      await refreshCurrentUser()
+      activeBinding = bindings[0]
+    } else if (!isAthleteAccount.value && !activeBinding && bindings.length > 0) {
+      activeBinding = bindings[0]
+    }
     if (activeBinding?.unitId) {
       const unitResponse = await unitApi.getDetail(activeBinding.unitId)
       if (!unitResponse.data?.id) {
-        clearLocalUnit()
+        clearLocalUnit(isAthleteAccount.value ? 'athlete' : 'unit_applicant')
         return
       }
       saveCurrentUser({
         ...currentUser.value,
         unitId: activeBinding.unitId,
-        userType: 'unit_admin',
+        userType: isAthleteAccount.value ? 'athlete' : 'unit_admin',
         unit: unitResponse.data,
       })
     } else if (currentUser.value.unitId || currentUser.value.unit) {
-      clearLocalUnit()
+      clearLocalUnit(isAthleteAccount.value ? 'athlete' : 'unit_applicant')
     }
   } catch (error) {
     console.error('获取单位状态失败:', error)
@@ -246,6 +259,12 @@ async function saveProfile() {
     showToast('请填写出生日期', 'error')
     return
   }
+  const identityChanged = isAthleteAccount.value
+    && normalizeIdentityNumber(user.value?.identityType, user.value?.idCard || '') !== idCard
+  if (identityChanged && activeUnitBindings.value.length > 0
+      && !confirm('更正证件信息后，系统会解除你与当前所有单位运动员档案的绑定；历史报名不会修改。你需要按新身份重新申请单位审核。是否继续？')) {
+    return
+  }
 
   const result = await updateProfile({
     realName: profileForm.realName.trim(),
@@ -263,6 +282,16 @@ async function saveProfile() {
     return
   }
   editProfile.value = false
+  if (identityChanged) {
+    await loadUnitState()
+    showToast('证件信息已更新，原单位关联已解除；请按新身份重新申请单位审核。', 'success')
+    if (result.user?.reLoginRequired) {
+      showToast('登录账号已切换为手机号，请重新登录。', 'success')
+      logout()
+      router.replace('/login')
+    }
+    return
+  }
   showToast('个人信息已更新', 'success')
 }
 
@@ -330,10 +359,29 @@ async function saveUnit() {
   }
 }
 
-async function handleUnbindUnit() {
-  if (confirm('确定要取消绑定单位吗？')) {
-    const result = await unbindUnit()
+async function selectUnitBinding(binding) {
+  if (!binding?.id || Number(binding.unitId) === Number(user.value?.unitId)) return
+  unitStateLoading.value = true
+  try {
+    await unitBindingApi.select(binding.id)
+    const refreshed = await refreshCurrentUser()
+    if (!refreshed.ok) throw new Error(refreshed.message)
+    await loadUnitState()
+    showToast(`已切换到${binding.unitName || '所选单位'}`, 'success')
+  } catch (error) {
+    console.error('切换代表单位失败:', error)
+    showToast(error.message || '切换代表单位失败', 'error')
+  } finally {
+    unitStateLoading.value = false
+  }
+}
+
+async function handleUnbindUnit(binding = null) {
+  const unitName = binding?.unitName || user.value?.unit?.name || '当前单位'
+  if (confirm(`确定要取消与“${unitName}”的绑定吗？单位名册和历史报名不会被删除。`)) {
+    const result = await unbindUnit(binding?.id)
     if (result.ok) {
+      await loadUnitState()
       showToast('已取消绑定单位', 'success')
     } else {
       showToast(result.message || '取消绑定失败', 'error')
@@ -407,7 +455,7 @@ async function savePassword() {
       <section class="user-card glass">
         <div class="avatar-panel">
           <button class="avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
-            <img v-if="user.avatarUrl" :src="user.avatarUrl" alt="用户头像" />
+            <img v-if="user.avatarUrl" :src="getThumbnailUrl(user.avatarUrl, { width: 320, height: 320 })" alt="用户头像" decoding="async" />
             <span v-else>头像</span>
           </button>
           <button class="avatar-action" type="button" @click="openAvatarUpload">
@@ -438,6 +486,7 @@ async function savePassword() {
           <label>
             <span>证件号</span>
             <input v-model="profileForm.idCard" type="text" @input="handleProfileIdCardInput" />
+            <small v-if="isAthleteAccount && activeUnitBindings.length > 0" class="form-hint">更正证件号会自动解除当前单位关联，历史报名不会变更。</small>
           </label>
           <label>
             <span>性别</span>
@@ -472,46 +521,90 @@ async function savePassword() {
 
       <section class="unit-area glass">
         <div class="unit-title-row">
-          <h2>单位管理</h2>
+          <h2>{{ isAthleteAccount ? '我的关联单位' : '单位管理' }}</h2>
+          <p v-if="isAthleteAccount && activeUnitBindings.length" class="unit-title-hint">
+            可同时关联多个单位；当前代表单位用于运动员端操作。
+          </p>
         </div>
 
-        <article class="unit-card" v-if="user.unit">
-          <p class="unit-name">{{ user.unit.name }}</p>
-          <div class="unit-actions">
-            <button class="link-btn" type="button" @click="goToUnitDetail">详细信息</button>
-            <button class="link-btn danger" type="button" @click="handleUnbindUnit">取消绑定</button>
-          </div>
-        </article>
-
-        <article class="unit-empty" v-else>
-          <div class="unit-empty-main">
-            <p class="empty-title">当前尚未绑定单位</p>
-            <div v-if="latestUnitCreateRequest" class="request-status">
-              <div class="request-status-head">
-                <span :class="['status-pill', latestUnitCreateRequest.status]">
-                  {{ getCreateRequestStatusText(latestUnitCreateRequest.status) }}
+        <div v-if="isAthleteAccount" class="binding-list">
+          <article
+            v-for="binding in activeUnitBindings"
+            :key="binding.id"
+            :class="['unit-card', 'binding-card', { current: Number(binding.unitId) === Number(user.unitId) }]"
+          >
+            <div class="binding-main">
+              <Building2 :size="20" />
+              <div>
+                <p class="unit-name">{{ binding.unitName || `单位 #${binding.unitId}` }}</p>
+                <span v-if="Number(binding.unitId) === Number(user.unitId)" class="current-unit-badge">
+                  <Check :size="14" />当前代表单位
                 </span>
-                <strong>{{ latestUnitCreateRequest.name }}</strong>
               </div>
-              <p>{{ getCreateRequestStatusHint(latestUnitCreateRequest) }}</p>
-              <p class="request-time">提交时间：{{ formatDateTime(latestUnitCreateRequest.createdAt) }}</p>
             </div>
-            <p v-else class="empty-note">还没有提交过单位申请。</p>
-          </div>
-          <div class="unit-empty-actions">
+            <button
+              v-if="Number(binding.unitId) !== Number(user.unitId)"
+              class="link-btn"
+              type="button"
+              :disabled="unitStateLoading"
+              @click="selectUnitBinding(binding)"
+            >
+              设为当前
+            </button>
+            <button class="link-btn danger" type="button" :disabled="unitStateLoading" @click="handleUnbindUnit(binding)">
+              取消绑定
+            </button>
+          </article>
+          <article class="unit-empty" v-if="activeUnitBindings.length === 0">
+            <div class="unit-empty-main">
+              <p class="empty-title">当前尚未关联单位</p>
+              <p class="empty-note">请联系单位管理员导入档案，或向单位提交加入申请。</p>
+            </div>
             <button class="btn btn-muted" type="button" :disabled="unitStateLoading" @click="loadUnitState">
               {{ unitStateLoading ? '刷新中' : '刷新状态' }}
             </button>
-            <button
-              class="btn btn-primary"
-              type="button"
-              :disabled="latestUnitCreateRequest?.status === 'pending'"
-              @click="openUnitModal(false)"
-            >
-              {{ latestUnitCreateRequest?.status === 'rejected' ? '重新申请' : '申请新建单位' }}
-            </button>
-          </div>
-        </article>
+          </article>
+        </div>
+
+        <template v-else>
+          <article class="unit-card" v-if="user.unit">
+            <p class="unit-name">{{ user.unit.name }}</p>
+            <div class="unit-actions">
+              <button class="link-btn" type="button" @click="goToUnitDetail">详细信息</button>
+              <button class="link-btn danger" type="button" @click="handleUnbindUnit()">取消绑定</button>
+            </div>
+          </article>
+
+          <article class="unit-empty" v-else>
+            <div class="unit-empty-main">
+              <p class="empty-title">当前尚未绑定单位</p>
+              <div v-if="latestUnitCreateRequest" class="request-status">
+                <div class="request-status-head">
+                  <span :class="['status-pill', latestUnitCreateRequest.status]">
+                    {{ getCreateRequestStatusText(latestUnitCreateRequest.status) }}
+                  </span>
+                  <strong>{{ latestUnitCreateRequest.name }}</strong>
+                </div>
+                <p>{{ getCreateRequestStatusHint(latestUnitCreateRequest) }}</p>
+                <p class="request-time">提交时间：{{ formatDateTime(latestUnitCreateRequest.createdAt) }}</p>
+              </div>
+              <p v-else class="empty-note">还没有提交过单位申请。</p>
+            </div>
+            <div class="unit-empty-actions">
+              <button class="btn btn-muted" type="button" :disabled="unitStateLoading" @click="loadUnitState">
+                {{ unitStateLoading ? '刷新中' : '刷新状态' }}
+              </button>
+              <button
+                class="btn btn-primary"
+                type="button"
+                :disabled="latestUnitCreateRequest?.status === 'pending'"
+                @click="openUnitModal(false)"
+              >
+                {{ latestUnitCreateRequest?.status === 'rejected' ? '重新申请' : '申请新建单位' }}
+              </button>
+            </div>
+          </article>
+        </template>
       </section>
     </section>
 
@@ -686,6 +779,7 @@ async function savePassword() {
 .btn { min-height: 42px; border-radius: 11px; font-weight: 680; }.btn-primary { background: var(--brand); box-shadow: 0 7px 16px rgba(33,102,243,.18); }.btn-warn { background: #fff8e7; color: #8a4b08; border: 1px solid #f2d18a; }.btn-muted { background: var(--surface-soft); color: var(--text-secondary); }
 .edit-form :is(input,select),.password-modal :is(input,select),.unit-modal :is(input,select) { min-height: 44px; border: 1px solid #cbd2dc; border-radius: 11px; background: #fff; color: var(--ink); }.edit-form :is(input,select):focus,.password-modal :is(input,select):focus,.unit-modal :is(input,select):focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--focus-ring); outline: 0; }
 .unit-area { padding: 1.15rem; }.unit-title-row h2 { color: var(--ink); font-size: 1.05rem; }.unit-card,.unit-empty { border-color: var(--line); border-radius: 15px; background: #f9fafc; }.link-btn { color: var(--brand); }.link-btn.danger { color: var(--danger); }.status-pill.pending { background: #fff8e7; color: #8a4b08; }.status-pill.approved { background: #effbea; color: #176b3a; }.status-pill.rejected { background: #fff1f0; color: #9f2924; }
+.unit-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }.unit-title-hint { color: var(--text-secondary); font-size: .84rem; }.binding-list { display: grid; gap: .7rem; }.binding-card { min-height: 76px; }.binding-card.current { border-color: #9bb9ee; background: var(--brand-soft); box-shadow: inset 4px 0 0 var(--brand); }.binding-main { display: flex; align-items: center; gap: .75rem; min-width: 0; }.binding-main > svg { flex: 0 0 auto; color: var(--brand); }.current-unit-badge { display: inline-flex; align-items: center; gap: .25rem; margin-top: .3rem; color: var(--brand-strong); font-size: .78rem; font-weight: 700; }.binding-card > .link-btn { margin-left: auto; }.binding-card > .link-btn + .link-btn { margin-left: 0; }.link-btn:disabled { opacity: .5; cursor: not-allowed; }
 .modal-mask { background: rgba(9,16,29,.52); backdrop-filter: blur(8px); }.password-modal,.unit-modal { border: 1px solid rgba(255,255,255,.82); border-radius: 24px; background: rgba(255,255,255,.98); box-shadow: var(--shadow-material); }
-@media (max-width: 900px) { .profile-page { padding: .5rem; padding-top: 4.3rem; }.container { width: 100%; }.header-card { min-height: 96px; }.user-card { grid-template-columns: 1fr; }.actions { width: 100%; }.actions .btn { flex: 1; }.header-card::after { display: none; } }
+@media (max-width: 900px) { .profile-page { padding: .5rem; padding-top: 4.3rem; }.container { width: 100%; }.header-card { min-height: 96px; }.user-card { grid-template-columns: 1fr; }.actions { width: 100%; }.actions .btn { flex: 1; }.header-card::after { display: none; }.unit-title-row { align-items: flex-start; flex-direction: column; }.binding-card { align-items: flex-start; flex-wrap: wrap; }.binding-card > .link-btn { margin-left: 0; } }
 </style>

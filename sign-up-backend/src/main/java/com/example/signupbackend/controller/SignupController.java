@@ -1,17 +1,18 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Event;
+import com.example.signupbackend.entity.BatchAuditRequest;
 import com.example.signupbackend.entity.Signup;
 import com.example.signupbackend.entity.SignupBriefInfoVO;
+import com.example.signupbackend.entity.SignupDraftSnapshot;
 import com.example.signupbackend.entity.SignupFullInfoVO;
 import com.example.signupbackend.entity.SignupSubmissionRequest;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.service.SignupRosterExportService;
 import com.example.signupbackend.service.EventService;
-import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
-import com.example.signupbackend.utils.JwtUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -20,7 +21,6 @@ import org.springframework.http.ResponseEntity;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import io.jsonwebtoken.Claims;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -43,24 +43,14 @@ public class SignupController {
     private EventService eventService;
 
     @Autowired
-    private UserService userService;
-
-    @Autowired
-    private JwtUtils jwtUtils;
+    private AuthUserResolver authUserResolver;
 
     @Value("${app.external-api-token:m3zxjey6i2ya45kf-token}")
     private String externalApiToken;
 
     @PostMapping("/create")
-    public Response<?> createSignup(@RequestHeader(value = "Authorization", required = false) String token,
-                                    @RequestBody Signup signup) {
-        User currentUser = resolveCurrentUser(token);
-        if (!isBackoffice(currentUser)) {
-            return Response.error(403, "无权限");
-        }
-        signup.setUserId(currentUser.getId());
-        signupService.createSignup(signup);
-        return Response.success(signup);
+    public Response<?> createSignup() {
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 一次性提交完整报名");
     }
 
     @PostMapping("/save-full")
@@ -79,8 +69,9 @@ public class SignupController {
     }
 
     @PostMapping("/draft")
-    public Response<Signup> saveDraftSignup(@RequestHeader(value = "Authorization", required = false) String token,
-                                            @RequestBody SignupSubmissionRequest request) {
+    public Response<SignupDraftSnapshot> saveDraftSignup(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestBody SignupSubmissionRequest request) {
         User currentUser = resolveCurrentUser(token);
         if (currentUser == null) {
             return Response.error(401, "请先登录");
@@ -89,18 +80,37 @@ public class SignupController {
             return Response.error(403, "账号已被禁用");
         }
 
-        Signup signup = signupService.saveDraftSignup(request, currentUser);
-        return Response.success(signup);
+        return Response.success(signupService.saveDraftSignup(request, currentUser));
+    }
+
+    @GetMapping("/draft")
+    public Response<SignupDraftSnapshot> getDraftSignup(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam Long eventId,
+            @RequestParam Long unitId) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null) {
+            return Response.error(401, "请先登录");
+        }
+        return Response.success(signupService.getDraftSignup(eventId, unitId, currentUser));
+    }
+
+    @DeleteMapping("/draft")
+    public Response<?> deleteDraftSignup(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam Long eventId,
+            @RequestParam Long unitId) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null) {
+            return Response.error(401, "请先登录");
+        }
+        signupService.deleteDraftSignup(eventId, unitId, currentUser);
+        return Response.success("草稿已清除");
     }
 
     @PutMapping("/update")
-    public Response<?> updateSignup(@RequestHeader(value = "Authorization", required = false) String token,
-                                    @RequestBody Signup signup) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
-            return Response.error(403, "无权限");
-        }
-        signupService.updateSignup(signup);
-        return Response.success("更新成功");
+    public Response<?> updateSignup() {
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 统一提交，或使用审核接口变更状态");
     }
 
     @GetMapping("/detail/{id}")
@@ -135,19 +145,9 @@ public class SignupController {
 
     @GetMapping("/my-signups")
     public Response<List<Signup>> getMySignups(@RequestHeader(value = "Authorization", required = false) String token) {
-        if (token != null && token.startsWith("Bearer ")) {
-            String jwtToken = token.substring(7);
-            try {
-                Claims claims = jwtUtils.parseToken(jwtToken);
-                String username = claims.get("username", String.class);
-                User user = userService.findByUsernameOrPhone(username);
-                if (user != null) {
-                    List<Signup> signups = signupService.findByEventOrganizerId(user.getId());
-                    return Response.success(signups);
-                }
-            } catch (Exception e) {
-                System.out.println("Failed to parse token: " + e.getMessage());
-            }
+        User user = resolveCurrentUser(token);
+        if (user != null) {
+            return Response.success(signupService.findByEventOrganizerId(user.getId()));
         }
         return Response.success(List.of());
     }
@@ -224,20 +224,27 @@ public class SignupController {
     @PutMapping("/approve-batch")
     public Response<?> approveBatch(@RequestHeader(value = "Authorization", required = false) String token,
                                     @RequestBody List<Long> ids) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
+        User auditor = resolveCurrentUser(token);
+        if (!canAuditSignups(auditor, ids)) {
             return Response.error(403, "无权限");
         }
-        signupService.approveBatch(ids);
+        signupService.approveBatch(ids, auditor.getId());
         return Response.success("批量审核通过成功");
     }
 
     @PutMapping("/reject-batch")
     public Response<?> rejectBatch(@RequestHeader(value = "Authorization", required = false) String token,
-                                   @RequestBody List<Long> ids) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
+                                   @RequestBody BatchAuditRequest request) {
+        User auditor = resolveCurrentUser(token);
+        List<Long> ids = request == null ? List.of() : request.getIds();
+        if (!canAuditSignups(auditor, ids)) {
             return Response.error(403, "无权限");
         }
-        signupService.rejectBatch(ids);
+        signupService.rejectBatch(
+                ids,
+                request == null ? null : request.getReason(),
+                auditor.getId()
+        );
         return Response.success("批量审核拒绝成功");
     }
 
@@ -245,11 +252,13 @@ public class SignupController {
     public Response<?> auditSignup(@RequestHeader(value = "Authorization", required = false) String token,
                                    @PathVariable Long id,
                                    @RequestBody Map<String, String> request) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
+        User auditor = resolveCurrentUser(token);
+        Signup signup = signupService.getSignupById(id);
+        if (!canAuditSignup(auditor, signup)) {
             return Response.error(403, "无权限");
         }
         String status = request.get("status");
-        signupService.updateStatus(id, status);
+        signupService.auditStatus(id, status, request.get("reason"), auditor.getId());
         return Response.success("审核成功");
     }
 
@@ -266,7 +275,7 @@ public class SignupController {
         if (signup == null) {
             return rosterError(HttpStatus.NOT_FOUND, "报名记录不存在");
         }
-        if (!isUnitAdmin(currentUser) || !Objects.equals(currentUser.getUnitId(), signup.getUnitId())) {
+        if (!canExportSignupRoster(currentUser, signup)) {
             return rosterError(HttpStatus.FORBIDDEN, "无权导出该报名名单");
         }
         if (!ROSTER_EXPORTABLE_STATUSES.contains(signup.getStatus())) {
@@ -280,6 +289,7 @@ public class SignupController {
                     .header(HttpHeaders.CONTENT_TYPE, file.contentType())
                     .header(HttpHeaders.CONTENT_DISPOSITION,
                             "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .contentLength(file.content().length)
                     .body(file.content());
         } catch (IllegalArgumentException e) {
             return rosterError(HttpStatus.NOT_FOUND, e.getMessage());
@@ -320,6 +330,35 @@ public class SignupController {
         return Response.error(403, "无权限");
     }
 
+    @GetMapping("/full-info/signup/{signupId}")
+    public Response<SignupFullInfoVO> getFullInfoBySignupId(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable Long signupId) {
+        User currentUser = resolveCurrentUser(token);
+        if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
+            return Response.error(401, "请先登录");
+        }
+
+        SignupFullInfoVO info = signupService.getFullInfoBySignupId(signupId);
+        if (info == null) {
+            return Response.error(404, "报名记录不存在");
+        }
+        if ("admin".equals(currentUser.getRole())) {
+            return Response.success(info);
+        }
+        if (isUnitAdmin(currentUser) && Objects.equals(info.getUnitId(), currentUser.getUnitId())) {
+            return Response.success(info);
+        }
+        if ("organizer".equals(currentUser.getRole())) {
+            Event event = eventService.findById(info.getEventId());
+            if (event != null && (Objects.equals(event.getOrganizerId(), currentUser.getId())
+                    || Objects.equals(event.getCreatorId(), currentUser.getId()))) {
+                return Response.success(info);
+            }
+        }
+        return Response.error(403, "无权查看该报名信息");
+    }
+
     @GetMapping("/brief-info/{eventId}")
     public Response<List<SignupBriefInfoVO>> getBriefInfosByEventId(@RequestHeader(value = "X-Api-Token", required = false) String apiToken,
                                                                      @PathVariable Long eventId) {
@@ -331,20 +370,7 @@ public class SignupController {
     }
 
     private User resolveCurrentUser(String token) {
-        if (token == null || !token.startsWith("Bearer ")) {
-            return null;
-        }
-        try {
-            Claims claims = jwtUtils.parseToken(token.substring(7));
-            String username = claims.get("username", String.class);
-            if (username == null || username.isBlank()) {
-                return null;
-            }
-            return userService.findByUsernameOrPhone(username);
-        } catch (Exception e) {
-            System.out.println("Failed to parse token: " + e.getMessage());
-            return null;
-        }
+        return authUserResolver.resolve(token);
     }
 
     private ResponseEntity<byte[]> rosterError(HttpStatus status, String message) {
@@ -358,6 +384,38 @@ public class SignupController {
             return false;
         }
         return "admin".equals(user.getRole()) || "organizer".equals(user.getRole());
+    }
+
+    private boolean canAuditSignups(User user, List<Long> ids) {
+        if (!isBackoffice(user)) {
+            return false;
+        }
+        if ("admin".equals(user.getRole())) {
+            return true;
+        }
+        if (ids == null) {
+            return false;
+        }
+        return ids.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .map(signupService::getSignupById)
+                .allMatch(signup -> canAuditSignup(user, signup));
+    }
+
+    private boolean canAuditSignup(User user, Signup signup) {
+        if (!isBackoffice(user) || signup == null) {
+            return false;
+        }
+        if ("admin".equals(user.getRole())) {
+            return true;
+        }
+        if (signup.getEventId() == null) {
+            return false;
+        }
+        Event event = eventService.findById(signup.getEventId());
+        return event != null && (Objects.equals(event.getOrganizerId(), user.getId())
+                || Objects.equals(event.getCreatorId(), user.getId()));
     }
 
     private boolean canDeleteSignup(User user, Signup signup) {
@@ -376,6 +434,25 @@ public class SignupController {
             return false;
         }
         return isUnitAdmin(user) && Objects.equals(user.getUnitId(), signup.getUnitId());
+    }
+
+    private boolean canExportSignupRoster(User user, Signup signup) {
+        if (user == null || user.getEnabled() == null || user.getEnabled() != 1 || signup == null) {
+            return false;
+        }
+        if (isUnitAdmin(user)) {
+            return Objects.equals(user.getUnitId(), signup.getUnitId());
+        }
+        if ("admin".equals(user.getRole())) {
+            return true;
+        }
+        if (!"organizer".equals(user.getRole()) || signup.getEventId() == null) {
+            return false;
+        }
+
+        Event event = eventService.findById(signup.getEventId());
+        return event != null && (Objects.equals(event.getOrganizerId(), user.getId())
+                || Objects.equals(event.getCreatorId(), user.getId()));
     }
 
     private boolean isUnitAdmin(User user) {

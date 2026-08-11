@@ -3,6 +3,7 @@ package com.example.signupbackend.entity;
 import lombok.Data;
 
 import java.util.List;
+import java.util.Map;
 
 @Data
 public class SignupSubmissionRequest {
@@ -12,9 +13,12 @@ public class SignupSubmissionRequest {
     private List<Long> coachIds;
     private List<Item> items;
     private Boolean existingDetailsLoaded;
+    private Boolean appendExisting;
+    private Map<String, Object> draftState;
 
     @Data
     public static class Item {
+        private Integer delegationNo;
         private String signupType;
         private String participantName;
         private List<Long> athleteIds;

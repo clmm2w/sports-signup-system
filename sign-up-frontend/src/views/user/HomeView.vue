@@ -8,6 +8,7 @@ import AppButton from '../../components/ui/AppButton.vue'
 import BrandMark from '../../components/ui/BrandMark.vue'
 import EventPassCard from '../../components/ui/EventPassCard.vue'
 import SkeletonBlock from '../../components/ui/SkeletonBlock.vue'
+import { getThumbnailUrl } from '../../utils/imageUrl'
 
 const router = useRouter()
 const { currentUser, isAuthenticated, logout } = useAuth()
@@ -164,7 +165,7 @@ function handleLogout() {
             @click="toggleUserMenu"
           >
             <span class="user-avatar">
-              <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
+              <img v-if="currentUser?.avatarUrl" :src="getThumbnailUrl(currentUser.avatarUrl, { width: 96, height: 96 })" alt="" decoding="async" />
               <UserRound v-else :size="18" aria-hidden="true" />
             </span>
             <span>{{ currentUser?.nickname || '用户' }}</span>

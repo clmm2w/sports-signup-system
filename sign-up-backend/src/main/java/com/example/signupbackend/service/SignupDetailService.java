@@ -14,7 +14,7 @@ public interface SignupDetailService {
     SignupDetailPageResult findPage(Long eventId, String unitName, Long contestId, String gender,
                                     int page, int size, Long organizerId);
     SignupDetailPageResult findGroupedList(Long eventId, String unitName, Long contestId, String gender,
-                                           Long organizerId);
+                                           int page, int size, boolean includeStats, Long organizerId);
     void createSignupDetail(SignupDetail signupDetail);
     void updateSignupDetail(SignupDetail signupDetail);
     void deleteSignupDetail(Long id);

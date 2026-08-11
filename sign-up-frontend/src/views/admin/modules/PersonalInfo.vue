@@ -4,6 +4,7 @@ import { Badge, Phone, UserRound } from '@lucide/vue'
 import { useAuth } from '../../../composables/useAuth'
 import { useToast } from '../../../composables/useToast'
 import { fileApi } from '../../../utils/api'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { currentUser, updateProfile, changePassword } = useAuth()
 const { showToast } = useToast()
@@ -140,7 +141,7 @@ async function savePassword() {
     <section class="info-card">
       <div class="avatar-panel">
         <button class="admin-avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
-          <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="管理员头像" />
+          <img v-if="currentUser?.avatarUrl" :src="getThumbnailUrl(currentUser.avatarUrl, { width: 320, height: 320 })" alt="管理员头像" decoding="async" />
           <span v-else>管理员</span>
         </button>
         <button class="avatar-action" type="button" @click="openAvatarUpload">

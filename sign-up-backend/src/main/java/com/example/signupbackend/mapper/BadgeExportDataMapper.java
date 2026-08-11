@@ -13,26 +13,34 @@ public interface BadgeExportDataMapper {
     @Select("<script>" +
             "SELECT badge_rows.* FROM (" +
             " SELECT s.id AS signup_id, s.unit_id, u.name AS unit_name, a.id AS person_id," +
-            " a.name, a.photo_url, sd.item, cg.name AS group_name" +
+            " a.name, a.photo_url, sd.item, cg.name AS group_name," +
+            " COALESCE(sp.delegation_no, 1) AS delegation_no," +
+            " EXISTS(SELECT 1 FROM event_delegation_rule edr WHERE edr.event_id = s.event_id) AS delegation_enabled" +
             " FROM signup s" +
             " INNER JOIN unit u ON u.id = s.unit_id" +
             " INNER JOIN signup_detail sd ON sd.signup_id = s.id" +
             " INNER JOIN athlete a ON a.id = sd.athlete_id" +
+            " LEFT JOIN signup_participant sp ON sp.id = sd.participant_id" +
             " LEFT JOIN contest_group cg ON cg.id = sd.contest_group_id" +
             " WHERE s.event_id = #{eventId} AND s.status = 'approved'" +
+            " AND (a.status IS NULL OR a.status = 'active')" +
             " <if test='unitId != null'> AND s.unit_id = #{unitId}</if>" +
             " <if test='signupIds != null and signupIds.size() > 0'> AND s.id IN" +
             " <foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach></if>" +
             " UNION ALL" +
             " SELECT s.id AS signup_id, s.unit_id, u.name AS unit_name, a.id AS person_id," +
-            " a.name, a.photo_url, sd.item, cg.name AS group_name" +
+            " a.name, a.photo_url, sd.item, cg.name AS group_name," +
+            " COALESCE(sp.delegation_no, 1) AS delegation_no," +
+            " EXISTS(SELECT 1 FROM event_delegation_rule edr WHERE edr.event_id = s.event_id) AS delegation_enabled" +
             " FROM signup s" +
             " INNER JOIN unit u ON u.id = s.unit_id" +
             " INNER JOIN signup_detail sd ON sd.signup_id = s.id" +
+            " INNER JOIN signup_participant sp ON sp.id = sd.participant_id" +
             " INNER JOIN signup_participant_member spm ON spm.participant_id = sd.participant_id" +
             " INNER JOIN athlete a ON a.id = spm.athlete_id" +
             " LEFT JOIN contest_group cg ON cg.id = sd.contest_group_id" +
             " WHERE s.event_id = #{eventId} AND s.status = 'approved' AND sd.athlete_id IS NULL" +
+            " AND (a.status IS NULL OR a.status = 'active')" +
             " <if test='unitId != null'> AND s.unit_id = #{unitId}</if>" +
             " <if test='signupIds != null and signupIds.size() > 0'> AND s.id IN" +
             " <foreach collection='signupIds' item='signupId' open='(' separator=',' close=')'>#{signupId}</foreach></if>" +

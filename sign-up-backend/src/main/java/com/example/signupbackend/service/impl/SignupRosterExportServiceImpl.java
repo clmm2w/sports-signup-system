@@ -78,8 +78,12 @@ public class SignupRosterExportServiceImpl implements SignupRosterExportService 
                     + "    导出时间：" + LocalDateTime.now().format(EXPORT_TIME), 10, false);
             addSummaryTable(document, info);
             addStaffSection(document, info);
-            addAthleteSection(document, info);
-            addProjectSection(document, info);
+            if (info.isDelegationEnabled()) {
+                addDelegationSections(document, info);
+            } else {
+                addAthleteSection(document, "运动员名单", safeList(info.getAthletes()));
+                addProjectSection(document, "报名项目明细", safeList(info.getAthletes()));
+            }
             document.write(out);
             return out.toByteArray();
         } catch (IOException e) {
@@ -132,12 +136,31 @@ public class SignupRosterExportServiceImpl implements SignupRosterExportService 
         applyTableGeometry(table, STAFF_WIDTHS);
     }
 
-    private void addAthleteSection(XWPFDocument document, SignupFullInfoVO info) {
-        addHeading(document, "运动员名单");
+    private void addDelegationSections(XWPFDocument document, SignupFullInfoVO info) {
+        Map<Integer, List<SignupFullInfoVO.AthleteInfoVO>> entriesByDelegation = safeList(info.getAthletes()).stream()
+                .collect(Collectors.groupingBy(
+                        item -> item.getDelegationNo() == null ? 1 : item.getDelegationNo(),
+                        java.util.TreeMap::new,
+                        Collectors.toList()
+                ));
+        for (Map.Entry<Integer, List<SignupFullInfoVO.AthleteInfoVO>> entry : entriesByDelegation.entrySet()) {
+            String delegationName = entry.getValue().stream()
+                    .map(SignupFullInfoVO.AthleteInfoVO::getDelegationName)
+                    .filter(name -> name != null && !name.isBlank())
+                    .findFirst()
+                    .orElse(defaultText(info.getUnitName(), "") + delegationShortName(entry.getKey()));
+            addAthleteSection(document, delegationName + "运动员名单", entry.getValue());
+            addProjectSection(document, delegationName + "报名项目明细", entry.getValue());
+        }
+    }
+
+    private void addAthleteSection(XWPFDocument document, String heading,
+                                   List<SignupFullInfoVO.AthleteInfoVO> entries) {
+        addHeading(document, heading);
         XWPFTable table = createTableWithHeader(document, new String[]{
                 "序号", "姓名", "性别", "出生日期", "身份证号", "联系电话", "报名项目"
         });
-        List<AthleteLine> athletes = collectAthletes(info);
+        List<AthleteLine> athletes = collectAthletes(entries);
         if (athletes.isEmpty()) {
             addEmptyRow(table, 7);
             applyTableGeometry(table, ATHLETE_WIDTHS);
@@ -158,12 +181,13 @@ public class SignupRosterExportServiceImpl implements SignupRosterExportService 
         applyTableGeometry(table, ATHLETE_WIDTHS);
     }
 
-    private void addProjectSection(XWPFDocument document, SignupFullInfoVO info) {
-        addHeading(document, "报名项目明细");
+    private void addProjectSection(XWPFDocument document, String heading,
+                                   List<SignupFullInfoVO.AthleteInfoVO> sourceEntries) {
+        addHeading(document, heading);
         XWPFTable table = createTableWithHeader(document, new String[]{
                 "序号", "报名类型", "竞赛项目", "组别", "级别", "参赛人/队伍", "成员", "运动员号码"
         });
-        List<SignupFullInfoVO.AthleteInfoVO> entries = new ArrayList<>(safeList(info.getAthletes()));
+        List<SignupFullInfoVO.AthleteInfoVO> entries = new ArrayList<>(safeList(sourceEntries));
         entries.sort(Comparator
                 .comparing((SignupFullInfoVO.AthleteInfoVO item) -> defaultText(item.getContestName(), ""))
                 .thenComparing(item -> defaultText(item.getGroupName(), ""))
@@ -199,9 +223,9 @@ public class SignupRosterExportServiceImpl implements SignupRosterExportService 
         applyTableGeometry(table, PROJECT_WIDTHS);
     }
 
-    private List<AthleteLine> collectAthletes(SignupFullInfoVO info) {
+    private List<AthleteLine> collectAthletes(List<SignupFullInfoVO.AthleteInfoVO> entries) {
         Map<String, AthleteLine> athletes = new LinkedHashMap<>();
-        for (SignupFullInfoVO.AthleteInfoVO entry : safeList(info.getAthletes())) {
+        for (SignupFullInfoVO.AthleteInfoVO entry : safeList(entries)) {
             String project = buildProjectText(entry);
             List<ParticipantMemberInfo> members = safeList(entry.getMembers());
             if (("team".equals(entry.getSignupType()) || "mixed".equals(entry.getSignupType())) && !members.isEmpty()) {
@@ -395,6 +419,11 @@ public class SignupRosterExportServiceImpl implements SignupRosterExportService 
         if ("team".equals(type)) return "团队";
         if ("mixed".equals(type)) return "混双";
         return "个人";
+    }
+
+    private String delegationShortName(int delegationNo) {
+        String[] names = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
+        return (delegationNo >= 1 && delegationNo <= names.length ? names[delegationNo - 1] : delegationNo) + "队";
     }
 
     private String statusLabel(String status) {

@@ -118,7 +118,7 @@ async function updateProfile(payload) {
     }
     saveUser(currentUser.value)
 
-    return { ok: true, message: '个人信息已更新' }
+    return { ok: true, message: '个人信息已更新', user: updatedUser }
   } catch (error) {
     console.error('更新个人信息失败:', error)
     return { ok: false, message: error.message || '更新个人信息失败' }
@@ -157,14 +157,25 @@ async function updateUnit(payload) {
   }
 }
 
-async function unbindUnit() {
+async function unbindUnit(bindingId = null) {
   if (!currentUser.value) return { ok: false, message: '用户未登录' }
 
   try {
     const bindingRes = await unitBindingApi.getMy()
-    const activeBinding = (bindingRes.data || []).find(item => item.status === 'active')
+    const activeBindings = (bindingRes.data || []).filter(item => item.status === 'active')
+    const activeBinding = bindingId
+      ? activeBindings.find(item => Number(item.id) === Number(bindingId))
+      : activeBindings.find(item => Number(item.unitId) === Number(currentUser.value?.unitId)) || activeBindings[0]
+    if (bindingId && !activeBinding) {
+      return { ok: false, message: '单位绑定不存在或已失效' }
+    }
     if (activeBinding) {
       await unitBindingApi.unbind(activeBinding.id, { reason: '网页端用户解绑' })
+      const refreshed = await refreshCurrentUser()
+      if (refreshed.ok) {
+        return { ok: true, message: '单位绑定已取消', user: refreshed.user }
+      }
+      return { ok: false, message: refreshed.message || '单位状态刷新失败' }
     } else {
       await userApi.update({
         id: currentUser.value.id,

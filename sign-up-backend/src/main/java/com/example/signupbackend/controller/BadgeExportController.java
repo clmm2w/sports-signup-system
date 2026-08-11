@@ -7,6 +7,7 @@ import com.example.signupbackend.entity.BadgeVerifyVO;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.BadgeExportService;
 import com.example.signupbackend.service.BadgeExportTaskService;
+import com.example.signupbackend.service.BadgeTemplateGuideService;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,29 @@ public class BadgeExportController {
 
     @Autowired
     private BadgeExportTaskService badgeExportTaskService;
+
+    @Autowired
+    private BadgeTemplateGuideService badgeTemplateGuideService;
+
+    @GetMapping("/template-kit")
+    public ResponseEntity<byte[]> downloadTemplateKit(
+            @RequestHeader(value = "Authorization", required = false) String token) {
+        try {
+            User currentUser = authUserResolver.resolve(token);
+            if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1
+                    || (!"admin".equals(currentUser.getRole()) && !"organizer".equals(currentUser.getRole()))) {
+                return textResponse(HttpStatus.FORBIDDEN, "无权下载名牌模板设计指引");
+            }
+            String fileName = URLEncoder.encode("名牌模板设计指引.zip", StandardCharsets.UTF_8).replace("+", "%20");
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_TYPE, "application/zip")
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"badge-template-kit.zip\"; filename*=UTF-8''" + fileName)
+                    .body(badgeTemplateGuideService.createKit());
+        } catch (Exception e) {
+            return textResponse(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
+        }
+    }
 
     @PostMapping("/exports")
     public Response<BadgeExportTaskVO> createExport(@RequestHeader(value = "Authorization", required = false) String token,

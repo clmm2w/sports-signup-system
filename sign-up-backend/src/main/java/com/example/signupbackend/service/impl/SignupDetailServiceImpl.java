@@ -14,10 +14,13 @@ import com.example.signupbackend.entity.SignupParticipant;
 import com.example.signupbackend.mapper.AthleteMapper;
 import com.example.signupbackend.mapper.ContestGroupItemMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
+import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.service.SignupDetailService;
 import com.example.signupbackend.service.SignupParticipantService;
+import com.example.signupbackend.service.EventDelegationRuleService;
+import com.example.signupbackend.utils.DelegationNames;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,6 +54,12 @@ public class SignupDetailServiceImpl implements SignupDetailService {
 
     @Autowired
     private SignupParticipantService signupParticipantService;
+
+    @Autowired
+    private EventDelegationRuleService eventDelegationRuleService;
+
+    @Autowired
+    private EventMapper eventMapper;
 
     @Override
     public List<SignupDetail> findBySignupId(Long signupId) {
@@ -119,11 +128,18 @@ public class SignupDetailServiceImpl implements SignupDetailService {
 
     @Override
     public SignupDetailPageResult findGroupedList(Long eventId, String unitName, Long contestId, String gender,
-                                                  Long organizerId) {
+                                                  int page, int size, boolean includeStats, Long organizerId) {
         String normalizedUnitName = normalizeOptionalText(unitName);
         String normalizedGender = normalizeOptionalText(gender);
-        List<SignupDetailVO> items = signupDetailMapper.findGroupedList(
-                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+        page = Math.max(1, page);
+        size = Math.max(1, Math.min(size, 20));
+        int offset = (page - 1) * size;
+        List<Long> contestIds = signupDetailMapper.findGroupedContestIds(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId, offset, size);
+        List<SignupDetailVO> items = contestIds == null || contestIds.isEmpty()
+                ? new ArrayList<>()
+                : signupDetailMapper.findGroupedList(
+                        eventId, normalizedUnitName, contestId, normalizedGender, organizerId, contestIds);
         if (items == null) {
             items = new ArrayList<>();
         }
@@ -135,20 +151,25 @@ public class SignupDetailServiceImpl implements SignupDetailService {
                 .toList();
         decorateRows(items, loadParticipantMemberRows(participantIds));
 
-        SignupDetailStats stats = signupDetailMapper.findStats(
-                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
-        if (stats == null) {
-            stats = new SignupDetailStats();
+        SignupDetailStats stats = null;
+        if (includeStats) {
+            stats = signupDetailMapper.findStats(
+                    eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
+            if (stats == null) {
+                stats = new SignupDetailStats();
+            }
+            stats.setAthleteCount(signupDetailMapper.countDistinctAthletes(
+                    eventId, normalizedUnitName, contestId, normalizedGender, organizerId));
         }
-        stats.setAthleteCount(signupDetailMapper.countDistinctAthletes(
-                eventId, normalizedUnitName, contestId, normalizedGender, organizerId));
+        long total = signupDetailMapper.countGroupedContests(
+                eventId, normalizedUnitName, contestId, normalizedGender, organizerId);
 
         SignupDetailPageResult result = new SignupDetailPageResult();
         result.setItems(items);
-        result.setTotal(items.size());
-        result.setPage(1);
-        result.setSize(items.size());
-        result.setPages(items.isEmpty() ? 0 : 1);
+        result.setTotal(total);
+        result.setPage(page);
+        result.setSize(size);
+        result.setPages(total == 0 ? 0 : (int) ((total + size - 1) / size));
         result.setStats(stats);
         return result;
     }
@@ -157,8 +178,10 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     @Transactional
     public void createSignupDetail(SignupDetail signupDetail) {
         Signup signup = signupMapper.findById(signupDetail.getSignupId());
+        lockSignupEvent(signup);
         ensureParticipant(signupDetail, signup);
         signupDetailMapper.insert(signupDetail);
+        eventDelegationRuleService.validateEffectiveSignups(signup.getEventId());
     }
 
     @Override
@@ -166,10 +189,16 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     public void updateSignupDetail(SignupDetail signupDetail) {
         SignupDetail oldDetail = signupDetailMapper.findById(signupDetail.getId());
         Long oldParticipantId = oldDetail == null ? null : oldDetail.getParticipantId();
+        if (signupDetail.getDelegationNo() == null && oldDetail != null) {
+            signupDetail.setDelegationNo(oldDetail.getDelegationNo());
+        }
 
         Signup newSignup = signupMapper.findById(signupDetail.getSignupId());
+        lockSignupEvent(newSignup);
         ensureParticipant(signupDetail, newSignup);
         signupDetailMapper.update(signupDetail);
+        markForReviewIfApproved(newSignup);
+        eventDelegationRuleService.validateEffectiveSignups(newSignup.getEventId());
 
         if (oldParticipantId != null && !oldParticipantId.equals(signupDetail.getParticipantId())) {
             signupParticipantService.deleteIfUnused(oldParticipantId);
@@ -181,10 +210,14 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     public void deleteSignupDetail(Long id) {
         SignupDetail oldDetail = signupDetailMapper.findById(id);
         Long participantId = oldDetail == null ? null : oldDetail.getParticipantId();
+        Signup signup = oldDetail == null ? null : signupMapper.findById(oldDetail.getSignupId());
+        lockSignupEvent(signup);
 
         signupDetailMapper.delete(id);
 
         signupParticipantService.deleteIfUnused(participantId);
+        markForReviewIfApproved(signup);
+        eventDelegationRuleService.validateEffectiveSignups(signup.getEventId());
     }
 
     @Override
@@ -194,14 +227,39 @@ public class SignupDetailServiceImpl implements SignupDetailService {
             return;
         }
         List<SignupDetail> oldDetails = signupDetailMapper.findByIds(ids);
+        List<Long> signupIds = oldDetails.stream()
+                .map(SignupDetail::getSignupId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        List<Signup> affectedSignups = signupIds.isEmpty()
+                ? List.of()
+                : signupMapper.findByIds(signupIds);
+        List<Long> eventIds = affectedSignups.stream()
+                .map(Signup::getEventId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .sorted()
+                .toList();
+        eventIds.forEach(eventId -> {
+            if (eventMapper.findByIdForUpdate(eventId) == null) {
+                throw new IllegalArgumentException("赛事不存在");
+            }
+        });
         Set<Long> participantIds = oldDetails.stream()
                 .map(SignupDetail::getParticipantId)
                 .filter(id -> id != null)
                 .collect(Collectors.toCollection(HashSet::new));
         signupDetailMapper.deleteBatch(ids);
 
-        for (Long participantId : participantIds) {
-            signupParticipantService.deleteIfUnused(participantId);
+        signupParticipantService.deleteIfUnused(new ArrayList<>(participantIds));
+        affectedSignups.forEach(this::markForReviewIfApproved);
+        eventIds.forEach(eventDelegationRuleService::validateEffectiveSignups);
+    }
+
+    private void markForReviewIfApproved(Signup signup) {
+        if (signup != null && "approved".equals(signup.getStatus())) {
+            signupMapper.updateStatus(signup.getId(), "pending");
         }
     }
 
@@ -230,6 +288,7 @@ public class SignupDetailServiceImpl implements SignupDetailService {
                 signup.getId(),
                 signup.getEventId(),
                 signup.getUnitId(),
+                detail.getDelegationNo() == null ? 1 : detail.getDelegationNo(),
                 signupType,
                 participantName,
                 athleteIds
@@ -245,10 +304,22 @@ public class SignupDetailServiceImpl implements SignupDetailService {
         }
     }
 
+    private void lockSignupEvent(Signup signup) {
+        if (signup == null) {
+            throw new IllegalArgumentException("报名记录不存在");
+        }
+        if (eventMapper.findByIdForUpdate(signup.getEventId()) == null) {
+            throw new IllegalArgumentException("赛事不存在");
+        }
+    }
+
     private Athlete validateIndividualDetail(SignupDetail detail, Signup signup, Long athleteId) {
         Athlete athlete = athleteMapper.findById(athleteId);
         if (athlete == null) {
             throw new IllegalArgumentException("运动员不存在：" + athleteId);
+        }
+        if ("removed".equals(athlete.getStatus())) {
+            throw new IllegalArgumentException("该运动员档案已移出单位，不能继续报名：" + athlete.getName());
         }
         if (!Objects.equals(athlete.getUnitId(), signup.getUnitId())) {
             throw new IllegalArgumentException("不能选择其他单位的运动员：" + athlete.getName());
@@ -331,18 +402,42 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     }
 
     private List<SignupDetail> attachMembers(List<SignupDetail> details) {
-        if (details == null) {
+        if (details == null || details.isEmpty()) {
             return List.of();
         }
+        List<Long> participantIds = details.stream()
+                .map(SignupDetail::getParticipantId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        Map<Long, List<ParticipantMemberInfo>> membersByParticipant =
+                indexMemberRows(loadParticipantMemberRows(participantIds));
         for (SignupDetail detail : details) {
-            attachMembers(detail);
+            attachMembers(detail, membersByParticipant);
         }
         return details;
     }
 
     private SignupDetail attachMembers(SignupDetail detail) {
+        if (detail == null || detail.getParticipantId() == null) {
+            return detail;
+        }
+        Map<Long, List<ParticipantMemberInfo>> membersByParticipant =
+                indexMemberRows(loadParticipantMemberRows(List.of(detail.getParticipantId())));
+        return attachMembers(detail, membersByParticipant);
+    }
+
+    private SignupDetail attachMembers(
+            SignupDetail detail,
+            Map<Long, List<ParticipantMemberInfo>> membersByParticipant
+    ) {
         if (detail != null && detail.getParticipantId() != null) {
-            detail.setMembers(signupParticipantService.findMemberInfos(detail.getParticipantId()));
+            detail.setMembers(membersByParticipant.getOrDefault(
+                    detail.getParticipantId(),
+                    Collections.emptyList()
+            ));
+            detail.setDelegationNo(detail.getDelegationNo() == null ? 1 : detail.getDelegationNo());
+            detail.setDelegationName(DelegationNames.shortName(detail.getDelegationNo()));
             if ((detail.getAthleteNumber() == null || detail.getAthleteNumber().isEmpty()) && detail.getParticipantNumber() != null) {
                 detail.setAthleteNumber(detail.getParticipantNumber());
             }
@@ -429,21 +524,15 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     }
 
     private void decorateRows(List<SignupDetailVO> details, List<ParticipantMemberRow> memberRows) {
-        Map<Long, List<ParticipantMemberInfo>> membersByParticipant = new HashMap<>();
-        if (memberRows != null) {
-            for (ParticipantMemberRow row : memberRows) {
-                if (row.getParticipantId() == null) {
-                    continue;
-                }
-                membersByParticipant.computeIfAbsent(row.getParticipantId(), ignored -> new ArrayList<>()).add(row);
-            }
-        }
+        Map<Long, List<ParticipantMemberInfo>> membersByParticipant = indexMemberRows(memberRows);
 
         for (SignupDetailVO detail : details) {
             List<ParticipantMemberInfo> members = detail.getParticipantId() == null
                     ? List.of()
                     : membersByParticipant.getOrDefault(detail.getParticipantId(), Collections.emptyList());
             detail.setMembers(members);
+            detail.setDelegationNo(detail.getDelegationNo() == null ? 1 : detail.getDelegationNo());
+            detail.setDelegationName(DelegationNames.fullName(detail.getUnitName(), detail.getDelegationNo()));
             if (detail.getAthleteName() == null || detail.getAthleteName().isBlank()) {
                 detail.setAthleteName(firstNonBlank(detail.getParticipantName(), getMemberNames(members)));
             }
@@ -453,5 +542,18 @@ public class SignupDetailServiceImpl implements SignupDetailService {
             detail.setLevelRange(calculateLevelRange(
                     detail.getItem(), detail.getAthleteGender(), detail.getMaleItems(), detail.getFemaleItems()));
         }
+    }
+
+    private Map<Long, List<ParticipantMemberInfo>> indexMemberRows(List<ParticipantMemberRow> memberRows) {
+        Map<Long, List<ParticipantMemberInfo>> membersByParticipant = new HashMap<>();
+        if (memberRows != null) {
+            for (ParticipantMemberRow row : memberRows) {
+                if (row.getParticipantId() == null) {
+                    continue;
+                }
+                membersByParticipant.computeIfAbsent(row.getParticipantId(), ignored -> new ArrayList<>()).add(row);
+            }
+        }
+        return membersByParticipant;
     }
 }

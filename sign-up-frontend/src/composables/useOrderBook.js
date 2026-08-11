@@ -1,6 +1,17 @@
 import { eventApi } from '../utils/api'
+import { useDownloadProgress } from './useDownloadProgress'
 
 export function useOrderBook() {
+  const {
+    active: orderBookExporting,
+    percent: orderBookExportProgress,
+    label: orderBookExportProgressLabel,
+    start: startOrderBookProgress,
+    onDownloadProgress: updateOrderBookProgress,
+    finish: finishOrderBookProgress,
+    fail: failOrderBookProgress,
+  } = useDownloadProgress('正在生成')
+
   function normalizeEventId(eventId) {
     return typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
   }
@@ -36,7 +47,8 @@ export function useOrderBook() {
     document.body.appendChild(link)
     link.click()
     link.remove()
-    window.URL.revokeObjectURL(url)
+    // Give Safari/Edge enough time to hand the Blob URL off to the download manager.
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 60000)
   }
 
   async function getBlobErrorMessage(error) {
@@ -83,19 +95,24 @@ export function useOrderBook() {
       showToast('请选择有效的导出格式', 'error')
       return
     }
+    if (orderBookExporting.value) return
 
+    startOrderBookProgress()
     try {
       const id = normalizeEventId(eventId)
-      const response = await eventApi.exportGeneratedOrderBook(id, normalizedFormat)
+      const response = await eventApi.exportGeneratedOrderBook(id, normalizedFormat, updateOrderBookProgress)
       const errorMessage = await getDownloadErrorMessage(response)
       if (errorMessage) {
+        failOrderBookProgress()
         showToast(errorMessage, 'error')
         return
       }
       const fileName = parseFileName(response, `秩序册.${normalizedFormat === 'pdf' ? 'pdf' : 'docx'}`)
       downloadBlob(response, fileName)
+      finishOrderBookProgress()
       showToast('导出成功', 'success')
     } catch (error) {
+      failOrderBookProgress()
       console.error('导出秩序册失败:', error)
       const message = await getBlobErrorMessage(error)
       const status = error.response?.status || error.original?.response?.status
@@ -147,9 +164,11 @@ export function useOrderBook() {
   }
 
   async function exportOrderBook(eventId, showToast) {
+    if (orderBookExporting.value) return
+    startOrderBookProgress()
     try {
       const id = normalizeEventId(eventId)
-      const response = await eventApi.downloadOrderBook(id)
+      const response = await eventApi.downloadOrderBook(id, updateOrderBookProgress)
 
       // 获取文件名，从响应头中解析
       const fileName = parseFileName(response, '秩序册')
@@ -157,8 +176,10 @@ export function useOrderBook() {
       // 下载文件
       downloadBlob(response, fileName)
 
+      finishOrderBookProgress()
       showToast('导出成功', 'success')
     } catch (error) {
+      failOrderBookProgress()
       console.error('导出秩序册失败:', error)
       if (error.response?.status === 404) {
         showToast('该赛事尚未导入秩序册，请先导入', 'warning')
@@ -194,6 +215,9 @@ export function useOrderBook() {
 
   return {
     exportGeneratedOrderBook,
+    orderBookExporting,
+    orderBookExportProgress,
+    orderBookExportProgressLabel,
     importOrderBook,
     exportOrderBook,
     deleteOrderBook

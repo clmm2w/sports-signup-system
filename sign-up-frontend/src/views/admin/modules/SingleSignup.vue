@@ -16,6 +16,10 @@ const eventList = ref([])
 const athleteList = ref([])
 const contestList = ref([])
 const contestGroupList = ref([])
+const singleSignupPage = ref(1)
+const singleSignupPageSize = ref(5)
+const singleSignupTotal = ref(0)
+const singleSignupTotalPages = ref(1)
 
 const singleSignupFilter = reactive({
   eventId: '',
@@ -54,7 +58,6 @@ const singleSignupForm = reactive({
 onMounted(async () => {
   await Promise.all([
     loadEvents(),
-    loadAthletes(),
     loadContests(),
     loadContestGroups()
   ])
@@ -73,9 +76,13 @@ async function loadEvents() {
   }
 }
 
-async function loadAthletes() {
+async function loadAthletes(unitId) {
+  if (!unitId) {
+    athleteList.value = []
+    return
+  }
   try {
-    const res = await athleteApi.getList()
+    const res = await athleteApi.getList({ unitId })
     athleteList.value = res.data || []
   } catch (error) {
     console.error('加载运动员列表失败:', error)
@@ -100,7 +107,7 @@ async function loadContests() {
   }
 }
 
-async function loadSingleSignupsFromBackend() {
+async function loadSingleSignupsFromBackend(includeStats = true) {
   if (!singleSignupFilter.eventId) {
     resetPageData()
     loadError.value = ''
@@ -114,7 +121,10 @@ async function loadSingleSignupsFromBackend() {
       eventId: Number(singleSignupFilter.eventId),
       unitName: singleSignupFilter.unitName.trim() || undefined,
       contestId: singleSignupFilter.contestId ? Number(singleSignupFilter.contestId) : undefined,
-      gender: singleSignupFilter.gender || undefined
+      gender: singleSignupFilter.gender || undefined,
+      page: singleSignupPage.value,
+      size: singleSignupPageSize.value,
+      includeStats,
     })
     const pageResult = res.data || {}
     singleSignups.value = (pageResult.items || []).map(signup => ({
@@ -124,6 +134,9 @@ async function loadSingleSignupsFromBackend() {
         eventName: signup.eventName || '未知赛事',
         unitId: signup.unitId,
         unit: signup.unitName || '未知单位',
+        delegationEnabled: Boolean(signup.delegationEnabled),
+        delegationNo: signup.delegationNo || 1,
+        delegationName: signup.delegationName || '',
         athleteId: signup.athleteId,
         signupType: signup.signupType || 'individual',
         participantName: signup.participantName || '',
@@ -141,12 +154,20 @@ async function loadSingleSignupsFromBackend() {
         status: signup.status || 'approved',
         createdAt: signup.createdAt ? new Date(signup.createdAt).toLocaleString('zh-CN') : ''
       }))
-    Object.assign(singleSignupStats, {
-      unitCount: Number(pageResult.stats?.unitCount) || 0,
-      athleteCount: Number(pageResult.stats?.athleteCount) || 0,
-      individualCount: Number(pageResult.stats?.individualCount) || 0,
-      teamMixedCount: Number(pageResult.stats?.teamMixedCount) || 0
-    })
+    if (pageResult.stats) {
+      Object.assign(singleSignupStats, {
+        unitCount: Number(pageResult.stats.unitCount) || 0,
+        athleteCount: Number(pageResult.stats.athleteCount) || 0,
+        individualCount: Number(pageResult.stats.individualCount) || 0,
+        teamMixedCount: Number(pageResult.stats.teamMixedCount) || 0
+      })
+    }
+    singleSignupTotal.value = Number(pageResult.total || 0)
+    singleSignupTotalPages.value = Math.max(1, Number(pageResult.pages || 1))
+    if (singleSignupPage.value > singleSignupTotalPages.value) {
+      singleSignupPage.value = singleSignupTotalPages.value
+      return await loadSingleSignupsFromBackend()
+    }
   } catch (error) {
     console.error('加载参赛报名列表失败:', error)
     loadError.value = error.message || '加载参赛数据失败'
@@ -158,6 +179,8 @@ async function loadSingleSignupsFromBackend() {
 
 function resetPageData() {
   singleSignups.value = []
+  singleSignupTotal.value = 0
+  singleSignupTotalPages.value = 1
   Object.assign(singleSignupStats, {
     unitCount: 0,
     athleteCount: 0,
@@ -204,6 +227,7 @@ async function querySingleSignups() {
     showToast('请先选择赛事', 'warning')
     return
   }
+  singleSignupPage.value = 1
   checkedSingleSignupIds.value = []
   await loadSingleSignupsFromBackend()
 }
@@ -221,12 +245,14 @@ async function resetSingleSignups() {
   singleSignupFilter.unitName = ''
   singleSignupFilter.contestId = ''
   singleSignupFilter.gender = ''
+  singleSignupPage.value = 1
   checkedSingleSignupIds.value = []
   await loadSingleSignupsFromBackend()
 }
 
 function onFilterEventChange() {
   singleSignupFilter.contestId = ''
+  singleSignupPage.value = 1
   checkedSingleSignupIds.value = []
   loadError.value = ''
   resetPageData()
@@ -311,10 +337,6 @@ function onAthleteChange() {
   }
 }
 
-function exportSingleSignupInfo() {
-  showToast('导出信息功能已触发', 'success')
-}
-
 async function deleteSingleSignups() {
   if (!checkedSingleSignupIds.value.length) {
     showToast('请先勾选数据', 'error')
@@ -336,7 +358,7 @@ async function deleteSingleSignups() {
   }
 }
 
-function editSingleSignup(item) {
+async function editSingleSignup(item) {
   if (item.signupType !== 'individual') {
     showToast('团队和混双报名请在赛事报名流程中编辑', 'warning')
     return
@@ -364,7 +386,15 @@ function editSingleSignup(item) {
   
   singleSignupForm.levelName = item.levelName
   singleSignupForm.item = item.item
+  await loadAthletes(item.unitId)
   showSingleSignupModal.value = true
+}
+
+async function toSingleSignupPage(page) {
+  if (page < 1 || page > singleSignupTotalPages.value) return
+  singleSignupPage.value = page
+  checkedSingleSignupIds.value = []
+  await loadSingleSignupsFromBackend(false)
 }
 
 function closeSingleSignupModal() {
@@ -390,35 +420,20 @@ async function submitSingleSignupForm() {
     }
 
     if (singleSignupModalMode.value === 'add') {
-      let signup = null
-      const existingSignups = await signupApi.getByUnitId(athlete.unitId)
-      signup = existingSignups.data?.find(s => s.eventId === event.id)
-
-      if (!signup) {
-        const newSignup = {
-          eventId: event.id,
-          unitId: athlete.unitId,
-          userId: 1,
-          status: 'pending'
-        }
-        const createResult = await signupApi.create(newSignup)
-        const newSignupId = createResult.data?.id
-        if (!newSignupId) {
-          showToast('创建报名记录失败', 'error')
-          loading.value = false
-          return
-        }
-        signup = { id: newSignupId }
-      }
-
-      const detailData = {
-        signupId: signup.id,
-        athleteId: athlete.id,
-        contestGroupId: contestGroup.id,
-        item: singleSignupForm.levelName || singleSignupForm.item || contestGroup.name
-      }
-
-      await signupDetailApi.create(detailData)
+      await signupApi.saveFull({
+        eventId: event.id,
+        unitId: athlete.unitId,
+        coachIds: [],
+        appendExisting: true,
+        items: [{
+          delegationNo: 1,
+          signupType: 'individual',
+          participantName: athlete.name,
+          athleteIds: [athlete.id],
+          contestGroupId: contestGroup.id,
+          item: singleSignupForm.levelName || singleSignupForm.item || contestGroup.name
+        }]
+      })
       showToast('添加成功', 'success')
     } else {
       const detailData = {
@@ -496,7 +511,6 @@ async function submitSingleSignupForm() {
     <section class="table-shell">
       <div class="table-head-actions split single-signup-actions">
         <button class="btn btn-primary" type="button" @click="addSingleSignup" disabled>添加</button>
-        <button class="btn btn-green" type="button" @click="exportSingleSignupInfo" disabled>导出信息</button>
         <button class="btn btn-danger" type="button" @click="deleteSingleSignups">删除</button>
       </div>
 
@@ -509,6 +523,18 @@ async function submitSingleSignupForm() {
         @toggle-one="toggleCheckOneSingleSignup"
         @edit="editSingleSignup"
       />
+
+      <div class="pager">
+        <div class="pager-left">
+          <span>共 {{ singleSignupTotal }} 个比赛项目</span>
+        </div>
+        <div class="pager-right">
+          <button type="button" class="pager-btn" @click="toSingleSignupPage(singleSignupPage - 1)">‹</button>
+          <span class="page-no">{{ singleSignupPage }}</span>
+          <button type="button" class="pager-btn" @click="toSingleSignupPage(singleSignupPage + 1)">›</button>
+          <span>/ {{ singleSignupTotalPages }}</span>
+        </div>
+      </div>
 
     </section>
 

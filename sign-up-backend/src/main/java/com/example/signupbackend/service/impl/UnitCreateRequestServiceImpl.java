@@ -9,6 +9,7 @@ import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.UserMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.UnitCreateRequestService;
+import com.example.signupbackend.utils.UnitNames;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -37,7 +38,7 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
         if (request == null || request.getName() == null || request.getName().isBlank()) {
             throw new IllegalArgumentException("请填写单位名称");
         }
-        request.setName(request.getName().trim());
+        request.setName(UnitNames.normalize(request.getName()));
         if (unitMapper.findByName(request.getName()) != null) {
             throw new IllegalArgumentException("该单位已存在，请直接申请加入");
         }
@@ -51,7 +52,7 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
         request.setStatus("approved");
         requestMapper.insert(request);
         Unit unit = new Unit();
-        unit.setName(request.getName());
+        unit.setName(UnitNames.normalize(request.getName()));
         unit.setType(request.getType());
         unit.setContactPerson(request.getContactPerson());
         unit.setContactPhone(request.getContactPhone());
@@ -110,7 +111,7 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
             throw new IllegalArgumentException("该单位已存在，不能重复创建");
         }
         Unit unit = new Unit();
-        unit.setName(request.getName());
+        unit.setName(UnitNames.normalize(request.getName()));
         unit.setType(request.getType());
         unit.setContactPerson(request.getContactPerson());
         unit.setContactPhone(request.getContactPhone());

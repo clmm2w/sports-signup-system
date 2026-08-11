@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import java.time.LocalDate;
@@ -144,6 +145,12 @@ public class UserController {
                     return Response.error(400, "负责人姓名不能为空");
                 case "PHONE_EMPTY":
                     return Response.error(400, "手机号不能为空");
+                case "PHONE_INVALID":
+                    return Response.error(400, "请输入正确的手机号格式");
+                case "SMS_CODE_REQUIRED":
+                    return Response.error(400, "请输入短信验证码");
+                case "SMS_CODE_INVALID":
+                    return Response.error(400, "验证码错误或已过期");
                 case "PASSWORD_TOO_SHORT":
                     return Response.error(400, "密码长度不能少于6位");
                 case "UNIT_NAME_EMPTY":
@@ -167,6 +174,24 @@ public class UserController {
         data.put("unitCreateRequest", result.get("unitCreateRequest"));
         data.put("status", "approved");
         return Response.success(data);
+    }
+
+    @PostMapping("/sms/send-code")
+    public Response<?> sendSmsCode(@RequestBody Map<String, String> request,
+                                   HttpServletRequest httpRequest) {
+        String phone = request == null ? null : request.get("phone");
+        String purpose = request == null ? null : request.get("purpose");
+        userService.sendSmsCode(phone, purpose, httpRequest.getRemoteAddr());
+        return Response.success();
+    }
+
+    @PostMapping("/reset-password-by-sms")
+    public Response<?> resetPasswordBySms(@RequestBody Map<String, String> request) {
+        String phone = request == null ? null : request.get("phone");
+        String smsCode = request == null ? null : request.get("smsCode");
+        String newPassword = request == null ? null : request.get("newPassword");
+        userService.resetPasswordBySms(phone, smsCode, newPassword);
+        return Response.success("密码重置成功");
     }
 
     @PutMapping("/profile")
@@ -197,10 +222,14 @@ public class UserController {
             @RequestParam(required = false) String role,
             @RequestParam(required = false) Long unitId,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String username,
+            @RequestParam(required = false) String nickname,
+            @RequestParam(required = false) String phone,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
         requireAdmin(token);
-        Map<String, Object> result = userService.findByConditionsWithPage(role, unitId, keyword, page, size);
+        Map<String, Object> result = userService.findByConditionsWithPage(
+                role, unitId, keyword, username, nickname, phone, page, size);
         return Response.success(result);
     }
 

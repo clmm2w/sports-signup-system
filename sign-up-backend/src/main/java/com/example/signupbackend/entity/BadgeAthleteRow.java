@@ -7,6 +7,8 @@ public class BadgeAthleteRow {
     private Long signupId;
     private Long unitId;
     private String unitName;
+    private Integer delegationNo;
+    private Boolean delegationEnabled;
     private Long personId;
     private String name;
     private String photoUrl;

@@ -4,6 +4,7 @@ import com.example.signupbackend.entity.Athlete;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.entity.UserUnitBinding;
 import com.example.signupbackend.mapper.AthleteMapper;
+import com.example.signupbackend.mapper.SignupParticipantMapper;
 import com.example.signupbackend.mapper.UserMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.impl.AthleteServiceImpl;
@@ -32,6 +33,8 @@ class AthleteServiceImplTest {
     @Mock
     private AthleteMapper athleteMapper;
     @Mock
+    private SignupParticipantMapper signupParticipantMapper;
+    @Mock
     private UserMapper userMapper;
     @Mock
     private UserUnitBindingMapper bindingMapper;
@@ -41,11 +44,6 @@ class AthleteServiceImplTest {
     @Test
     void batchCreateAcceptsMainlandIdCardAndDerivesBirthdate() {
         Athlete athlete = athlete("小明", "11010519491231002X");
-        doAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(100L);
-            return null;
-        }).when(userMapper).insert(any(User.class));
 
         athleteService.batchCreate(List.of(athlete));
 
@@ -55,6 +53,25 @@ class AthleteServiceImplTest {
         assertEquals("11010519491231002X", saved.getIdCard());
         assertEquals("女", saved.getGender());
         assertEquals(LocalDate.of(1949, 12, 31), saved.getBirthdate());
+    }
+
+    @Test
+    void batchCreateInSecondUnitCreatesOnlyAthleteArchive() {
+        String idCard = "11010519491231002X";
+        Athlete athlete = athlete("第二单位姓名", idCard);
+        athlete.setUnitId(2L);
+        athlete.setPhone("13900000002");
+        doAnswer(invocation -> {
+            Athlete saved = invocation.getArgument(0);
+            saved.setId(20L);
+            return null;
+        }).when(athleteMapper).insert(any(Athlete.class));
+
+        athleteService.batchCreate(List.of(athlete));
+
+        verify(userMapper, never()).insert(any(User.class));
+        verify(userMapper, never()).findByIdCard(idCard);
+        verify(bindingMapper, never()).insert(any(UserUnitBinding.class));
     }
 
     @Test
@@ -106,11 +123,6 @@ class AthleteServiceImplTest {
             saved.setId(10L);
             return null;
         }).when(athleteMapper).insert(any(Athlete.class));
-        doAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(100L);
-            return null;
-        }).when(userMapper).insert(any(User.class));
         when(athleteMapper.findById(10L)).thenReturn(athlete);
 
         assertDoesNotThrow(() -> athleteService.createAthlete(athlete));
@@ -131,11 +143,6 @@ class AthleteServiceImplTest {
             saved.setId(10L);
             return null;
         }).when(athleteMapper).insert(any(Athlete.class));
-        doAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(100L);
-            return null;
-        }).when(userMapper).insert(any(User.class));
         when(athleteMapper.findById(10L)).thenReturn(athlete);
 
         assertDoesNotThrow(() -> athleteService.createAthlete(athlete));
@@ -147,7 +154,7 @@ class AthleteServiceImplTest {
     }
 
     @Test
-    void createAthleteAcceptsAustralianPassportAndCreatesMatchingAccount() {
+    void createAthleteAcceptsAustralianPassportWithoutCreatingAccount() {
         Athlete athlete = athlete("Alice", "p 1234567");
         athlete.setIdentityType(IdentityDocumentUtils.PASSPORT);
         athlete.setIssuingCountry("au");
@@ -158,26 +165,18 @@ class AthleteServiceImplTest {
             saved.setId(10L);
             return null;
         }).when(athleteMapper).insert(any(Athlete.class));
-        doAnswer(invocation -> {
-            User user = invocation.getArgument(0);
-            user.setId(100L);
-            return null;
-        }).when(userMapper).insert(any(User.class));
         when(athleteMapper.findById(10L)).thenReturn(athlete);
 
         athleteService.createAthlete(athlete);
 
         assertEquals("P1234567", athlete.getIdCard());
         assertEquals("AU", athlete.getIssuingCountry());
-        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
-        verify(userMapper).insert(userCaptor.capture());
-        assertEquals("P1234567", userCaptor.getValue().getUsername());
-        assertEquals(IdentityDocumentUtils.PASSPORT, userCaptor.getValue().getIdentityType());
-        assertEquals("AU", userCaptor.getValue().getIssuingCountry());
+        verify(userMapper, never()).insert(any(User.class));
+        verify(bindingMapper, never()).insert(any(UserUnitBinding.class));
     }
 
     @Test
-    void createAthleteRejectsDuplicatePassportNumberAcrossCountries() {
+    void createAthleteRejectsDuplicatePassportNumberInsideSameUnit() {
         Athlete existing = athlete("Existing", "P1234567");
         existing.setIdentityType(IdentityDocumentUtils.PASSPORT);
         existing.setIssuingCountry("NZ");
@@ -186,13 +185,34 @@ class AthleteServiceImplTest {
         athlete.setIssuingCountry("AU");
         athlete.setGender("女");
         athlete.setBirthdate(LocalDate.of(2012, 3, 4));
-        when(athleteMapper.findByIdCard("P1234567")).thenReturn(existing);
+        when(athleteMapper.findByUnitIdAndIdCard(1L, "P1234567")).thenReturn(existing);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> athleteService.createAthlete(athlete));
 
-        assertEquals("证件号已存在：P1234567", error.getMessage());
+        assertEquals("该运动员已存在于当前单位：P1234567", error.getMessage());
         verify(athleteMapper, never()).insert(any(Athlete.class));
+    }
+
+    @Test
+    void createAthleteInSecondUnitDoesNotBindExistingAccount() {
+        String idCard = "11010519491231002X";
+        Athlete athlete = athlete("第二单位姓名", idCard);
+        athlete.setUnitId(2L);
+        athlete.setPhone("13900000002");
+
+        doAnswer(invocation -> {
+            Athlete saved = invocation.getArgument(0);
+            saved.setId(20L);
+            return null;
+        }).when(athleteMapper).insert(any(Athlete.class));
+        when(athleteMapper.findById(20L)).thenReturn(athlete);
+
+        athleteService.createAthlete(athlete);
+
+        verify(userMapper, never()).insert(any(User.class));
+        verify(userMapper, never()).findByIdCard(idCard);
+        verify(bindingMapper, never()).insert(any(UserUnitBinding.class));
     }
 
     @Test
@@ -211,7 +231,7 @@ class AthleteServiceImplTest {
     }
 
     @Test
-    void updateAthleteDerivesMainlandGenderAndSyncsLinkedAccount() {
+    void updateAthleteDerivesMainlandGenderWithoutOverwritingAccount() {
         String idCard = "11010519491231002X";
         Athlete existing = athlete("旧姓名", idCard);
         existing.setId(10L);
@@ -227,25 +247,43 @@ class AthleteServiceImplTest {
         payload.setBirthdate(LocalDate.of(1949, 12, 31));
 
         User user = linkedUser(100L, idCard, 1L);
-        UserUnitBinding binding = binding(200L, user.getId(), payload.getId(), 1L);
         when(athleteMapper.findById(10L)).thenReturn(existing, payload);
-        when(athleteMapper.findByIdCard(idCard)).thenReturn(existing);
         when(athleteMapper.update(payload)).thenReturn(1);
-        when(bindingMapper.findActiveByAthleteId(10L)).thenReturn(binding);
-        when(userMapper.findById(100L)).thenReturn(user);
-        when(userMapper.findByIdCard(idCard)).thenReturn(user);
 
         Athlete updated = athleteService.updateAthlete(payload);
 
         assertEquals("女", updated.getGender());
         assertEquals("女", user.getGender());
-        assertEquals("新姓名", user.getRealName());
-        assertEquals("13900000001", user.getPhone());
-        verify(userMapper).updateProfile(user);
+        assertEquals("旧姓名", user.getRealName());
+        verify(signupParticipantMapper).updateIndividualNamesByAthleteId(10L, "新姓名");
+        verify(userMapper, never()).updateProfile(any(User.class));
     }
 
     @Test
-    void updateAthleteKeepsLinkedLoginAndUnitBindingConsistent() {
+    void updateAthleteDoesNotRewriteParticipantNamesWhenNameIsUnchanged() {
+        String idCard = "11010519491231002X";
+        Athlete existing = athlete("姓名未变", idCard);
+        existing.setId(11L);
+        existing.setUnitId(1L);
+        existing.setGender("女");
+        existing.setBirthdate(LocalDate.of(1949, 12, 31));
+
+        Athlete payload = athlete("姓名未变", idCard);
+        payload.setId(11L);
+        payload.setUnitId(1L);
+        payload.setGender("女");
+        payload.setBirthdate(LocalDate.of(1949, 12, 31));
+
+        when(athleteMapper.findById(11L)).thenReturn(existing, payload);
+        when(athleteMapper.update(payload)).thenReturn(1);
+
+        athleteService.updateAthlete(payload);
+
+        verify(signupParticipantMapper, never()).updateIndividualNamesByAthleteId(any(), any());
+    }
+
+    @Test
+    void updateAthleteRejectsChangingIdentityOrUnit() {
         String oldIdCard = "11010519491231002X";
         String newIdCard = "110105194912310011";
         Athlete existing = athlete("旧姓名", oldIdCard);
@@ -261,21 +299,80 @@ class AthleteServiceImplTest {
         payload.setGender("女");
         payload.setBirthdate(LocalDate.of(1949, 12, 31));
 
-        User user = linkedUser(100L, oldIdCard, 1L);
-        UserUnitBinding binding = binding(200L, user.getId(), payload.getId(), 1L);
-        when(athleteMapper.findById(10L)).thenReturn(existing, payload);
-        when(athleteMapper.update(payload)).thenReturn(1);
-        when(bindingMapper.findActiveByAthleteId(10L)).thenReturn(binding);
-        when(userMapper.findById(100L)).thenReturn(user);
+        when(athleteMapper.findById(10L)).thenReturn(existing);
 
-        athleteService.updateAthlete(payload);
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> athleteService.updateAthlete(payload));
 
-        assertEquals(newIdCard, user.getUsername());
-        assertEquals(newIdCard, user.getIdCard());
-        assertEquals("男", user.getGender());
-        assertEquals(2L, user.getUnitId());
-        verify(userMapper).updateProfile(user);
-        verify(bindingMapper).updateUnitId(200L, 2L);
+        assertEquals("不能将运动员档案移动到其他单位", error.getMessage());
+        verify(athleteMapper, never()).update(any(Athlete.class));
+    }
+
+    @Test
+    void deleteAthleteWithHistoryMarksArchiveRemovedInsteadOfDeletingIt() {
+        Athlete athlete = athlete("有历史运动员", "11010519491231002X");
+        athlete.setId(30L);
+        athlete.setStatus("active");
+        when(athleteMapper.findById(30L)).thenReturn(athlete);
+        when(athleteMapper.countRetentionReferences(30L)).thenReturn(1);
+
+        athleteService.deleteAthlete(30L);
+
+        verify(bindingMapper).unbindActiveByAthleteId(30L, "单位移出运动员档案");
+        verify(athleteMapper).markRemoved(30L, "单位移出运动员档案");
+        verify(athleteMapper, never()).delete(30L);
+    }
+
+    @Test
+    void deleteAthleteWithoutAnyReferencePhysicallyDeletesMistakenArchive() {
+        Athlete athlete = athlete("误录运动员", "11010519491231002X");
+        athlete.setId(31L);
+        athlete.setStatus("active");
+        when(athleteMapper.findById(31L)).thenReturn(athlete);
+        when(athleteMapper.countRetentionReferences(31L)).thenReturn(0);
+
+        athleteService.deleteAthlete(31L);
+
+        verify(athleteMapper).delete(31L);
+        verify(athleteMapper, never()).markRemoved(any(), any());
+    }
+
+    @Test
+    void creatingPreviouslyRemovedArchiveReactivatesItWithoutCreatingAccount() {
+        String idCard = "11010519491231002X";
+        Athlete removed = athlete("旧档案", idCard);
+        removed.setId(32L);
+        removed.setStatus("removed");
+        removed.setIdentityType(IdentityDocumentUtils.MAINLAND_ID_CARD);
+        removed.setIssuingCountry("CN");
+        Athlete incoming = athlete("旧档案", idCard);
+        when(athleteMapper.findByUnitIdAndIdCard(1L, idCard)).thenReturn(removed);
+        when(athleteMapper.findById(32L)).thenReturn(removed);
+
+        athleteService.createAthlete(incoming);
+
+        verify(athleteMapper).reactivate(32L);
+        verify(athleteMapper, never()).insert(any(Athlete.class));
+        verify(userMapper, never()).insert(any(User.class));
+    }
+
+    @Test
+    void creatingPreviouslyRemovedArchiveWithDifferentNameRequiresManualVerification() {
+        String idCard = "11010519491231002X";
+        Athlete removed = athlete("旧档案", idCard);
+        removed.setId(33L);
+        removed.setStatus("removed");
+        removed.setIdentityType(IdentityDocumentUtils.MAINLAND_ID_CARD);
+        removed.setIssuingCountry("CN");
+        Athlete incoming = athlete("新姓名", idCard);
+        when(athleteMapper.findByUnitIdAndIdCard(1L, idCard)).thenReturn(removed);
+
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                () -> athleteService.createAthlete(incoming));
+
+        assertEquals("该证件号存在姓名不一致的已移出档案，请先人工核验，不会自动恢复", error.getMessage());
+        verify(athleteMapper, never()).reactivate(33L);
+        verify(athleteMapper, never()).insert(any(Athlete.class));
     }
 
     private Athlete athlete(String name, String idCard) {

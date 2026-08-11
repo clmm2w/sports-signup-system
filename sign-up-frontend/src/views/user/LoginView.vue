@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, BadgeCheck, Building2, CalendarCheck2, ShieldCheck } from '@lucide/vue'
 import { useAuth } from '../../composables/useAuth'
@@ -36,6 +36,7 @@ const loginForm = ref({
 const registerForm = ref({
   realName: '',
   phone: '',
+  smsCode: '',
   password: '',
   confirmPassword: '',
   unitName: '',
@@ -46,12 +47,84 @@ const registerForm = ref({
   contactPhone: '',
 })
 
+const resetForm = ref({
+  phone: '',
+  smsCode: '',
+  newPassword: '',
+  confirmPassword: '',
+})
+
+const registerCountdown = ref(0)
+const resetCountdown = ref(0)
+let registerCountdownTimer = null
+let resetCountdownTimer = null
+
 const roleLabel = computed(() => roleOptions.find((item) => item.id === role.value)?.label || '用户')
 
 function switchAuthMode(mode) {
   authMode.value = mode
   errorText.value = ''
   successText.value = ''
+}
+
+function getCountdown(purpose) {
+  return purpose === 'register' ? registerCountdown.value : resetCountdown.value
+}
+
+function setCountdown(purpose, value) {
+  if (purpose === 'register') {
+    registerCountdown.value = value
+  } else {
+    resetCountdown.value = value
+  }
+}
+
+function clearCountdownTimer(purpose) {
+  const timer = purpose === 'register' ? registerCountdownTimer : resetCountdownTimer
+  if (timer) {
+    window.clearInterval(timer)
+  }
+  if (purpose === 'register') {
+    registerCountdownTimer = null
+  } else {
+    resetCountdownTimer = null
+  }
+}
+
+function startCountdown(purpose) {
+  clearCountdownTimer(purpose)
+  setCountdown(purpose, 60)
+  const timer = window.setInterval(() => {
+    const nextValue = getCountdown(purpose) - 1
+    setCountdown(purpose, Math.max(0, nextValue))
+    if (nextValue <= 0) {
+      clearCountdownTimer(purpose)
+    }
+  }, 1000)
+  if (purpose === 'register') {
+    registerCountdownTimer = timer
+  } else {
+    resetCountdownTimer = timer
+  }
+}
+
+async function requestSmsCode(purpose, rawPhone) {
+  errorText.value = ''
+  successText.value = ''
+  const phone = rawPhone.trim()
+  if (!/^1[3-9]\d{9}$/.test(phone)) {
+    errorText.value = '请输入正确的手机号格式'
+    return
+  }
+  if (getCountdown(purpose) > 0) return
+
+  startCountdown(purpose)
+  try {
+    await userApi.sendSmsCode({ phone, purpose })
+    successText.value = '验证码已发送，请注意查收短信'
+  } catch (error) {
+    errorText.value = error.message || '验证码发送失败，请稍后重试'
+  }
 }
 
 function switchRole(nextRole) {
@@ -98,6 +171,7 @@ async function handleRegister() {
   const {
     realName,
     phone,
+    smsCode,
     password,
     confirmPassword,
     unitName,
@@ -120,6 +194,11 @@ async function handleRegister() {
   
   if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
     errorText.value = '请输入正确的手机号格式'
+    return
+  }
+
+  if (!/^\d{6}$/.test(smsCode.trim())) {
+    errorText.value = '请输入6位短信验证码'
     return
   }
 
@@ -170,6 +249,7 @@ async function handleRegister() {
     await userApi.registerUnitApplicant({
       realName: realName.trim(),
       phone: phone.trim(),
+      smsCode: smsCode.trim(),
       password,
       unitName: unitName.trim(),
       unitType: unitType.trim(),
@@ -188,18 +268,62 @@ async function handleRegister() {
   }
 }
 
+async function handleResetPassword() {
+  errorText.value = ''
+  successText.value = ''
+  const { phone, smsCode, newPassword, confirmPassword } = resetForm.value
+
+  if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
+    errorText.value = '请输入正确的手机号格式'
+    return
+  }
+  if (!/^\d{6}$/.test(smsCode.trim())) {
+    errorText.value = '请输入6位短信验证码'
+    return
+  }
+  if (!newPassword) {
+    errorText.value = '请输入新密码'
+    return
+  }
+  if (newPassword.length < 6) {
+    errorText.value = '密码长度不能少于6位'
+    return
+  }
+  if (newPassword !== confirmPassword) {
+    errorText.value = '两次输入的密码不一致'
+    return
+  }
+
+  try {
+    await userApi.resetPasswordBySms({
+      phone: phone.trim(),
+      smsCode: smsCode.trim(),
+      newPassword,
+    })
+    loginForm.value.account = phone.trim()
+    loginForm.value.password = ''
+    authMode.value = 'login'
+    successText.value = '密码重置成功，请使用新密码登录'
+  } catch (error) {
+    errorText.value = error.message || '密码重置失败，请稍后重试'
+  }
+}
+
+onBeforeUnmount(() => {
+  clearCountdownTimer('register')
+  clearCountdownTimer('reset_password')
+})
+
 function isWebUnitAdmin(user) {
   return isUnitAdminUser(user)
 }
 
 function getWebLoginRoleError(user, selectedRole) {
   const roleMismatchMessage = '账号、密码或登录角色不正确，请核对后重试'
-  if (user?.userType === 'athlete') {
-    return '运动员账号请在小程序登录'
-  }
   if (selectedRole === 'user') {
     if (isWebUnitAdmin(user)) return ''
     if (user?.userType === 'unit_applicant') return ''
+    if (user?.userType === 'athlete') return ''
     return roleMismatchMessage
   }
   if (selectedRole === 'organizer' && user?.role !== 'organizer') {
@@ -253,8 +377,8 @@ function getWebLoginRoleError(user, selectedRole) {
               type="button"
               class="mode-btn"
               role="tab"
-              :aria-selected="authMode === 'login'"
-              :class="{ active: authMode === 'login' }"
+              :aria-selected="authMode === 'login' || authMode === 'reset'"
+              :class="{ active: authMode === 'login' || authMode === 'reset' }"
               @click="switchAuthMode('login')"
             >
               登录
@@ -272,7 +396,8 @@ function getWebLoginRoleError(user, selectedRole) {
           </div>
 
           <p class="auth-note" v-if="authMode === 'login'">当前：{{ roleLabel }}登录</p>
-          <p class="auth-note" v-else>注册单位账号后，系统会自动创建单位并通过审核。</p>
+          <p class="auth-note" v-else-if="authMode === 'register'">注册单位账号后，系统会自动创建单位并通过审核。</p>
+          <p class="auth-note" v-else>通过手机号验证后设置新的登录密码。</p>
         </div>
 
         <form v-if="authMode === 'login'" class="form" @submit.prevent="handleLogin">
@@ -311,7 +436,7 @@ function getWebLoginRoleError(user, selectedRole) {
               <input v-model="loginForm.remember" type="checkbox" />
               <span>记住我</span>
             </label>
-            <span class="help-text">忘记密码请联系管理员或单位管理员重置</span>
+            <button type="button" class="text-btn" @click="switchAuthMode('reset')">忘记密码？</button>
           </div>
 
           <p class="success-text" v-if="successText">{{ successText }}</p>
@@ -319,15 +444,31 @@ function getWebLoginRoleError(user, selectedRole) {
           <button type="submit" class="primary-btn">{{ roleLabel }}登录</button>
         </form>
 
-        <form v-else class="form" @submit.prevent="handleRegister">
+        <form v-else-if="authMode === 'register'" class="form" @submit.prevent="handleRegister">
           <label class="field">
             <span>负责人姓名</span>
             <input v-model="registerForm.realName" type="text" placeholder="请输入负责人姓名" autocomplete="name" />
           </label>
 
+          <div class="sms-row">
+            <label class="field">
+              <span>手机号</span>
+              <input v-model="registerForm.phone" type="tel" placeholder="请输入负责人手机号" autocomplete="tel" inputmode="numeric" />
+            </label>
+            <button
+              type="button"
+              class="sms-btn"
+              :disabled="registerCountdown > 0"
+              :aria-disabled="registerCountdown > 0"
+              @click="requestSmsCode('register', registerForm.phone)"
+            >
+              {{ registerCountdown > 0 ? `${registerCountdown} 秒后重新获取` : '获取验证码' }}
+            </button>
+          </div>
+
           <label class="field">
-            <span>手机号</span>
-            <input v-model="registerForm.phone" type="tel" placeholder="请输入负责人手机号" autocomplete="tel" />
+            <span>短信验证码</span>
+            <input v-model="registerForm.smsCode" type="text" placeholder="请输入6位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
           </label>
 
           <label class="field">
@@ -387,6 +528,43 @@ function getWebLoginRoleError(user, selectedRole) {
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
           <button type="submit" class="primary-btn">注册并创建单位</button>
+        </form>
+
+        <form v-else class="form" @submit.prevent="handleResetPassword">
+          <div class="sms-row">
+            <label class="field">
+              <span>手机号</span>
+              <input v-model="resetForm.phone" type="tel" placeholder="请输入注册手机号" autocomplete="tel" inputmode="numeric" />
+            </label>
+            <button
+              type="button"
+              class="sms-btn"
+              :disabled="resetCountdown > 0"
+              :aria-disabled="resetCountdown > 0"
+              @click="requestSmsCode('reset_password', resetForm.phone)"
+            >
+              {{ resetCountdown > 0 ? `${resetCountdown} 秒后重新获取` : '获取验证码' }}
+            </button>
+          </div>
+
+          <label class="field">
+            <span>短信验证码</span>
+            <input v-model="resetForm.smsCode" type="text" placeholder="请输入6位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
+          </label>
+
+          <label class="field">
+            <span>新密码</span>
+            <input v-model="resetForm.newPassword" type="password" placeholder="请输入6位及以上新密码" autocomplete="new-password" />
+          </label>
+
+          <label class="field">
+            <span>确认新密码</span>
+            <input v-model="resetForm.confirmPassword" type="password" placeholder="请再次输入新密码" autocomplete="new-password" />
+          </label>
+
+          <p class="error-text" v-if="errorText">{{ errorText }}</p>
+          <button type="submit" class="primary-btn">重置密码</button>
+          <button type="button" class="text-btn back-login-btn" @click="switchAuthMode('login')">返回登录</button>
         </form>
       </section>
     </section>
@@ -806,11 +984,16 @@ function getWebLoginRoleError(user, selectedRole) {
 .role-btn.active { border: 1px solid #bcd0f4; background: var(--brand-soft); color: var(--brand); box-shadow: none; }
 .field { gap: .42rem; }.field > span { color: var(--text-secondary); font-size: .8rem; font-weight: 680; }
 .field input,.field select { min-height: 48px; border: 1px solid #cbd2dc; border-radius: 12px; padding: 0 .85rem; background: #fff; color: var(--ink); transition: border-color 160ms ease, box-shadow 160ms ease; }.field input:focus,.field select:focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--focus-ring); outline: none; }
+.sms-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .55rem; }
+.sms-btn { min-height: 48px; border: 1px solid #bcd0f4; border-radius: 12px; padding: 0 .85rem; background: var(--brand-soft); color: var(--brand); font-size: .82rem; font-weight: 720; white-space: nowrap; cursor: pointer; transition: background var(--duration-fast) ease, color var(--duration-fast) ease, opacity var(--duration-fast) ease; }
+.sms-btn:hover:not(:disabled) { background: var(--brand); color: #fff; }
+.sms-btn:disabled { border-color: #d1d5db; background: #d1d5db; color: #6b7280; cursor: not-allowed; opacity: 1; }
+.back-login-btn { justify-self: center; padding: .15rem .5rem; }
 .form-row { align-items: flex-start; }.check { color: var(--text-secondary); }.check input { accent-color: var(--brand); }.help-text { max-width: 260px; color: var(--text-muted); line-height: 1.45; text-align: right; }
 .primary-btn { min-height: 50px; border: 0; border-radius: 12px; background: var(--brand); color: #fff; font-weight: 740; box-shadow: 0 9px 22px rgba(33,102,243,.22); transition: transform var(--duration-press) var(--ease-out), background var(--duration-fast) ease, box-shadow var(--duration-fast) ease; }.primary-btn:hover { background: var(--brand-strong); box-shadow: 0 12px 28px rgba(33,102,243,.28); }.primary-btn:active { transform: scale(.97); }
 .error-text,.success-text { border-radius: 10px; padding: .7rem .8rem; font-size: .82rem; }.error-text { color: #9f2924; background: #fff1f0; }.success-text { color: #176b3a; background: #effbea; }
 
 @media (max-width: 860px) { .shell { min-height: auto; grid-template-columns: 1fr; }.brand-panel { min-height: auto; padding: 1.4rem; }.brand-panel::after,.brand-benefits,.credential-preview,.brand-description { display: none; }.brand-kicker { margin-top: 2rem; }.brand-content h1 { margin-top: .65rem; font-size: 2rem; }.auth-panel { padding: 1.35rem; } }
-@media (max-width: 540px) { .login-page { display: block; padding: 4.5rem .5rem .75rem; }.shell { border-radius: 20px; }.brand-panel { padding: 1rem; }.brand-kicker { margin-top: 1.2rem; }.brand-content h1 { font-size: 1.65rem; }.role-switch { grid-template-columns: repeat(3,1fr); }.role-btn { padding-inline: .3rem; font-size: .76rem; }.form-row { gap: .65rem; flex-direction: column; }.help-text { max-width: none; text-align: left; }.auth-panel { padding: 1rem; } }
+@media (max-width: 540px) { .login-page { display: block; padding: 4.5rem .5rem .75rem; }.shell { border-radius: 20px; }.brand-panel { padding: 1rem; }.brand-kicker { margin-top: 1.2rem; }.brand-content h1 { font-size: 1.65rem; }.role-switch { grid-template-columns: repeat(3,1fr); }.role-btn { padding-inline: .3rem; font-size: .76rem; }.form-row { gap: .65rem; flex-direction: column; }.help-text { max-width: none; text-align: left; }.sms-row { grid-template-columns: 1fr; }.sms-btn { width: 100%; }.auth-panel { padding: 1rem; } }
 @media (prefers-reduced-motion: reduce) { .glass { transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease; }.glass:hover { transform: none; }.back-up,.primary-btn { transition: none; } }
 </style>

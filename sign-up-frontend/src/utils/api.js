@@ -21,7 +21,9 @@ function shouldRedirectOnUnauthorized(config = {}) {
   return ![
     '/user/login',
     '/user/register',
-    '/user/register-unit-applicant'
+    '/user/register-unit-applicant',
+    '/user/sms/send-code',
+    '/user/reset-password-by-sms'
   ].includes(path)
 }
 
@@ -109,7 +111,10 @@ export const userApi = {
   me: () => api.get('/user/me'),
   register: (data) => api.post('/user/register', data),
   registerUnitApplicant: (data) => api.post('/user/register-unit-applicant', data),
+  sendSmsCode: (data) => api.post('/user/sms/send-code', data),
+  resetPasswordBySms: (data) => api.post('/user/reset-password-by-sms', data),
   getList: () => api.get('/user/list'),
+  getListWithPage: (params = {}) => api.get('/user/list/page', { params }),
   getDetail: (id) => api.get(`/user/detail/${id}`),
   create: (data) => api.post('/user/create', data),
   update: (data) => api.put('/user/update', data),
@@ -127,26 +132,35 @@ export const eventApi = {
   getAllList: () => api.get('/event/list/all'),
   getMyEvents: () => api.get('/event/my-events'),
   getDetail: (id) => api.get(`/event/detail/${id}`),
+  getDelegationRules: (id) => api.get(`/event/${id}/delegation-rules`),
+  updateDelegationRules: (id, rules) => api.put(`/event/${id}/delegation-rules`, { rules }),
   getListWithPage: (params) => api.get('/event/list/page', { params }),
   getOrganizers: () => api.get('/event/organizers'),
   create: (data) => api.post('/event/create', data),
   update: (data) => api.put('/event/update', data),
   updateStatus: (id, status) => api.put(`/event/update-status/${id}`, { status }),
-  audit: (id, auditStatus) => api.put(`/event/audit/${id}`, { auditStatus }),
+  audit: (id, auditStatus, reason = '') => api.put(`/event/audit/${id}`, { auditStatus, reason }),
   delete: (id) => api.delete(`/event/delete/${id}`),
   deleteBatch: (ids) => api.delete('/event/delete-batch', { data: ids }),
   uploadRegulation: (id, formData) => api.post(`/event/${id}/regulation`, formData),
-  previewRegulation: (id) => api.get(`/event/${id}/regulation`, {
-    responseType: 'blob'
+  previewRegulation: (id, onDownloadProgress) => api.get(`/event/${id}/regulation`, {
+    responseType: 'blob',
+    onDownloadProgress
   }),
   deleteRegulation: (id) => api.delete(`/event/${id}/regulation`),
   uploadOrderBook: (id, formData) => api.post(`/event/${id}/order-book`, formData),
-  downloadOrderBook: (id) => api.get(`/event/${id}/order-book`, {
-    responseType: 'blob'
+  downloadOrderBook: (id, onDownloadProgress) => api.get(`/event/${id}/order-book`, {
+    responseType: 'blob',
+    onDownloadProgress
   }),
-  exportGeneratedOrderBook: (id, format = 'docx') => api.get(`/event/${id}/order-book/export`, {
+  exportGeneratedOrderBook: (id, format = 'docx', onDownloadProgress) => api.get(`/event/${id}/order-book/export`, {
     params: { format },
-    responseType: 'blob'
+    responseType: 'blob',
+    onDownloadProgress
+  }),
+  exportWeighInSheet: (id, onDownloadProgress) => api.get(`/event/${id}/weigh-in-sheet`, {
+    responseType: 'blob',
+    onDownloadProgress
   }),
   deleteOrderBook: (id) => api.delete(`/event/${id}/order-book`)
 }
@@ -162,11 +176,11 @@ export const fileApi = {
 export const signupApi = {
   getList: () => api.get('/signup/list'),
   getMySignups: () => api.get('/signup/my-signups'),
-  create: (data) => api.post('/signup/create', data),
   saveFull: (data) => api.post('/signup/save-full', data),
   saveDraft: (data) => api.post('/signup/draft', data),
+  getDraft: (eventId, unitId) => api.get('/signup/draft', { params: { eventId, unitId } }),
+  deleteDraft: (eventId, unitId) => api.delete('/signup/draft', { params: { eventId, unitId } }),
   startEdit: (id) => api.put(`/signup/start-edit/${id}`),
-  update: (data) => api.put('/signup/update', data),
   getDetail: (id) => api.get(`/signup/detail/${id}`),
   getByEventId: (eventId) => api.get(`/signup/event/${eventId}`),
   getByUnitId: (unitId) => api.get(`/signup/unit/${unitId}`),
@@ -175,11 +189,15 @@ export const signupApi = {
   delete: (id) => api.delete(`/signup/delete/${id}`),
   deleteBatch: (ids) => api.delete('/signup/delete-batch', { data: ids }),
   approveBatch: (ids) => api.put('/signup/approve-batch', ids),
-  rejectBatch: (ids) => api.put('/signup/reject-batch', ids),
-  audit: (id, status) => api.put(`/signup/audit/${id}`, { status }),
-  getFullInfoByEventId: (eventId) => api.get(`/signup/full-info/${eventId}`),
-  exportRoster: (signupId) => api.get(`/signup/${signupId}/roster/export`, {
-    responseType: 'blob'
+  rejectBatch: (ids, reason = '') => api.put('/signup/reject-batch', { ids, reason }),
+  audit: (id, status, reason = '') => api.put(`/signup/audit/${id}`, { status, reason }),
+  getFullInfoBySignupId: (signupId) => api.get(`/signup/full-info/signup/${signupId}`),
+  getFullInfoByEventId: (eventId, onDownloadProgress) => api.get(`/signup/full-info/${eventId}`, {
+    onDownloadProgress
+  }),
+  exportRoster: (signupId, onDownloadProgress) => api.get(`/signup/${signupId}/roster/export`, {
+    responseType: 'blob',
+    onDownloadProgress
   })
 }
 
@@ -191,6 +209,23 @@ export const badgeApi = {
   getExport: (taskId) => api.get(`/badges/exports/${taskId}`),
   getExports: (eventId) => api.get('/badges/exports', { params: { eventId } }),
   getDownloadUrl: (taskId) => api.get(`/badges/exports/${taskId}/download-url`),
+  downloadTemplateKit: (onDownloadProgress) => api.get('/badges/template-kit', {
+    responseType: 'blob',
+    onDownloadProgress
+  }),
+  getTemplates: (eventId) => api.get(`/event/${eventId}/badge-templates`),
+  uploadTemplate: (eventId, role, formData) => api.post(`/event/${eventId}/badge-templates/${role}`, formData),
+  getPreviewCandidates: (eventId, role, params = {}) => api.get(
+    `/event/${eventId}/badge-templates/${role}/candidates`,
+    { params }
+  ),
+  previewTemplate: (eventId, role, personKey) => api.get(
+    `/event/${eventId}/badge-templates/${role}/preview`,
+    {
+      params: personKey ? { personKey } : {},
+      responseType: 'blob'
+    }
+  ),
   verify: (token) => api.get('/badges/verify', { params: { token } })
 }
 
@@ -201,7 +236,6 @@ export const signupDetailApi = {
   getGroupedList: (params) => api.get('/signup-detail/grouped-list', { params }),
   getDetail: (id) => api.get(`/signup-detail/detail/${id}`),
   getBySignupId: (signupId) => api.get('/signup-detail/list', { params: { signupId } }),
-  create: (data) => api.post('/signup-detail/create', data),
   update: (data) => api.put('/signup-detail/update', data),
   delete: (id) => api.delete(`/signup-detail/delete/${id}`),
   deleteBatch: (ids) => api.delete('/signup-detail/delete-batch', { data: ids })
@@ -209,15 +243,12 @@ export const signupDetailApi = {
 
 export const signupCoachApi = {
   getList: () => api.get('/signup-coach/list'),
-  getBySignupId: (signupId) => api.get('/signup-coach/list', { params: { signupId } }),
-  create: (data) => api.post('/signup-coach/create', data),
-  update: (data) => api.put('/signup-coach/update', data),
-  delete: (id) => api.delete(`/signup-coach/delete/${id}`),
-  deleteBatch: (ids) => api.delete('/signup-coach/delete-batch', { data: ids })
+  getBySignupId: (signupId) => api.get('/signup-coach/list', { params: { signupId } })
 }
 
 export const unitApi = {
   getList: () => api.get('/unit/list'),
+  getListWithPage: (params = {}) => api.get('/unit/list/page', { params }),
   search: (keyword) => api.get('/unit/search', { params: { keyword } }),
   getDetail: (id) => api.get(`/unit/detail/${id}`),
   create: (data) => api.post('/unit/create', data),
@@ -227,6 +258,7 @@ export const unitApi = {
 
 export const unitBindingApi = {
   getMy: () => api.get('/unit-binding/my'),
+  select: (id) => api.put(`/unit-binding/${id}/select`),
   unbind: (id, data = {}) => api.put(`/unit-binding/${id}/unbind`, data)
 }
 
@@ -254,17 +286,18 @@ export const signupIntentionApi = {
 
 export const eventUnitParticipationApi = {
   confirm: (data) => api.post('/event-unit-participation/confirm', data),
-  cancel: (id) => api.put(`/event-unit-participation/${id}/cancel`),
+  cancel: (id, reason = '') => api.put(`/event-unit-participation/${id}/cancel`, { reason }),
   getMyUnit: () => api.get('/event-unit-participation/my-unit'),
   getByEvent: (eventId) => api.get(`/event-unit-participation/event/${eventId}`),
-  exportIncompleteSignupUnits: (eventId) => api.get(
+  exportIncompleteSignupUnits: (eventId, onDownloadProgress) => api.get(
     `/event-unit-participation/event/${eventId}/incomplete-signup/export`,
-    { responseType: 'blob' }
+    { responseType: 'blob', onDownloadProgress }
   )
 }
 
 export const athleteApi = {
   getList: (params = {}) => api.get('/athlete/list', { params }),
+  getListWithPage: (params = {}) => api.get('/athlete/list/page', { params }),
   getDetail: (id) => api.get(`/athlete/detail/${id}`),
   create: (data) => api.post('/athlete/create', data),
   update: (data) => api.put('/athlete/update', data),
@@ -316,12 +349,23 @@ export const contestGroupApi = {
 
 export const contestGroupItemApi = {
   getList: (params = {}) => api.get('/contest-group-item/list', { params }),
-  createBatch: (data) => api.post('/contest-group-item/create-batch', data)
+  createBatch: (data) => api.post('/contest-group-item/create-batch', data),
+  replace: (contestGroupId, data) => api.put(`/contest-group-item/replace/${contestGroupId}`, data)
 }
 
 export const schedulerApi = {
   getList: () => api.get('/schedulers/list'),
   getNames: () => api.get('/schedulers/names')
+}
+
+export const aiApi = {
+  getStatus: () => api.get('/ai/status'),
+  submitFeedback: (id, resolved) => api.put(`/ai/logs/${id}/feedback`, { resolved }),
+  getKnowledge: () => api.get('/ai/admin/knowledge'),
+  createKnowledge: (data) => api.post('/ai/admin/knowledge', data),
+  updateKnowledge: (id, data) => api.put(`/ai/admin/knowledge/${id}`, data),
+  deleteKnowledge: (id) => api.delete(`/ai/admin/knowledge/${id}`),
+  getStats: () => api.get('/ai/admin/stats')
 }
 
 export default api

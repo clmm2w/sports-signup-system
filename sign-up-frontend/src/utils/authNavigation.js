@@ -27,12 +27,16 @@ export function isUnitApplicantUser(user) {
   return user?.role === 'user' && user?.userType === 'unit_applicant'
 }
 
+export function isAthleteUser(user) {
+  return user?.role === 'user' && user?.userType === 'athlete'
+}
+
 export function isBackofficeUser(user) {
   return user?.role === 'admin' || user?.role === 'organizer'
 }
 
 export function isAllowedWebUser(user) {
-  return isBackofficeUser(user) || isUnitAdminUser(user) || isUnitApplicantUser(user)
+  return isBackofficeUser(user) || isUnitAdminUser(user) || isUnitApplicantUser(user) || isAthleteUser(user)
 }
 
 export function getRoleHomePath(user) {
@@ -40,6 +44,7 @@ export function getRoleHomePath(user) {
   if (user?.role === 'admin') return '/admin/dashboard'
   if (isUnitAdminUser(user)) return '/unit-detail'
   if (isUnitApplicantUser(user)) return '/profile'
+  if (isAthleteUser(user)) return '/profile'
   return '/login'
 }
 
@@ -72,6 +77,13 @@ export function getSafePostLoginRedirect(rawRedirect, user) {
   }
 
   if (isUnitApplicantUser(user)) {
+    const allowed = rawRedirect === '/'
+      || rawRedirect.startsWith('/events/')
+      || rawRedirect.startsWith('/profile')
+    return allowed ? rawRedirect : defaultPath
+  }
+
+  if (isAthleteUser(user)) {
     const allowed = rawRedirect === '/'
       || rawRedirect.startsWith('/events/')
       || rawRedirect.startsWith('/profile')

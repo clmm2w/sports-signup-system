@@ -23,4 +23,5 @@ INSERT IGNORE INTO `project_catalog` (`code`, `name`, `signup_type`) VALUES
   (11, '跆拳道品势(团体)', 'team'),
   (12, '跆拳道击破', 'individual'),
   (13, '跆拳道幼儿体适能', 'individual'),
-  (14, '跆拳道舞', 'team');
+  (14, '跆拳道舞', 'team'),
+  (15, '电子竞速', 'individual');

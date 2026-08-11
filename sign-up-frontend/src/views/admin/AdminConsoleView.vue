@@ -9,7 +9,6 @@ import {
   ClipboardCheck,
   ContactRound,
   House,
-  KeyRound,
   Layers3,
   LayoutDashboard,
   LibraryBig,
@@ -29,6 +28,7 @@ import {
 } from '@lucide/vue'
 import { useAuth } from '../../composables/useAuth'
 import BrandMark from '../../components/ui/BrandMark.vue'
+import { getThumbnailUrl } from '../../utils/imageUrl'
 
 const router = useRouter()
 const route = useRoute()
@@ -88,8 +88,6 @@ const adminGroups = reactive([
       { key: 'single-signup', label: '参赛报名', icon: icon(Trophy), path: '/admin/single-signup' },
       { key: 'signup-audit', label: '报名审核', icon: icon(ClipboardCheck), path: '/admin/signup-audit' },
       { key: 'athlete', label: '运动员管理', icon: icon(ContactRound), path: '/admin/athlete' },
-      { key: 'team', label: '队伍信息管理', icon: icon(UsersRound), path: '/admin/team' },
-      { key: 'account', label: '账号管理', icon: icon(KeyRound), path: '/admin/account' },
       { key: 'personal-info', label: '个人信息', icon: icon(UserRound), path: '/admin/personal-info' },
     ],
   },
@@ -428,7 +426,7 @@ watch(() => route.fullPath, () => {
         >
           <button ref="adminTrigger" type="button" class="admin-trigger" aria-haspopup="menu" :aria-expanded="isUserMenuOpen" @click="toggleAdminMenu">
             <span class="avatar-icon">
-              <img v-if="currentUser?.avatarUrl" :src="currentUser.avatarUrl" alt="" />
+              <img v-if="currentUser?.avatarUrl" :src="getThumbnailUrl(currentUser.avatarUrl, { width: 96, height: 96 })" alt="" decoding="async" />
               <UserRound v-else :size="18" aria-hidden="true" />
             </span>
             <span class="admin-name">{{ currentUser?.nickname || currentUser?.username || '管理员' }}</span>

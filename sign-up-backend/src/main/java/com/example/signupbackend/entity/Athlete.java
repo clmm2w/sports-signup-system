@@ -17,6 +17,10 @@ public class Athlete {
     private String gender;
     private LocalDate birthdate;
     private String photoUrl;
+    /** active: 可用档案；removed: 已移出单位，仅保留给历史记录查询。 */
+    private String status;
+    private LocalDateTime removedAt;
+    private String removedReason;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

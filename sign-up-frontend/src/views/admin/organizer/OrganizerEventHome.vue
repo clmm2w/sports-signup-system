@@ -6,18 +6,28 @@ import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
 import { useOrderBook } from '../../../composables/useOrderBook'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
+import { useWeighInSheetExport } from '../../../composables/useWeighInSheetExport'
 import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, signupApi } from '../../../utils/api'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
+import BadgeTemplatePanel from '../../../components/BadgeTemplatePanel.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
 import { loadXlsx } from '../../../utils/xlsxLoader'
+import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
-const { exportSingleEvent } = useSignupExport()
-const { exportGeneratedOrderBook } = useOrderBook()
-const { exportBadges, badgeExporting, badgeExportLabel } = useBadgeExport()
+const { exportSingleEvent, signupExporting, signupExportProgressLabel } = useSignupExport()
+const { exportGeneratedOrderBook, orderBookExporting, orderBookExportProgressLabel } = useOrderBook()
+const {
+  exportBadges,
+  downloadCurrentBadges,
+  badgeExportTask,
+  badgeExporting,
+  badgeExportLabel,
+} = useBadgeExport()
+const { exportWeighInSheet, weighInSheetExporting, weighInSheetExportProgressLabel } = useWeighInSheetExport()
 
 const loading = ref(false)
 const adminEventList = ref([])
@@ -127,7 +137,7 @@ async function adminDownloadSignup() {
   await exportSingleEvent(
     adminEventSelectedId.value,
     adminSelectedEvent.value,
-    (id) => signupApi.getFullInfoByEventId(id),
+    (id, onDownloadProgress) => signupApi.getFullInfoByEventId(id, onDownloadProgress),
     showToast
   )
 }
@@ -155,6 +165,14 @@ async function exportCurrentEventBadges() {
     return
   }
   await exportBadges({ eventId: adminEventSelectedId.value }, showToast)
+}
+
+function openBadgeTemplatePanel() {
+  document.getElementById('badge-template-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function exportCurrentWeighInSheet() {
+  await exportWeighInSheet(adminEventSelectedId.value, adminSelectedEvent.value, showToast)
 }
 
 async function adminDownloadConfigTemplate() {
@@ -288,7 +306,7 @@ onMounted(() => {
 
     <section v-if="adminSelectedEvent" class="admin-event-hero">
       <div class="admin-event-logo" aria-hidden="true">
-        <img v-if="adminSelectedEvent.coverUrl" :src="adminSelectedEvent.coverUrl" alt="" />
+        <img v-if="adminSelectedEvent.coverUrl" :src="getThumbnailUrl(adminSelectedEvent.coverUrl, { width: 1200, height: 640, quality: 86 })" alt="" decoding="async" fetchpriority="high" />
         <span v-else>赛事图</span>
       </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
@@ -297,10 +315,17 @@ onMounted(() => {
         <span><MapPin :size="17" />赛事地址：{{ adminSelectedEvent.location }}</span>
       </div>
       <div class="admin-event-hero-actions">
-        <button type="button" class="btn btn-outline" @click="adminDownloadSignup">报名信息下载</button>
-        <button type="button" class="btn btn-outline" @click="handleExportOrderBook">导出秩序册</button>
-        <button type="button" class="btn btn-outline" :disabled="badgeExporting" @click="exportCurrentEventBadges">
-          {{ badgeExportLabel }}
+        <button type="button" class="btn btn-outline" :disabled="signupExporting" @click="adminDownloadSignup">
+          {{ signupExporting ? signupExportProgressLabel : '报名信息下载' }}
+        </button>
+        <button type="button" class="btn btn-outline" :disabled="orderBookExporting" @click="handleExportOrderBook">
+          {{ orderBookExporting ? orderBookExportProgressLabel : '导出秩序册' }}
+        </button>
+        <button type="button" class="btn btn-outline" :disabled="weighInSheetExporting" @click="exportCurrentWeighInSheet">
+          {{ weighInSheetExporting ? weighInSheetExportProgressLabel : '导出称重表' }}
+        </button>
+        <button type="button" class="btn btn-outline" @click="openBadgeTemplatePanel">
+          名牌模板与导出
         </button>
       </div>
     </section>
@@ -335,6 +360,16 @@ onMounted(() => {
       v-if="adminSelectedEvent"
       :event="adminSelectedEvent"
       @updated="handleRegulationUpdated"
+    />
+
+    <BadgeTemplatePanel
+      v-if="adminSelectedEvent"
+      :event="adminSelectedEvent"
+      :badge-exporting="badgeExporting"
+      :badge-export-label="badgeExportLabel"
+      :badge-export-task="badgeExportTask"
+      @export="exportCurrentEventBadges"
+      @download="downloadCurrentBadges(showToast)"
     />
 
     <section v-if="adminSelectedEvent" class="admin-contest-section">

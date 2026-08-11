@@ -2,14 +2,19 @@ package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.EventBriefInfoVO;
+import com.example.signupbackend.entity.EventDelegationRulesRequest;
+import com.example.signupbackend.entity.EventDelegationRulesVO;
 import com.example.signupbackend.entity.User;
+import com.example.signupbackend.service.EventDelegationRuleService;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.EventRegulationStorageService;
+import com.example.signupbackend.service.BadgeTemplateService;
 import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.UserService;
+import com.example.signupbackend.service.WeighInSheetExportService;
 import com.example.signupbackend.utils.AuthUserResolver;
+import com.example.signupbackend.utils.RequestRateLimiter;
 import com.example.signupbackend.utils.Response;
-import com.example.signupbackend.utils.JwtUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -28,7 +33,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import io.jsonwebtoken.Claims;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -44,6 +48,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.time.Duration;
 
 @RestController
 @RequestMapping("/event")
@@ -55,16 +60,25 @@ public class EventController {
     private UserService userService;
 
     @Autowired
-    private JwtUtils jwtUtils;
+    private AuthUserResolver authUserResolver;
 
     @Autowired
-    private AuthUserResolver authUserResolver;
+    private RequestRateLimiter requestRateLimiter;
 
     @Autowired
     private OrderBookService orderBookService;
 
     @Autowired
+    private WeighInSheetExportService weighInSheetExportService;
+
+    @Autowired
     private EventRegulationStorageService eventRegulationStorageService;
+
+    @Autowired
+    private EventDelegationRuleService eventDelegationRuleService;
+
+    @Autowired
+    private BadgeTemplateService badgeTemplateService;
 
     @Value("${app.upload.path}")
     private String uploadPath;
@@ -86,19 +100,9 @@ public class EventController {
 
     @GetMapping("/my-events")
     public Response<List<Event>> getMyEvents(@RequestHeader(value = "Authorization", required = false) String token) {
-        if (token != null && token.startsWith("Bearer ")) {
-            String jwtToken = token.substring(7);
-            try {
-                Claims claims = jwtUtils.parseToken(jwtToken);
-                String username = claims.get("username", String.class);
-                User user = userService.findByUsernameOrPhone(username);
-                if (user != null) {
-                    List<Event> events = eventService.findByOrganizerId(user.getId());
-                    return Response.success(events);
-                }
-            } catch (Exception e) {
-                System.out.println("Failed to parse token: " + e.getMessage());
-            }
+        User user = authUserResolver.resolve(token);
+        if (user != null) {
+            return Response.success(eventService.findByOrganizerId(user.getId()));
         }
         return Response.success(List.of());
     }
@@ -136,6 +140,21 @@ public class EventController {
         return Response.success(event);
     }
 
+    @GetMapping("/{id}/delegation-rules")
+    public Response<EventDelegationRulesVO> getDelegationRules(@PathVariable Long id) {
+        return Response.success(eventDelegationRuleService.findByEventId(id));
+    }
+
+    @PutMapping("/{id}/delegation-rules")
+    public Response<EventDelegationRulesVO> updateDelegationRules(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable Long id,
+            @RequestBody(required = false) EventDelegationRulesRequest request) {
+        requireManageableEvent(token, id);
+        return Response.success(eventDelegationRuleService.replaceRules(
+                id, request == null ? List.of() : request.getRules()));
+    }
+
     @PostMapping("/create")
     public Response<?> createEvent(@RequestBody Event event, @RequestHeader(value = "Authorization", required = false) String token) {
         User currentUser = requireEventManager(token);
@@ -154,10 +173,12 @@ public class EventController {
         Event existing = requireManageableEvent(token, event == null ? null : event.getId());
         User currentUser = authUserResolver.resolve(token);
         if (!"admin".equals(currentUser.getRole())) {
-            if (!"pending".equals(existing.getAuditStatus())) {
-                return Response.error(403, "赛事已审核，编排方不可编辑");
+            if (!"pending".equals(existing.getAuditStatus())
+                    && !"rejected".equals(existing.getAuditStatus())) {
+                return Response.error(403, "赛事已通过审核，编排方不可编辑");
             }
-            event.setAuditStatus(existing.getAuditStatus());
+            // 被驳回的赛事保存后视为重新提交，但保留上次驳回原因直至审核通过。
+            event.setAuditStatus("pending");
             event.setOrganizerId(existing.getOrganizerId());
         }
         eventService.updateEvent(event);
@@ -178,9 +199,9 @@ public class EventController {
     public Response<?> auditEvent(@RequestHeader(value = "Authorization", required = false) String token,
                                   @PathVariable Long id,
                                   @RequestBody Map<String, String> request) {
-        requireAdmin(token);
+        User auditor = requireAdmin(token);
         String auditStatus = request.get("auditStatus");
-        eventService.updateAuditStatus(id, auditStatus);
+        eventService.updateAuditStatus(id, auditStatus, request.get("reason"), auditor.getId());
         return Response.success("审核操作成功");
     }
 
@@ -189,6 +210,7 @@ public class EventController {
                                    @PathVariable Long id) {
         requireManageableEvent(token, id);
         eventService.deleteEvent(id);
+        badgeTemplateService.retireEvent(id);
         return Response.success("删除成功");
     }
 
@@ -201,6 +223,9 @@ public class EventController {
             }
         }
         eventService.deleteBatch(ids);
+        if (ids != null) {
+            ids.forEach(badgeTemplateService::retireEvent);
+        }
         return Response.success("批量删除成功");
     }
 
@@ -275,6 +300,7 @@ public class EventController {
                 contentType = "application/octet-stream";
             }
             response.setContentType(contentType);
+            response.setContentLengthLong(Files.size(filePath));
             
             String encodedFileName = URLEncoder.encode(fileName, "UTF-8").replace("+", "%20");
             response.setHeader("Content-Disposition", "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName);
@@ -287,15 +313,31 @@ public class EventController {
     }
 
     @GetMapping("/{id}/order-book/export")
-    public ResponseEntity<byte[]> exportGeneratedOrderBook(@PathVariable Long id,
+    public ResponseEntity<byte[]> exportGeneratedOrderBook(
+                                                           @RequestHeader(value = "Authorization", required = false) String token,
+                                                           @PathVariable Long id,
                                                            @RequestParam(defaultValue = "docx") String format) {
         try {
+            requireManageableEvent(token, id);
+            User currentUser = authUserResolver.resolve(token);
+            String limiterKey = "order-book:" + currentUser.getId() + ":" + id;
+            if (!requestRateLimiter.tryAcquire(limiterKey, 6, Duration.ofMinutes(1))) {
+                return ResponseEntity.status(429)
+                        .header(HttpHeaders.RETRY_AFTER, "60")
+                        .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                        .body("导出请求过于频繁，请一分钟后重试".getBytes(StandardCharsets.UTF_8));
+            }
             OrderBookService.ExportFile file = orderBookService.generateOrderBook(id, format);
             String encodedFileName = URLEncoder.encode(file.filename(), StandardCharsets.UTF_8).replace("+", "%20");
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_TYPE, file.contentType())
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .contentLength(file.content().length)
                     .body(file.content());
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
@@ -304,6 +346,47 @@ public class EventController {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
                     .body(("生成秩序册失败: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    @GetMapping("/{id}/weigh-in-sheet")
+    public ResponseEntity<byte[]> exportWeighInSheet(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable Long id) {
+        try {
+            requireManageableEvent(token, id);
+            User currentUser = authUserResolver.resolve(token);
+            String limiterKey = "weigh-in-sheet:" + currentUser.getId() + ":" + id;
+            if (!requestRateLimiter.tryAcquire(limiterKey, 6, Duration.ofMinutes(1))) {
+                return ResponseEntity.status(429)
+                        .header(HttpHeaders.RETRY_AFTER, "60")
+                        .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                        .body("导出请求过于频繁，请一分钟后重试".getBytes(StandardCharsets.UTF_8));
+            }
+            WeighInSheetExportService.ExportFile file = weighInSheetExportService.generate(id);
+            String encodedFileName = URLEncoder.encode(file.filename(), StandardCharsets.UTF_8).replace("+", "%20");
+            return ResponseEntity.ok()
+                    .header(HttpHeaders.CONTENT_TYPE, file.contentType())
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "attachment; filename=\"" + encodedFileName + "\"; filename*=UTF-8''" + encodedFileName)
+                    .contentLength(file.content().length)
+                    .body(file.content());
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        } catch (WeighInSheetExportService.InvalidDataException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(e.getMessage().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .header(HttpHeaders.CONTENT_TYPE, "text/plain;charset=UTF-8")
+                    .body(("生成称重表失败: " + e.getMessage()).getBytes(StandardCharsets.UTF_8));
         }
     }
 

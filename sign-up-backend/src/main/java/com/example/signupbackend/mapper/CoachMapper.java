@@ -11,8 +11,15 @@ public interface CoachMapper {
     @Select("SELECT * FROM coach WHERE unit_id = #{unitId}")
     List<Coach> findByUnitId(Long unitId);
 
+    @Select("SELECT COUNT(*) FROM coach WHERE unit_id = #{unitId}")
+    int countByUnitId(Long unitId);
+
     @Select("SELECT * FROM coach WHERE id = #{id}")
     Coach findById(Long id);
+
+    @Select("<script>SELECT * FROM coach WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    List<Coach> findByIds(@Param("ids") List<Long> ids);
 
     @Select("SELECT * FROM coach")
     List<Coach> findAll();

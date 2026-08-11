@@ -35,7 +35,8 @@ CREATE TABLE `athlete`  (
   `created_at` datetime NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE INDEX `id_card`(`id_card` ASC) USING BTREE,
+  UNIQUE INDEX `uk_athlete_unit_id_card`(`unit_id` ASC, `id_card` ASC) USING BTREE,
+  INDEX `idx_athlete_id_card`(`id_card` ASC) USING BTREE,
   INDEX `unit_id`(`unit_id` ASC) USING BTREE,
   CONSTRAINT `athlete_ibfk_1` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
 ) ENGINE = InnoDB AUTO_INCREMENT = 18 CHARACTER SET = utf8mb4 COLLATE = utf8mb4_0900_ai_ci ROW_FORMAT = Dynamic;
@@ -244,6 +245,22 @@ INSERT INTO `event` VALUES (15, 'zwu3', '2026-05-16', '234', 'open', '1423', '20
 INSERT INTO `event` VALUES (16, 'zwu4', '2026-06-05', '12', 'open', '12', '2026-05-13 16:54:00', '2026-05-24 16:54:00', '2026-06-05 08:00:00', '2026-06-07 18:00:00', '12', 1, '2026-05-03 16:54:40', '2026-05-13 20:15:02', 'approved', 6, NULL, NULL, NULL, NULL, NULL);
 
 -- ----------------------------
+-- Table structure for event_delegation_rule
+-- ----------------------------
+DROP TABLE IF EXISTS `event_delegation_rule`;
+CREATE TABLE `event_delegation_rule`  (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `event_id` bigint NOT NULL,
+  `delegation_no` int NOT NULL,
+  `max_athletes` int NULL DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_event_delegation_rule`(`event_id`, `delegation_no`) USING BTREE,
+  CONSTRAINT `event_delegation_rule_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
+
+-- ----------------------------
 -- Table structure for signup
 -- ----------------------------
 DROP TABLE IF EXISTS `signup`;
@@ -259,6 +276,7 @@ CREATE TABLE `signup`  (
   INDEX `event_id`(`event_id` ASC) USING BTREE,
   INDEX `unit_id`(`unit_id` ASC) USING BTREE,
   INDEX `user_id`(`user_id` ASC) USING BTREE,
+  INDEX `idx_signup_event_unit_id`(`event_id` ASC, `unit_id` ASC, `id` ASC) USING BTREE,
   CONSTRAINT `signup_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `signup_ibfk_2` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `signup_ibfk_3` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT
@@ -274,6 +292,27 @@ INSERT INTO `signup` VALUES (13, 14, 7, 2, 'approved', '2026-05-04 00:30:55', '2
 INSERT INTO `signup` VALUES (15, 14, 6, 5, 'rejected', '2026-05-08 19:45:59', '2026-05-08 19:47:11');
 INSERT INTO `signup` VALUES (16, 14, 6, 5, 'approved', '2026-05-08 19:47:50', '2026-05-08 19:47:59');
 INSERT INTO `signup` VALUES (17, 14, 8, 8, 'approved', '2026-05-08 21:04:30', '2026-05-08 21:05:14');
+
+-- ----------------------------
+-- Table structure for signup_draft
+-- ----------------------------
+DROP TABLE IF EXISTS `signup_draft`;
+CREATE TABLE `signup_draft` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `event_id` bigint NOT NULL,
+  `unit_id` bigint NOT NULL,
+  `user_id` bigint NOT NULL,
+  `payload_json` mediumtext NOT NULL,
+  `content_hash` char(64) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE INDEX `uk_signup_draft_event_unit`(`event_id`, `unit_id`) USING BTREE,
+  INDEX `idx_signup_draft_user_updated`(`user_id`, `updated_at`) USING BTREE,
+  CONSTRAINT `fk_signup_draft_event` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_signup_draft_unit` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT,
+  CONSTRAINT `fk_signup_draft_user` FOREIGN KEY (`user_id`) REFERENCES `user` (`id`) ON DELETE CASCADE ON UPDATE RESTRICT
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_unicode_ci ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for signup_coach
@@ -321,6 +360,7 @@ CREATE TABLE `signup_participant`  (
   `event_id` bigint NOT NULL,
   `unit_id` bigint NOT NULL,
   `signup_id` bigint NULL DEFAULT NULL,
+  `delegation_no` int NOT NULL DEFAULT 1,
   `participant_type` varchar(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'individual',
   `name` varchar(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
   `roster_key` text CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
@@ -332,6 +372,7 @@ CREATE TABLE `signup_participant`  (
   UNIQUE INDEX `uk_signup_participant_number`(`event_id`, `participant_number`) USING BTREE,
   UNIQUE INDEX `uk_signup_participant_identity`(`event_id`, `unit_id`, `participant_type`, `name`, `roster_hash`) USING BTREE,
   INDEX `idx_signup_participant_signup_id`(`signup_id`) USING BTREE,
+  INDEX `idx_signup_participant_delegation`(`signup_id`, `delegation_no`) USING BTREE,
   INDEX `idx_signup_participant_unit_id`(`unit_id`) USING BTREE,
   CONSTRAINT `signup_participant_ibfk_1` FOREIGN KEY (`event_id`) REFERENCES `event` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,
   CONSTRAINT `signup_participant_ibfk_2` FOREIGN KEY (`unit_id`) REFERENCES `unit` (`id`) ON DELETE RESTRICT ON UPDATE RESTRICT,

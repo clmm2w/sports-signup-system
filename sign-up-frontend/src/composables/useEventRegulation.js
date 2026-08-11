@@ -1,8 +1,18 @@
 import { eventApi } from '../utils/api'
+import { useDownloadProgress } from './useDownloadProgress'
 
 const MAX_REGULATION_SIZE = 50 * 1024 * 1024
 
 export function useEventRegulation() {
+  const {
+    active: regulationDownloading,
+    label: regulationDownloadLabel,
+    start: startRegulationDownload,
+    onDownloadProgress: updateRegulationProgress,
+    finish: finishRegulationDownload,
+    fail: failRegulationDownload,
+  } = useDownloadProgress('正在准备文件')
+
   function normalizeEventId(eventId) {
     return typeof eventId === 'string' ? eventId.replace('em-', '') : eventId
   }
@@ -37,26 +47,34 @@ export function useEventRegulation() {
   }
 
   async function previewRegulation(eventId, fileName = '') {
-    const response = await eventApi.previewRegulation(normalizeEventId(eventId))
-    const blob = response.data
-    if (!(blob instanceof Blob) || blob.size === 0) {
-      throw new Error('赛事规程文件为空')
+    if (regulationDownloading.value) return
+    startRegulationDownload()
+    try {
+      const response = await eventApi.previewRegulation(normalizeEventId(eventId), updateRegulationProgress)
+      const blob = response.data
+      if (!(blob instanceof Blob) || blob.size === 0) {
+        throw new Error('赛事规程文件为空')
+      }
+      const url = window.URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      const isPdf = /\.pdf$/i.test(fileName) || (!fileName && blob.type === 'application/pdf')
+      if (isPdf) {
+        link.target = '_blank'
+        link.rel = 'noopener'
+      } else {
+        const fallbackExtension = blob.type === 'application/msword' ? 'doc' : 'docx'
+        link.download = fileName || `赛事规程.${fallbackExtension}`
+      }
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 60000)
+      finishRegulationDownload()
+    } catch (error) {
+      failRegulationDownload()
+      throw error
     }
-    const url = window.URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    const isPdf = /\.pdf$/i.test(fileName) || (!fileName && blob.type === 'application/pdf')
-    if (isPdf) {
-      link.target = '_blank'
-      link.rel = 'noopener'
-    } else {
-      const fallbackExtension = blob.type === 'application/msword' ? 'doc' : 'docx'
-      link.download = fileName || `赛事规程.${fallbackExtension}`
-    }
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.setTimeout(() => window.URL.revokeObjectURL(url), 60000)
   }
 
   async function deleteRegulation(eventId) {
@@ -69,6 +87,8 @@ export function useEventRegulation() {
     formatUploadedAt,
     uploadRegulation,
     previewRegulation,
+    regulationDownloading,
+    regulationDownloadLabel,
     deleteRegulation,
   }
 }

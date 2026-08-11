@@ -32,20 +32,17 @@ public class SignupCoachController {
     }
 
     @PostMapping("/create")
-    public Response<?> createSignupCoach(@RequestBody SignupCoach signupCoach) {
-        signupCoachService.createSignupCoach(signupCoach);
-        return Response.success("创建成功");
+    public Response<?> createSignupCoach() {
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 一次性提交完整报名");
     }
 
     @DeleteMapping("/delete/{id}")
     public Response<?> deleteSignupCoach(@PathVariable Long id) {
-        signupCoachService.deleteSignupCoach(id);
-        return Response.success("删除成功");
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 统一提交完整报名");
     }
 
     @DeleteMapping("/delete-by-signup/{signupId}")
     public Response<?> deleteBySignupId(@PathVariable Long signupId) {
-        signupCoachService.deleteBySignupId(signupId);
-        return Response.success("删除成功");
+        return Response.error(410, "该接口已停用，请使用 /signup/save-full 统一提交完整报名");
     }
 }

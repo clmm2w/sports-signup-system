@@ -42,6 +42,8 @@ public class CoachServiceImpl implements CoachService {
 
     @Override
     public Map<String, Object> findByConditionsWithPage(Long unitId, String role, String keyword, int page, int size) {
+        page = Math.max(1, page);
+        size = Math.max(1, Math.min(size, 100));
         int offset = (page - 1) * size;
         List<Coach> coaches = coachMapper.findByConditionsWithPage(unitId, role, keyword, offset, size);
         int total = coachMapper.countByConditions(unitId, role, keyword);

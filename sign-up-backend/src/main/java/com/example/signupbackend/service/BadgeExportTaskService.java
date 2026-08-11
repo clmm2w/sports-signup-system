@@ -5,9 +5,11 @@ import com.example.signupbackend.entity.BadgeExportRequest;
 import com.example.signupbackend.entity.BadgeExportSnapshot;
 import com.example.signupbackend.entity.BadgeExportTask;
 import com.example.signupbackend.entity.BadgeExportTaskVO;
+import com.example.signupbackend.entity.BadgeTemplateRef;
 import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.BadgeExportTaskMapper;
+import com.example.signupbackend.mapper.BadgeExportTaskTemplateMapper;
 import com.example.signupbackend.service.impl.BadgeExportServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -15,10 +17,15 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.BufferedOutputStream;
 import java.nio.file.Files;
@@ -41,29 +48,48 @@ public class BadgeExportTaskService {
     private static final Duration DOWNLOAD_VALIDITY = Duration.ofMinutes(5);
 
     private final BadgeExportTaskMapper taskMapper;
+    private final BadgeExportTaskTemplateMapper taskTemplateMapper;
     private final BadgeExportServiceImpl badgeExportService;
     private final BadgeExportStorageService storageService;
     private final EventService eventService;
     private final ObjectMapper objectMapper = new ObjectMapper()
             .findAndRegisterModules()
             .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-    private final ExecutorService worker = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "badge-export-worker");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService worker;
     private final Set<String> scheduledTaskIds = ConcurrentHashMap.newKeySet();
 
     public BadgeExportTaskService(BadgeExportTaskMapper taskMapper,
                                   BadgeExportServiceImpl badgeExportService,
                                   BadgeExportStorageService storageService,
                                   EventService eventService) {
+        this(taskMapper, null, badgeExportService, storageService, eventService, 1);
+    }
+
+    @Autowired
+    public BadgeExportTaskService(BadgeExportTaskMapper taskMapper,
+                                  BadgeExportTaskTemplateMapper taskTemplateMapper,
+                                  BadgeExportServiceImpl badgeExportService,
+                                  BadgeExportStorageService storageService,
+                                  EventService eventService,
+                                  @Value("${app.badge.task-workers:2}") int workerCount) {
         this.taskMapper = taskMapper;
+        this.taskTemplateMapper = taskTemplateMapper;
         this.badgeExportService = badgeExportService;
         this.storageService = storageService;
         this.eventService = eventService;
+        int poolSize = Math.max(1, Math.min(workerCount, 2));
+        AtomicInteger workerSequence = new AtomicInteger();
+        this.worker = Executors.newFixedThreadPool(poolSize, runnable -> {
+            Thread thread = new Thread(
+                    runnable,
+                    "badge-export-worker-" + workerSequence.incrementAndGet()
+            );
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
+    @Transactional(noRollbackFor = DuplicateKeyException.class)
     public BadgeExportTaskVO create(BadgeExportRequest request, User currentUser) {
         requireEnabledUser(currentUser);
         BadgeExportSnapshot snapshot = badgeExportService.prepareSnapshot(request, currentUser);
@@ -95,6 +121,11 @@ public class BadgeExportTaskService {
         task.setFileName(badgeExportService.fileName(snapshot));
         try {
             taskMapper.insert(task);
+            if (taskTemplateMapper != null && snapshot.getTemplates() != null) {
+                for (BadgeTemplateRef template : snapshot.getTemplates().values()) {
+                    taskTemplateMapper.insert(task.getId(), template.versionId());
+                }
+            }
         } catch (DuplicateKeyException e) {
             BadgeExportTask existing = taskMapper.findActive(activeKey);
             if (existing != null) {
@@ -102,7 +133,16 @@ public class BadgeExportTaskService {
             }
             throw e;
         }
-        enqueue(task.getId());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    enqueue(task.getId());
+                }
+            });
+        } else {
+            enqueue(task.getId());
+        }
         return toVO(taskMapper.findById(task.getId()));
     }
 

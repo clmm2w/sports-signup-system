@@ -157,12 +157,8 @@ async function approveAuditEvent() {
 
 async function rejectAuditEvent() {
   if (!currentAuditEvent.value) return
-  if (!auditComment.value.trim()) {
-    showToast('请输入驳回原因', 'error')
-    return
-  }
   try {
-    await eventApi.audit(currentAuditEvent.value.id, 'rejected')
+    await eventApi.audit(currentAuditEvent.value.id, 'rejected', auditComment.value)
     const index = auditEvents.value.findIndex(item => item.id === currentAuditEvent.value.id)
     if (index !== -1) {
       auditEvents.value[index].auditStatus = 'rejected'
@@ -325,8 +321,8 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
           }">{{ auditStatusLabel(currentAuditEvent?.auditStatus) }}</span>
         </label>
         <label class="full-row">
-          <span>驳回原因（驳回时必填）</span>
-          <textarea v-model="auditComment" rows="3" placeholder="请输入驳回原因"></textarea>
+          <span>驳回原因（选填）</span>
+          <textarea v-model="auditComment" rows="3" placeholder="可填写需要修改的内容"></textarea>
         </label>
       </div>
       <div class="modal-actions roomy-actions">

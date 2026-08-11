@@ -3,7 +3,7 @@ import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { getBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
-import { contestGroupApi, contestApi, eventApi } from '../../../utils/api'
+import { contestGroupApi, contestGroupItemApi, contestApi, eventApi } from '../../../utils/api'
 
 const { showToast } = useToast()
 const { currentUser } = useAuth()
@@ -12,6 +12,7 @@ const loading = ref(false)
 const levels = ref([])
 const eventList = ref([])
 const contestList = ref([])
+const groupList = ref([])
 
 const isOrganizer = computed(() => currentUser.value?.role === 'organizer')
 
@@ -27,9 +28,13 @@ const showLevelModal = ref(false)
 const levelModalMode = ref('add')
 const levelForm = reactive({
   id: '',
-  eventName: '',
-  groupName: '',
+  eventId: '',
+  contestGroupId: '',
   levelName: '',
+  signupType: 'individual',
+  genderScope: 'all',
+  minMembers: '',
+  maxMembers: '',
 })
 
 onMounted(async () => {
@@ -61,8 +66,13 @@ async function loadContests() {
 
 async function loadLevelsFromBackend() {
   try {
-    const res = await contestGroupApi.getList()
-    const backendGroups = res.data || []
+    const [groupRes, itemRes] = await Promise.all([
+      contestGroupApi.getList(),
+      contestGroupItemApi.getList(),
+    ])
+    const backendGroups = groupRes.data || []
+    groupList.value = backendGroups
+    const backendItems = itemRes.data || []
     
     const eventMap = new Map()
     eventList.value.forEach(e => {
@@ -74,72 +84,31 @@ async function loadLevelsFromBackend() {
       contestMap.set(c.id, c.name)
     })
     
-    const newLevels = []
-    
-    backendGroups.forEach(group => {
-      const eventName = eventMap.get(group.eventId)
-      if (!eventName) {
-        return // 跳过审核不通过的赛事对应的组别不显示
-      }
-      const contestName = contestMap.get(group.contestId) || '竞技'
-      
-      if (group.maleItems) {
-        const maleLevels = group.maleItems.split('、').filter(l => l.trim())
-        maleLevels.forEach(levelName => {
-          newLevels.push({
-            id: `lvl-${group.id}-male-${levelName}`,
-            eventId: group.eventId,
-            eventName,
-            contestId: group.contestId,
-            contestName,
-            matchType: contestName,
-            gender: '男',
-            groupName: group.name,
-            levelName: levelName.trim(),
-            createdAt: new Date().toLocaleDateString(),
-            creator: 'admin',
-            updatedAt: new Date().toLocaleDateString(),
-            updater: 'admin'
-          })
-        })
-      }
-      
-      if (group.femaleItems) {
-        const femaleLevels = group.femaleItems.split('、').filter(l => l.trim())
-        femaleLevels.forEach(levelName => {
-          newLevels.push({
-            id: `lvl-${group.id}-female-${levelName}`,
-            eventId: group.eventId,
-            eventName,
-            contestId: group.contestId,
-            contestName,
-            matchType: contestName,
-            gender: '女',
-            groupName: group.name,
-            levelName: levelName.trim(),
-            createdAt: new Date().toLocaleDateString(),
-            creator: 'admin',
-            updatedAt: new Date().toLocaleDateString(),
-            updater: 'admin'
-          })
-        })
+    const groupMap = new Map(backendGroups.map(group => [Number(group.id), group]))
+    levels.value = backendItems.map(item => {
+      const group = groupMap.get(Number(item.contestGroupId)) || {}
+      const contestName = contestMap.get(group.contestId || item.contestId) || '未命名项目'
+      return {
+        ...item,
+        eventId: group.eventId || item.eventId,
+        eventName: eventMap.get(group.eventId || item.eventId) || '未知赛事',
+        contestId: group.contestId || item.contestId,
+        contestName,
+        matchType: signupTypeLabel(item.signupType),
+        gender: genderScopeLabel(item.genderScope),
+        groupName: group.name || '未知组别',
+        levelName: item.itemName,
       }
     })
-    
-    levels.value = newLevels
   } catch (error) {
     console.error('加载级别列表失败:', error)
   }
 }
 
-const eventOptions = computed(() => {
-  return [...new Set(levels.value.map((item) => item.eventName))]
-})
+const eventOptions = computed(() => eventList.value)
 const groupOptions = computed(() => {
-  const base = levelForm.eventName
-    ? levels.value.filter((item) => item.eventName === levelForm.eventName)
-    : levels.value
-  return [...new Set(base.map((item) => item.groupName))]
+  return groupList.value.filter(group => !levelForm.eventId
+    || Number(group.eventId) === Number(levelForm.eventId))
 })
 
 const filteredLevels = computed(() => {
@@ -162,10 +131,6 @@ const allLevelsChecked = computed(() => {
   if (pagedLevels.value.length === 0) return false
   return pagedLevels.value.every((item) => checkedLevelIds.value.includes(item.id))
 })
-
-function updateLevels(newLevels) {
-  levels.value = newLevels
-}
 
 function queryLevels() {
   levelCurrentPage.value = 1
@@ -218,18 +183,26 @@ function onLevelPageSizeChange() {
 function addLevel() {
   levelModalMode.value = 'add'
   levelForm.id = ''
-  levelForm.eventName = ''
-  levelForm.groupName = ''
+  levelForm.eventId = ''
+  levelForm.contestGroupId = ''
   levelForm.levelName = ''
+  levelForm.signupType = 'individual'
+  levelForm.genderScope = 'all'
+  levelForm.minMembers = ''
+  levelForm.maxMembers = ''
   showLevelModal.value = true
 }
 
 function editLevel(item) {
   levelModalMode.value = 'edit'
   levelForm.id = item.id
-  levelForm.eventName = item.eventName || ''
-  levelForm.groupName = item.groupName || ''
+  levelForm.eventId = item.eventId || ''
+  levelForm.contestGroupId = item.contestGroupId || ''
   levelForm.levelName = item.levelName || ''
+  levelForm.signupType = item.signupType || 'individual'
+  levelForm.genderScope = item.genderScope || 'open'
+  levelForm.minMembers = item.minMembers ?? ''
+  levelForm.maxMembers = item.maxMembers ?? ''
   showLevelModal.value = true
 }
 
@@ -238,43 +211,47 @@ function closeLevelModal() {
 }
 
 async function submitLevelForm() {
-  if (!levelForm.eventName || !levelForm.groupName || !levelForm.levelName.trim()) {
+  if (!levelForm.eventId || !levelForm.contestGroupId || !levelForm.levelName.trim()) {
     showToast('请填写完整信息', 'error')
+    return
+  }
+  if (levelForm.signupType === 'team'
+      && (!Number.isInteger(Number(levelForm.minMembers))
+        || !Number.isInteger(Number(levelForm.maxMembers))
+        || Number(levelForm.minMembers) < 1
+        || Number(levelForm.maxMembers) < Number(levelForm.minMembers))) {
+    showToast('团队项目人数范围不正确', 'error')
     return
   }
 
   loading.value = true
   try {
-    if (levelModalMode.value === 'add') {
-      const newItem = {
-        id: `lvl-${Date.now()}`,
-        eventName: levelForm.eventName,
-        matchType: '竞技',
-        gender: '男',
-        groupName: levelForm.groupName,
-        levelName: levelForm.levelName.trim(),
-        createdAt: new Date().toLocaleDateString(),
-        creator: 'admin',
-        updatedAt: new Date().toLocaleDateString(),
-        updater: 'admin',
-      }
-      updateLevels([newItem, ...levels.value])
-      showToast('添加成功', 'success')
-    } else {
-      const next = levels.value.map((item) => {
-        if (item.id !== levelForm.id) return item
-        return {
-          ...item,
-          eventName: levelForm.eventName,
-          groupName: levelForm.groupName,
-          levelName: levelForm.levelName.trim(),
-          updatedAt: new Date().toLocaleDateString(),
-          updater: 'admin',
-        }
-      })
-      updateLevels(next)
-      showToast('保存成功', 'success')
+    const targetGroupId = Number(levelForm.contestGroupId)
+    const original = levels.value.find(item => Number(item.id) === Number(levelForm.id))
+    if (original && Number(original.contestGroupId) !== targetGroupId) {
+      showToast('编辑时不能更换组别；请删除后在新组别中新增', 'error')
+      return
     }
+    const payload = {
+      contestGroupId: targetGroupId,
+      signupType: levelForm.signupType,
+      genderScope: levelForm.genderScope,
+      itemName: levelForm.levelName.trim(),
+      minMembers: levelForm.signupType === 'team' ? Number(levelForm.minMembers) : null,
+      maxMembers: levelForm.signupType === 'team' ? Number(levelForm.maxMembers) : null,
+      minMale: null,
+      maxMale: null,
+      minFemale: null,
+      maxFemale: null,
+    }
+    const currentItems = levels.value
+      .filter(item => Number(item.contestGroupId) === targetGroupId)
+      .filter(item => !original || Number(item.id) !== Number(original.id))
+      .map(toPersistedItem)
+    currentItems.push(payload)
+    await contestGroupItemApi.replace(targetGroupId, currentItems)
+    await loadLevelsFromBackend()
+    showToast(levelModalMode.value === 'add' ? '添加成功' : '保存成功', 'success')
     showLevelModal.value = false
   } catch (error) {
     showToast(error.message || '操作失败', 'error')
@@ -288,8 +265,14 @@ async function deleteLevel(id, name) {
   
   loading.value = true
   try {
-    const newLevels = levels.value.filter((item) => item.id !== id)
-    updateLevels(newLevels)
+    const target = levels.value.find(item => Number(item.id) === Number(id))
+    if (!target) return
+    const remaining = levels.value
+      .filter(item => Number(item.contestGroupId) === Number(target.contestGroupId))
+      .filter(item => Number(item.id) !== Number(id))
+      .map(toPersistedItem)
+    await contestGroupItemApi.replace(target.contestGroupId, remaining)
+    await loadLevelsFromBackend()
     checkedLevelIds.value = checkedLevelIds.value.filter((x) => x !== id)
     showToast(`已删除级别：${name}`, 'success')
   } catch (error) {
@@ -297,6 +280,34 @@ async function deleteLevel(id, name) {
   } finally {
     loading.value = false
   }
+}
+
+function toPersistedItem(item) {
+  return {
+    contestGroupId: item.contestGroupId,
+    signupType: item.signupType,
+    genderScope: item.genderScope,
+    itemName: item.itemName || item.levelName,
+    minMembers: item.minMembers ?? null,
+    maxMembers: item.maxMembers ?? null,
+    minMale: item.minMale ?? null,
+    maxMale: item.maxMale ?? null,
+    minFemale: item.minFemale ?? null,
+    maxFemale: item.maxFemale ?? null,
+  }
+}
+
+function signupTypeLabel(value) {
+  if (value === 'team') return '团队'
+  if (value === 'mixed') return '混双'
+  return '个人'
+}
+
+function genderScopeLabel(value) {
+  if (value === 'male') return '男'
+  if (value === 'female') return '女'
+  if (value === 'mixed') return '混合'
+  return '不限'
 }
 </script>
 
@@ -333,14 +344,13 @@ async function deleteLevel(id, name) {
             <tr>
               <th class="check-col"><input type="checkbox" :checked="allLevelsChecked" @change="toggleCheckAllLevels" /></th>
               <th>赛事名称</th>
-              <th>比赛类型</th>
+              <th>报名类型</th>
               <th>性别</th>
               <th>组别名称</th>
               <th>级别名称</th>
+              <th>人数范围</th>
               <th>创建时间</th>
-              <th>创建者</th>
               <th>更新时间</th>
-              <th>最后更新者</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -352,16 +362,15 @@ async function deleteLevel(id, name) {
               <td>{{ item.gender }}</td>
               <td>{{ item.groupName }}</td>
               <td>{{ item.levelName }}</td>
-              <td>{{ item.createdAt }}</td>
-              <td>{{ item.creator }}</td>
-              <td>{{ item.updatedAt }}</td>
-              <td>{{ item.updater }}</td>
+              <td>{{ item.signupType === 'team' ? `${item.minMembers}–${item.maxMembers} 人` : '1 人' }}</td>
+              <td>{{ item.createdAt || '-' }}</td>
+              <td>{{ item.updatedAt || '-' }}</td>
               <td class="op-col">
                 <button class="text-op" type="button" @click="editLevel(item)">编辑</button>
                 <button class="text-op danger" type="button" @click="deleteLevel(item.id, item.levelName)">删除</button>
               </td>
             </tr>
-            <tr v-if="pagedLevels.length === 0"><td colspan="11" class="empty-cell">暂无匹配级别</td></tr>
+            <tr v-if="pagedLevels.length === 0"><td colspan="10" class="empty-cell">暂无匹配级别</td></tr>
           </tbody>
         </table>
       </div>
@@ -390,17 +399,36 @@ async function deleteLevel(id, name) {
         <div class="op-body">
           <label class="full-row">
             <span><i>*</i>比赛名称</span>
-            <select v-model="levelForm.eventName">
+            <select v-model.number="levelForm.eventId" @change="levelForm.contestGroupId = ''">
               <option value="">请选择</option>
-              <option v-for="name in eventOptions" :key="name" :value="name">{{ name }}</option>
+              <option v-for="event in eventOptions" :key="event.id" :value="event.id">{{ event.name }}</option>
             </select>
           </label>
 
           <label class="full-row">
             <span><i>*</i>组别名称</span>
-            <select v-model="levelForm.groupName">
+            <select v-model.number="levelForm.contestGroupId">
               <option value="">请选择</option>
-              <option v-for="name in groupOptions" :key="name" :value="name">{{ name }}</option>
+              <option v-for="group in groupOptions" :key="group.id" :value="group.id">{{ group.name }}</option>
+            </select>
+          </label>
+
+          <label class="full-row">
+            <span><i>*</i>报名类型</span>
+            <select v-model="levelForm.signupType">
+              <option value="individual">个人</option>
+              <option value="team">团队</option>
+              <option value="mixed">混双</option>
+            </select>
+          </label>
+
+          <label class="full-row">
+            <span><i>*</i>性别范围</span>
+            <select v-model="levelForm.genderScope">
+              <option value="all">不限</option>
+              <option value="male">男</option>
+              <option value="female">女</option>
+              <option value="mixed">混合</option>
             </select>
           </label>
 
@@ -408,6 +436,17 @@ async function deleteLevel(id, name) {
             <span><i>*</i>级别名称</span>
             <input v-model="levelForm.levelName" type="text" />
           </label>
+
+          <template v-if="levelForm.signupType === 'team'">
+            <label class="full-row">
+              <span><i>*</i>最少人数</span>
+              <input v-model.number="levelForm.minMembers" type="number" min="1" />
+            </label>
+            <label class="full-row">
+              <span><i>*</i>最多人数</span>
+              <input v-model.number="levelForm.maxMembers" type="number" min="1" />
+            </label>
+          </template>
         </div>
 
         <div class="modal-actions">

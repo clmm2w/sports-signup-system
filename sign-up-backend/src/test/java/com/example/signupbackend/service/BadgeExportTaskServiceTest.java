@@ -4,9 +4,11 @@ import com.example.signupbackend.entity.BadgeExportRequest;
 import com.example.signupbackend.entity.BadgeExportSnapshot;
 import com.example.signupbackend.entity.BadgeExportTask;
 import com.example.signupbackend.entity.BadgePerson;
+import com.example.signupbackend.entity.BadgeTemplateRef;
 import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.BadgeExportTaskMapper;
+import com.example.signupbackend.mapper.BadgeExportTaskTemplateMapper;
 import com.example.signupbackend.service.impl.BadgeExportServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -20,6 +22,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.OutputStream;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +43,8 @@ class BadgeExportTaskServiceTest {
     @Mock
     private BadgeExportTaskMapper taskMapper;
     @Mock
+    private BadgeExportTaskTemplateMapper taskTemplateMapper;
+    @Mock
     private BadgeExportServiceImpl badgeExportService;
     @Mock
     private BadgeExportStorageService storageService;
@@ -50,7 +55,14 @@ class BadgeExportTaskServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new BadgeExportTaskService(taskMapper, badgeExportService, storageService, eventService);
+        service = new BadgeExportTaskService(
+                taskMapper,
+                taskTemplateMapper,
+                badgeExportService,
+                storageService,
+                eventService,
+                1
+        );
     }
 
     @AfterEach
@@ -142,7 +154,17 @@ class BadgeExportTaskServiceTest {
         BadgePerson person = new BadgePerson(
                 "athlete", "张三", "一队", "45KG", null, 61L,
                 "athlete-758", "https://events.example.test/badge-verify?token=test");
-        return new BadgeExportSnapshot(event, List.of(person), "a".repeat(64));
+        return new BadgeExportSnapshot(
+                event,
+                List.of(person),
+                Map.of("athlete", new BadgeTemplateRef(
+                        101L,
+                        "athlete",
+                        "badge-templates/11/athlete/101.png",
+                        "b".repeat(64)
+                )),
+                "a".repeat(64)
+        );
     }
 
     private BadgeExportTask task(String id, Long creatorId, String status) {

@@ -11,6 +11,8 @@ public class SignupDetail {
     private Long signupId;
     private Long athleteId;
     private Long participantId;
+    private Integer delegationNo;
+    private String delegationName;
     private String signupType;
     private String participantName;
     private String participantNumber;

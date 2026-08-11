@@ -16,6 +16,7 @@ public class SignupFullInfoVO {
     private String unitContactPhone;
     private String unitArea;
     private String status;
+    private boolean delegationEnabled;
     
     private List<CoachInfoVO> headCoaches;
     private List<CoachInfoVO> assistantCoaches;
@@ -44,6 +45,8 @@ public class SignupFullInfoVO {
         private String phone;
         private String photoUrl;
         private Long participantId;
+        private Integer delegationNo;
+        private String delegationName;
         private String signupType;
         private String participantName;
         private String participantNumber;

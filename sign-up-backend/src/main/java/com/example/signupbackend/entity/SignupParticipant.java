@@ -11,6 +11,7 @@ public class SignupParticipant {
     private Long eventId;
     private Long unitId;
     private Long signupId;
+    private Integer delegationNo;
     private String participantType;
     private String name;
     private String rosterKey;
