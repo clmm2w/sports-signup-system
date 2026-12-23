@@ -243,7 +243,7 @@ function validateRuleRange(errors, label, min, max) {
   if (min !== null && max !== null && min > max) errors.push(`${label}最少不能大于最多`)
 }
 
-export function buildContestDisplayGroups(groups, contests, groupItems = []) {
+export function buildContestDisplayGroups(groups, contests, groupItems = [], { includeEmpty = false } = {}) {
   const contestMap = new Map()
   const contestInfoMap = new Map()
   ;(contests || []).forEach(contest => {
@@ -286,6 +286,21 @@ export function buildContestDisplayGroups(groups, contests, groupItems = []) {
       contestGroup.rows.push(row)
     }
   })
+
+  if (includeEmpty) {
+    for (const contest of contests || []) {
+      const contestId = String(contest.id)
+      if (!contestGroups.has(contestId)) {
+        contestGroups.set(contestId, {
+          key: `contest-${contestId}`,
+          title: contest.name,
+          contestId: contest.id,
+          projectCode: contest.projectCode,
+          rows: []
+        })
+      }
+    }
+  }
 
   return Array.from(contestGroups.values()).map(contest => ({
     ...contest,

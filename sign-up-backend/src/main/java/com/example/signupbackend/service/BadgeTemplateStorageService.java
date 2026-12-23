@@ -50,6 +50,19 @@ public class BadgeTemplateStorageService {
     @Value("${aliyun.oss.access-key-secret:}")
     private String accessKeySecret;
 
+    // Versioned built-in references participate in export snapshots without an OSS object.
+    private static final String DEFAULT_PREFIX = "builtin:badge/v1/";
+
+    public static boolean isDefault(String key) {
+        return key != null && key.startsWith(DEFAULT_PREFIX);
+    }
+
+    static StoredTemplate defaultTemplate(String role) {
+        String key = DEFAULT_PREFIX + role;
+        return new StoredTemplate(key, "默认模板", 0, BadgeLayoutSpec.WIDTH, BadgeLayoutSpec.HEIGHT,
+                sha256(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
     public StoredTemplate upload(Long eventId, String role, MultipartFile file) {
         validateConfiguration();
         NormalizedTemplate normalized = normalize(file);
@@ -264,7 +277,7 @@ public class BadgeTemplateStorageService {
         return fileName;
     }
 
-    private String sha256(byte[] bytes) {
+    private static String sha256(byte[] bytes) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
         } catch (Exception e) {

@@ -12,6 +12,10 @@ public class BadgeExportSnapshot {
     private Event event;
     private List<BadgePerson> people;
     private Map<String, BadgeTemplateRef> templates;
+    private Map<Long, Long> signupRevisions = Map.of();
+    private Long eventStaffRoleId;
+    private String eventStaffRosterHash;
+    private String exportRoleLabel;
     private String contentHash;
 
     public BadgeExportSnapshot(Event event, List<BadgePerson> people, String contentHash) {

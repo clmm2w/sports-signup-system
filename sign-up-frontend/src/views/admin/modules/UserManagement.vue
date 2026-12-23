@@ -355,14 +355,11 @@ async function deleteBatchUsers() {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>用户管理</h1>
-
     <section class="query-block">
       <div class="query-grid">
-        <label><span>用户名</span><input v-model="userFilters.username" type="text" placeholder="请输入用户名" /></label>
-        <label><span>姓名</span><input v-model="userFilters.name" type="text" placeholder="请输入姓名" /></label>
-        <label><span>手机号</span><input v-model="userFilters.phone" type="text" placeholder="请输入手机号" /></label>
+        <label><span>用户名</span><input v-model="userFilters.username" type="text" /></label>
+        <label><span>姓名</span><input v-model="userFilters.name" type="text" /></label>
+        <label><span>手机号</span><input v-model="userFilters.phone" type="text" /></label>
         <label>
           <span>用户类型</span>
           <select v-model="userFilters.type">
@@ -418,7 +415,7 @@ async function deleteBatchUsers() {
     <div class="modal-mask" v-if="showUserEditModal" @click.self="closeUserEditModal">
       <section class="user-edit-modal">
         <header class="user-edit-head">
-          <h3>用户管理_详情页</h3>
+          <h3>编辑用户</h3>
           <button type="button" class="modal-close" @click="closeUserEditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -449,12 +446,8 @@ async function deleteBatchUsers() {
             <div class="binding-head">
               <h4>关联单位</h4>
             </div>
-
-            <p class="form-hint">单位关联只能通过运动员本人提交申请、单位审核后建立；此处仅展示当前状态。</p>
-
             <article v-if="selectedUserUnit" class="bound-unit-card">
-              <h5>单位名称</h5>
-              <p class="unit-main">{{ selectedUserUnit.name }}</p>
+              <h5>{{ selectedUserUnit.name }}</h5>
               <div class="unit-extra-grid">
                 <div><strong>地区</strong><span>{{ selectedUserUnit.region }}</span></div>
                 <div><strong>单位类型</strong><span>{{ selectedUserUnit.type }}</span></div>
@@ -474,12 +467,12 @@ async function deleteBatchUsers() {
     <div class="modal-mask" v-if="showUserUnitBindModal" @click.self="closeUserUnitBindModal">
       <section class="bind-unit-modal">
         <header class="user-edit-head">
-          <h3>用户管理_关联单位</h3>
+          <h3>关联单位</h3>
           <button type="button" class="modal-close" @click="closeUserUnitBindModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <label class="bind-search">
-          <input v-model="userUnitKeyword" type="text" placeholder="请选择" />
+          <input v-model="userUnitKeyword" type="text" placeholder="搜索单位" aria-label="搜索单位" />
         </label>
 
         <div class="bind-unit-list">
@@ -506,13 +499,13 @@ async function deleteBatchUsers() {
     <div class="modal-mask" v-if="showUserPasswordModal" @click.self="closeUserPasswordModal">
       <section class="simple-modal">
         <header class="simple-modal-head">
-          <h3>用户管理_修改密码</h3>
+          <h3>修改用户密码</h3>
           <button type="button" class="modal-close" @click="closeUserPasswordModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
         <div class="simple-modal-body">
           <label><span>用户名</span><input type="text" :value="userPasswordForm.username" disabled /></label>
-          <label><span>新密码</span><input v-model="userPasswordForm.newPassword" type="password" placeholder="请输入新密码" /></label>
-          <label><span>确认密码</span><input v-model="userPasswordForm.confirmPassword" type="password" placeholder="请确认密码" /></label>
+          <label><span>新密码</span><input v-model="userPasswordForm.newPassword" type="password" /></label>
+          <label><span>确认密码</span><input v-model="userPasswordForm.confirmPassword" type="password" /></label>
         </div>
         <div class="modal-actions roomy-actions">
           <button class="btn btn-primary" type="button" @click="saveUserPassword">保存</button>
@@ -528,10 +521,13 @@ async function deleteBatchUsers() {
           <button type="button" class="modal-close" @click="closeAddUserModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
         <div class="simple-modal-body register-body">
-          <label><input v-model="addUserForm.password" type="password" placeholder="请输入密码" /></label>
-          <label><input v-model="addUserForm.confirmPassword" type="password" placeholder="请确认密码" /></label>
-          <label><input v-model="addUserForm.name" type="text" placeholder="姓名" /></label>
-          <label><input v-model="addUserForm.phone" type="text" placeholder="手机号" /></label>
+          <label><span>密码</span><input v-model="addUserForm.password" type="password" /></label>
+          <label><span>确认密码</span><input v-model="addUserForm.confirmPassword" type="password" /></label>
+          <label><span>姓名</span><input v-model="addUserForm.name" type="text" /></label>
+          <label>
+            <span>登录手机号</span>
+            <input v-model="addUserForm.phone" type="text" />
+          </label>
           <label>
             <span class="required">系统角色</span>
             <select v-model="addUserForm.role">
@@ -539,7 +535,6 @@ async function deleteBatchUsers() {
               <option value="admin">管理员</option>
             </select>
           </label>
-          <p class="form-hint">手机号将作为登录账号。运动员账号必须由本人在小程序完成实名注册，单位账号须走单位申请流程。</p>
         </div>
         <div class="modal-actions roomy-actions single-cta">
           <button class="btn btn-register" type="button" @click="submitAddUser">注册</button>
@@ -551,8 +546,6 @@ async function deleteBatchUsers() {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .panel-card p { margin-top: 0.55rem; color: #475569; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
@@ -608,8 +601,7 @@ async function deleteBatchUsers() {
 .binding-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem; }
 .binding-head h4 { margin: 0; color: #111827; }
 .bound-unit-card { width: 360px; max-width: 100%; border: 2px solid #bfdbfe; border-radius: 8px; background: #f8fafc; padding: 1rem; display: grid; gap: 0.5rem; }
-.bound-unit-card h5 { margin: 0; font-size: 1.5rem; color: #111827; }
-.bound-unit-card .unit-main { margin: 0; color: #111827; font-size: 1.05rem; }
+.bound-unit-card h5 { margin: 0; font-size: 1.05rem; color: #111827; }
 .unit-extra-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; margin-top: 0.4rem; }
 .unit-extra-grid strong { display: block; color: #111827; margin-bottom: 0.24rem; }
 .unit-extra-grid span { color: #1f2937; }

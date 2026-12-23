@@ -2,6 +2,7 @@ package com.example.signupbackend.utils;
 
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -34,7 +35,9 @@ public final class BadgeLayoutSpec {
     public static final double TARGET_RATIO = 90.0 / 130.0;
     public static final double RATIO_TOLERANCE = 0.01;
 
-    public static final List<String> ROLE_ORDER = List.of("athlete", "coach", "leader", "staff");
+    public static final String EVENT_STAFF = "event_staff";
+    public static final List<String> SIGNUP_ROLES = List.of("athlete", "coach", "leader", "staff");
+    public static final List<String> ROLE_ORDER = List.of("athlete", "coach", "leader", "staff", EVENT_STAFF);
     public static final Set<String> ROLE_SET = Set.copyOf(ROLE_ORDER);
     public static final Map<String, String> ROLE_LABELS;
 
@@ -44,6 +47,7 @@ public final class BadgeLayoutSpec {
         labels.put("coach", "教练员");
         labels.put("leader", "领队");
         labels.put("staff", "工作人员");
+        labels.put(EVENT_STAFF, "主办方人员");
         ROLE_LABELS = Map.copyOf(labels);
     }
 
@@ -55,10 +59,20 @@ public final class BadgeLayoutSpec {
     }
 
     public static String requireRole(String role) {
-        String normalized = role == null ? "" : role.trim().toLowerCase();
+        String normalized = role == null ? "" : role.trim().toLowerCase(Locale.ROOT);
         if (!ROLE_SET.contains(normalized)) {
             throw new IllegalArgumentException("不支持的名牌角色：" + role);
         }
         return normalized;
+    }
+
+    public static boolean supportsEventStaff(String registrationMode) {
+        return !"SPORTS_MEET".equals(registrationMode);
+    }
+
+    public static void requireRoleAvailable(String role, String registrationMode) {
+        if (EVENT_STAFF.equals(role) && !supportsEventStaff(registrationMode)) {
+            throw new IllegalArgumentException("该赛事类型暂不支持主办方人员名牌");
+        }
     }
 }

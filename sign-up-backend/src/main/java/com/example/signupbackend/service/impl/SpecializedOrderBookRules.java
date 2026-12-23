@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-final class TaekwondoOrderBookRules {
+final class SpecializedOrderBookRules {
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)");
     private static final Pattern TAEGEUK_PATTERN = Pattern.compile("太极\\s*([一二三四五六七八1-8])\\s*章");
     private static final List<String> AGE_ORDER = List.of(
@@ -20,7 +20,7 @@ final class TaekwondoOrderBookRules {
     );
     private static final Collator CHINESE_COLLATOR = Collator.getInstance(Locale.CHINA);
 
-    private TaekwondoOrderBookRules() {
+    private SpecializedOrderBookRules() {
     }
 
     enum ProjectKind {
@@ -33,7 +33,9 @@ final class TaekwondoOrderBookRules {
         BREAKING(12, "击破分组表", false),
         FITNESS(13, "幼儿体适能分组表", false),
         DANCE(14, "跆拳道舞分组表", true),
-        ELECTRONIC_SPEED(15, "电子竞速分组表", false);
+        ELECTRONIC_SPEED(15, "电子竞速分组表", false),
+        INDIVIDUAL_BINGDAO(16, "兵道个人赛分组表", false),
+        TEAM_BINGDAO(17, "兵道团体赛分组表", true);
 
         private final int code;
         private final String sectionTitle;
@@ -56,19 +58,35 @@ final class TaekwondoOrderBookRules {
         boolean teamCount() {
             return teamCount;
         }
+
+        boolean isBingdao() {
+            return this == INDIVIDUAL_BINGDAO || this == TEAM_BINGDAO;
+        }
     }
 
     static ProjectKind resolveProjectKind(Integer projectCode, String contestName, String signupType) {
+        String name = normalizeText(contestName);
+        String type = normalizeText(signupType).toLowerCase(Locale.ROOT);
+        if (name.contains("兵道")) {
+            if (name.contains("团体") || name.contains("团队")) {
+                return ProjectKind.TEAM_BINGDAO;
+            }
+            if (name.contains("个人")) {
+                return ProjectKind.INDIVIDUAL_BINGDAO;
+            }
+            return "team".equals(type) || Integer.valueOf(ProjectKind.TEAM_BINGDAO.code()).equals(projectCode)
+                    ? ProjectKind.TEAM_BINGDAO
+                    : ProjectKind.INDIVIDUAL_BINGDAO;
+        }
+
         if (projectCode != null) {
             for (ProjectKind kind : ProjectKind.values()) {
-                if (kind.code() == projectCode) {
+                if (kind.code() == projectCode && (!kind.isBingdao() || name.isBlank())) {
                     return kind;
                 }
             }
         }
 
-        String name = normalizeText(contestName);
-        String type = normalizeText(signupType).toLowerCase(Locale.ROOT);
         if (name.contains("电子竞速")) {
             return ProjectKind.ELECTRONIC_SPEED;
         }
@@ -100,10 +118,6 @@ final class TaekwondoOrderBookRules {
             return ProjectKind.INDIVIDUAL_KYORUGI;
         }
         return null;
-    }
-
-    static boolean isSupported(Integer projectCode, String contestName, String signupType) {
-        return resolveProjectKind(projectCode, contestName, signupType) != null;
     }
 
     static String normalizeGender(String gender) {
@@ -138,8 +152,11 @@ final class TaekwondoOrderBookRules {
         if ("无级别".equals(text) || "未知级别".equals(text)) {
             return "";
         }
-        if (kind == ProjectKind.INDIVIDUAL_KYORUGI || kind == ProjectKind.TEAM_KYORUGI) {
+        if (hasWeightClasses(kind)) {
             return normalizeWeight(text);
+        }
+        if (kind == ProjectKind.TEAM_BINGDAO && ("团体赛".equals(text) || "兵道团体赛".equals(text))) {
+            return "";
         }
         if (kind == ProjectKind.POOMSAE_PK
                 || kind == ProjectKind.INDIVIDUAL_POOMSAE
@@ -197,26 +214,28 @@ final class TaekwondoOrderBookRules {
             case ELECTRONIC_SPEED -> "电子竞速" + normalizedGender + group + normalizedLevel;
             case FITNESS -> "幼儿体适能" + normalizedGender + group + normalizedLevel;
             case DANCE -> "跆拳道舞" + group + normalizedLevel;
+            case INDIVIDUAL_BINGDAO -> "兵道个人赛" + normalizedGender + group + normalizedLevel;
+            case TEAM_BINGDAO -> "兵道团体赛" + normalizedGender + group + normalizedLevel;
         };
     }
 
     static Comparator<GroupSortValue> groupComparator(ProjectKind kind) {
-        if (kind == ProjectKind.INDIVIDUAL_KYORUGI || kind == ProjectKind.TEAM_KYORUGI) {
+        if (hasWeightClasses(kind)) {
             return Comparator
                     .comparingInt((GroupSortValue value) -> genderRank(value.gender()))
                     .thenComparingInt(value -> groupRank(value.groupName()))
-                    .thenComparing(GroupSortValue::groupName, TaekwondoOrderBookRules::naturalCompare)
+                    .thenComparing(GroupSortValue::groupName, SpecializedOrderBookRules::naturalCompare)
                     .thenComparingDouble(value -> weightValue(kind, value.level()))
                     .thenComparingInt(value -> plusRank(kind, value.level()))
-                    .thenComparing(GroupSortValue::label, TaekwondoOrderBookRules::naturalCompare);
+                    .thenComparing(GroupSortValue::label, SpecializedOrderBookRules::naturalCompare);
         }
         return Comparator
                 .comparingInt((GroupSortValue value) -> genderRank(value.gender()))
                 .thenComparingInt(value -> ageRank(value.groupName()))
                 .thenComparingInt(value -> groupRank(value.groupName()))
-                .thenComparing(GroupSortValue::groupName, TaekwondoOrderBookRules::naturalCompare)
+                .thenComparing(GroupSortValue::groupName, SpecializedOrderBookRules::naturalCompare)
                 .thenComparingInt(value -> levelRank(kind, value.level()))
-                .thenComparing(GroupSortValue::label, TaekwondoOrderBookRules::naturalCompare);
+                .thenComparing(GroupSortValue::label, SpecializedOrderBookRules::naturalCompare);
     }
 
     static int naturalCompare(String left, String right) {
@@ -276,18 +295,18 @@ final class TaekwondoOrderBookRules {
         return 100;
     }
 
+    private static boolean hasWeightClasses(ProjectKind kind) {
+        return kind == ProjectKind.INDIVIDUAL_KYORUGI
+                || kind == ProjectKind.TEAM_KYORUGI
+                || kind == ProjectKind.INDIVIDUAL_BINGDAO;
+    }
+
     private static double weightValue(ProjectKind kind, String level) {
-        if (kind != ProjectKind.INDIVIDUAL_KYORUGI && kind != ProjectKind.TEAM_KYORUGI) {
-            return 0;
-        }
         Matcher matcher = NUMBER_PATTERN.matcher(normalizeLevel(kind, level));
         return matcher.find() ? Double.parseDouble(matcher.group(1)) : Double.MAX_VALUE;
     }
 
     private static int plusRank(ProjectKind kind, String level) {
-        if (kind != ProjectKind.INDIVIDUAL_KYORUGI && kind != ProjectKind.TEAM_KYORUGI) {
-            return 0;
-        }
         return normalizeLevel(kind, level).contains("+") ? 1 : 0;
     }
 

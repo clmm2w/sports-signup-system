@@ -26,8 +26,14 @@ public interface ContestGroupItemMapper {
             "ORDER BY cgi.contest_group_id, cgi.signup_type, cgi.gender_scope, cgi.item_name</script>")
     List<ContestGroupItem> findByContestGroupIds(@Param("contestGroupIds") List<Long> contestGroupIds);
 
-    @Insert("INSERT INTO contest_group_item (contest_group_id, signup_type, gender_scope, item_name, min_members, max_members, min_male, max_male, min_female, max_female, created_at, updated_at) " +
-            "VALUES (#{contestGroupId}, #{signupType}, #{genderScope}, #{itemName}, #{minMembers}, #{maxMembers}, #{minMale}, #{maxMale}, #{minFemale}, #{maxFemale}, NOW(), NOW())")
+    @Insert("""
+            INSERT INTO contest_group_item (contest_group_id, signup_type, gender_scope, item_name,
+                                            min_members, max_members, min_male, max_male, min_female, max_female,
+                                            max_athletes_per_unit, created_at, updated_at)
+            VALUES (#{contestGroupId}, #{signupType}, #{genderScope}, #{itemName},
+                    #{minMembers}, #{maxMembers}, #{minMale}, #{maxMale}, #{minFemale}, #{maxFemale},
+                    #{maxAthletesPerUnit}, NOW(), NOW())
+            """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(ContestGroupItem item);
 

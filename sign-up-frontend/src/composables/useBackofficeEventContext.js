@@ -24,6 +24,7 @@ export function setBackofficeSelectedEvent(event, user) {
   store[resolveContextKey(user)] = {
     id: Number(event.id),
     name: event.name || '',
+    registrationMode: event.registrationMode || 'STANDARD',
     role: user?.role || '',
     updatedAt: Date.now()
   }

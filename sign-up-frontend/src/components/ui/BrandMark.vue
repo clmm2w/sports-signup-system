@@ -12,10 +12,7 @@ defineProps({
       <path class="track-line" d="M17 14h13M17 21h9M17 28h13" />
       <path class="check-line" d="m19 34 4 4 9-10" />
     </svg>
-    <span v-if="!compact" class="brand-copy">
-      <strong>博樾赛事</strong>
-      <small>BOYUE ARENA</small>
-    </span>
+    <strong v-if="!compact" class="brand-name">博樾赛事</strong>
   </span>
 </template>
 
@@ -53,23 +50,10 @@ defineProps({
   stroke-linejoin: round;
 }
 
-.brand-copy {
-  display: grid;
-  gap: 0.06rem;
-}
-
-.brand-copy strong {
+.brand-name {
   font-size: 1.02rem;
   line-height: 1.1;
   letter-spacing: -0.02em;
-}
-
-.brand-copy small {
-  color: var(--text-muted, #667085);
-  font-family: var(--font-data, ui-monospace, monospace);
-  font-size: 0.61rem;
-  font-weight: 700;
-  letter-spacing: 0.13em;
 }
 
 .compact .brand-symbol {
@@ -81,7 +65,4 @@ defineProps({
   color: white;
 }
 
-.inverse .brand-copy small {
-  color: rgba(255, 255, 255, 0.66);
-}
 </style>

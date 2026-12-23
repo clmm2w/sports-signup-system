@@ -53,6 +53,10 @@ export async function streamAiChat(payload, handlers = {}, signal) {
     }
     throw new Error(message)
   }
+  await consumeAiStream(response, handlers)
+}
+
+export async function consumeAiStream(response, handlers = {}) {
   if (!response.body) {
     throw new Error('当前浏览器不支持流式回答')
   }

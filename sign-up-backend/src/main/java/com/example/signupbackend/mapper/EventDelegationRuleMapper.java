@@ -3,6 +3,9 @@ package com.example.signupbackend.mapper;
 import com.example.signupbackend.entity.DelegationAthleteCount;
 import com.example.signupbackend.entity.DelegationAthleteAssignment;
 import com.example.signupbackend.entity.EventDelegationRule;
+import com.example.signupbackend.entity.EventEntryPolicy;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Update;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
@@ -62,4 +65,11 @@ public interface EventDelegationRuleMapper {
             ORDER BY s.id, spm.athlete_id, delegation_no
             """)
     List<DelegationAthleteAssignment> findEffectiveAthleteAssignments(Long eventId);
+
+    @Update("""
+            UPDATE event SET max_athletes_per_unit = #{policy.maxAthletesPerUnit},
+                max_delegations = #{policy.maxDelegations}, require_previous_full = #{policy.requirePreviousFull}
+            WHERE id = #{eventId}
+            """)
+    void savePolicy(@Param("eventId") Long eventId, @Param("policy") EventEntryPolicy policy);
 }

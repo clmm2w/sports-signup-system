@@ -1,10 +1,11 @@
 <script setup>
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, inject, markRaw, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   BadgeCheck,
   Building2,
   CalendarDays,
+  CalendarRange,
   ChevronRight,
   ClipboardCheck,
   ContactRound,
@@ -31,6 +32,7 @@ import BrandMark from '../../components/ui/BrandMark.vue'
 import { getThumbnailUrl } from '../../utils/imageUrl'
 
 const router = useRouter()
+const setAssistantLauncherTarget = inject('setAssistantLauncherTarget')
 const route = useRoute()
 const { currentUser, logout } = useAuth()
 
@@ -58,6 +60,9 @@ try {
 }
 
 const effectiveSidebarCollapsed = computed(() => isDesktopViewport.value && isSidebarCollapsed.value)
+const eventViewKey = computed(() => route.name === 'sports-meet'
+  ? JSON.stringify([route.name, route.params.eventId, route.query.unitId, route.query.tab])
+  : undefined)
 
 const icon = component => markRaw(component)
 
@@ -71,6 +76,7 @@ const adminGroups = reactive([
       { key: 'audit-event', label: '审核赛事', icon: icon(ClipboardCheck), path: '/admin/audit-event' },
       { key: 'event', label: '赛事管理', icon: icon(CalendarDays), path: '/admin/event' },
       { key: 'event-home', label: '赛事主页', icon: icon(House), path: '/admin/event-home' },
+      { key: 'arrangement', label: '赛事编排', icon: icon(CalendarRange), path: '/admin/arrangement' },
     ],
   },
   {
@@ -100,6 +106,7 @@ const organizerGroups = reactive([
       { key: 'org-dashboard', label: '运营总览', icon: icon(LayoutDashboard), path: '/admin/org-dashboard' },
       { key: 'org-event', label: '赛事管理', icon: icon(CalendarDays), path: '/admin/org-event' },
       { key: 'org-event-home', label: '赛事主页', icon: icon(House), path: '/admin/org-event-home' },
+      { key: 'org-arrangement', label: '赛事编排', icon: icon(CalendarRange), path: '/admin/org-arrangement' },
       { key: 'org-signup', label: '报名审核', icon: icon(ClipboardCheck), path: '/admin/org-signup' },
       { key: 'org-single-signup', label: '参赛报名', icon: icon(Trophy), path: '/admin/org-single-signup' },
       {
@@ -114,7 +121,12 @@ const organizerGroups = reactive([
   },
 ])
 
-const groups = computed(() => isOrganizer.value ? organizerGroups : adminGroups)
+const groups = computed(() => {
+  const base = isOrganizer.value ? organizerGroups : adminGroups
+  if (route.name !== 'sports-meet') return base
+  const hidden = new Set(['group','level','org-config','single-signup','org-single-signup','signup-audit','org-signup','athlete'])
+  return base.map((g,index) => ({ ...g, items: [...g.items.filter(i => !hidden.has(i.key)), ...(index===0 ? [{key:'sports-meet',label:'运动会报名',icon:icon(Trophy),path:route.path}] : [])] })).filter(g => g.items.length)
+})
 
 const activeItem = computed(() => {
   for (const group of groups.value) {
@@ -128,6 +140,7 @@ const activeItem = computed(() => {
 })
 
 const activeLabel = computed(() => {
+  if (route.name === 'sports-meet') return '运动会报名'
   for (const group of groups.value) {
     for (const item of group.items) {
       if (item.path === route.path) return item.label
@@ -338,11 +351,8 @@ watch(() => route.fullPath, () => {
       </div>
 
       <div class="console-identity">
-        <span class="identity-signal"></span>
-        <div>
-          <p>{{ isOrganizer ? 'ORGANIZER ACCESS' : 'SYSTEM ACCESS' }}</p>
-          <strong>{{ isOrganizer ? '主办方工作台' : '赛事运营中枢' }}</strong>
-        </div>
+        <span class="identity-signal" aria-hidden="true"></span>
+        <strong>{{ isOrganizer ? '主办方工作台' : '管理后台' }}</strong>
       </div>
 
       <nav class="sidebar-nav">
@@ -389,11 +399,6 @@ watch(() => route.fullPath, () => {
           </div>
         </section>
       </nav>
-
-      <div class="sidebar-foot">
-        <div class="credential-chip"><span>ACCESS</span><strong>{{ isOrganizer ? 'ORGANIZER' : 'ADMIN' }}</strong></div>
-        <p>博樾赛事 · 安全工作区</p>
-      </div>
     </aside>
 
     <main class="workspace">
@@ -411,36 +416,36 @@ watch(() => route.fullPath, () => {
             <PanelLeftOpen v-if="effectiveSidebarCollapsed" :size="20" aria-hidden="true" />
             <PanelLeftClose v-else :size="20" aria-hidden="true" />
           </button>
-          <div>
-            <p class="workspace-kicker">{{ isOrganizer ? '主办方工作台' : '系统控制台' }}</p>
-            <h1>{{ activeLabel }}</h1>
-          </div>
+          <h1>{{ activeLabel }}</h1>
         </div>
 
-        <div
-          ref="adminMenu"
-          class="admin-menu"
-          :class="{ open: isUserMenuOpen }"
-          @mouseenter="openAdminMenu"
-          @mouseleave="scheduleAdminMenuClose"
-        >
-          <button ref="adminTrigger" type="button" class="admin-trigger" aria-haspopup="menu" :aria-expanded="isUserMenuOpen" @click="toggleAdminMenu">
-            <span class="avatar-icon">
-              <img v-if="currentUser?.avatarUrl" :src="getThumbnailUrl(currentUser.avatarUrl, { width: 96, height: 96 })" alt="" decoding="async" />
-              <UserRound v-else :size="18" aria-hidden="true" />
-            </span>
-            <span class="admin-name">{{ currentUser?.nickname || currentUser?.username || '管理员' }}</span>
-            <ChevronRight class="admin-chevron" :size="15" aria-hidden="true" />
-          </button>
-          <div v-if="isUserMenuOpen" class="admin-dropdown" role="menu">
-            <button type="button" role="menuitem" @click="openProfile"><UserCog :size="17" />个人信息</button>
-            <button type="button" role="menuitem" @click="handleLogout"><LogOut :size="17" />退出登录</button>
+        <div class="workspace-actions">
+          <div :ref="setAssistantLauncherTarget"></div>
+          <div
+            ref="adminMenu"
+            class="admin-menu"
+            :class="{ open: isUserMenuOpen }"
+            @mouseenter="openAdminMenu"
+            @mouseleave="scheduleAdminMenuClose"
+          >
+            <button ref="adminTrigger" type="button" class="admin-trigger" :aria-label="currentUser?.nickname || currentUser?.username || '管理员'" aria-haspopup="menu" :aria-expanded="isUserMenuOpen" @click="toggleAdminMenu">
+              <span class="avatar-icon">
+                <img v-if="currentUser?.avatarUrl" :src="getThumbnailUrl(currentUser.avatarUrl, { width: 96, height: 96 })" alt="" decoding="async" />
+                <UserRound v-else :size="18" aria-hidden="true" />
+              </span>
+              <span class="admin-name">{{ currentUser?.nickname || currentUser?.username || '管理员' }}</span>
+              <ChevronRight class="admin-chevron" :size="15" aria-hidden="true" />
+            </button>
+            <div v-if="isUserMenuOpen" class="admin-dropdown" role="menu">
+              <button type="button" role="menuitem" @click="openProfile"><UserCog :size="17" />个人信息</button>
+              <button type="button" role="menuitem" @click="handleLogout"><LogOut :size="17" />退出登录</button>
+            </div>
           </div>
         </div>
       </header>
 
       <div class="workspace-content">
-        <router-view />
+        <router-view :key="eventViewKey" />
       </div>
     </main>
 
@@ -478,17 +483,16 @@ watch(() => route.fullPath, () => {
 .admin-console { display: flex; min-height: 100vh; background: var(--canvas); color: var(--ink); }
 .sidebar { position: sticky; top: 0; z-index: var(--z-drawer); width: 264px; height: 100vh; border-right: 1px solid var(--line); display: flex; flex-direction: column; flex: 0 0 auto; background: rgba(255,255,255,.94); box-shadow: 8px 0 34px rgba(16,24,40,.04); backdrop-filter: blur(24px) saturate(150%); transition: width var(--duration-panel) var(--ease-out); }
 .sidebar-brand { min-height: 76px; padding: .9rem 1rem; border-bottom: 1px solid var(--line-soft); display: flex; align-items: center; justify-content: space-between; }.sidebar-close { display: none; }
-.console-identity { margin: .9rem .8rem .45rem; padding: .8rem; border: 1px solid #cbd8ef; border-radius: 14px; display: grid; grid-template-columns: 5px minmax(0,1fr); gap: .72rem; align-items: center; background: linear-gradient(135deg,#f5f8ff,#fff); }.identity-signal { width: 5px; height: 100%; min-height: 38px; border-radius: 99px; background: linear-gradient(var(--brand) 0 62%,var(--finish) 62%); }.console-identity p { margin: 0; color: var(--brand); font: 760 .61rem/1 var(--font-data); letter-spacing: .11em; }.console-identity strong { display: block; margin-top: .34rem; color: var(--ink); font-size: .88rem; }
+.console-identity { margin: .9rem .8rem .45rem; padding: .8rem; border: 1px solid #cbd8ef; border-radius: 14px; display: grid; grid-template-columns: 5px minmax(0,1fr); gap: .72rem; align-items: center; background: linear-gradient(135deg,#f5f8ff,#fff); }.identity-signal { width: 5px; height: 100%; min-height: 38px; border-radius: 99px; background: linear-gradient(var(--brand) 0 62%,var(--finish) 62%); }.console-identity strong { color: var(--ink); font-size: .88rem; }
 .sidebar-nav { flex: 1; overflow-y: auto; padding: .3rem .65rem 1rem; scrollbar-width: thin; scrollbar-color: #c5ceda transparent; }.nav-group { margin-top: .68rem; }.nav-group-title { width: 100%; min-height: 34px; border: 0; padding: 0 .55rem; display: flex; align-items: center; gap: .45rem; background: transparent; color: #7b8798; font-size: .7rem; font-weight: 760; letter-spacing: .05em; cursor: pointer; }.nav-group-title span { text-transform: uppercase; }.expand-icon, .sub-expand { margin-left: auto; transition: transform 180ms var(--ease-in-out); }.expand-icon.expanded, .sub-expand.expanded { transform: rotate(90deg); }
 .nav-items { margin-top: .28rem; display: grid; gap: .16rem; }.nav-item, .sub-item { position: relative; width: 100%; min-height: 44px; border: 1px solid transparent; border-radius: 11px; padding: 0 .72rem; display: flex; align-items: center; gap: .66rem; background: transparent; color: #536176; font-size: .88rem; font-weight: 640; text-align: left; cursor: pointer; transition: transform var(--duration-press) var(--ease-out), background var(--duration-fast) ease, color var(--duration-fast) ease, border-color var(--duration-fast) ease; }.nav-item:hover, .sub-item:hover { background: var(--surface-soft); color: var(--ink); }.nav-item.active, .sub-item.active { border-color: #c7d7f5; background: var(--brand-soft); color: var(--brand); font-weight: 740; }.nav-item.active::before, .sub-item.active::before { content: ''; position: absolute; left: -4px; top: 10px; bottom: 10px; width: 3px; border-radius: 99px; background: var(--brand); }.sub-items { margin: .18rem 0 .35rem 1.2rem; padding-left: .5rem; border-left: 1px dashed #c5ced9; display: grid; gap: .12rem; }.sub-item { min-height: 40px; font-size: .83rem; }
-.sidebar-foot { margin-top: auto; padding: .8rem; border-top: 1px solid var(--line-soft); }.credential-chip { border: 1px dashed #bfc8d5; border-radius: 10px; padding: .65rem .72rem; display: flex; align-items: center; justify-content: space-between; background: #f8f9fb; }.credential-chip span { color: var(--text-muted); font: 680 .6rem/1 var(--font-data); letter-spacing: .1em; }.credential-chip strong { color: var(--brand); font: 760 .68rem/1 var(--font-data); }.sidebar-foot p { margin: .5rem 0 0; color: #98a2b3; font-size: .68rem; text-align: center; }
-.workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; }.workspace-header { position: sticky; top: 0; z-index: var(--z-header); min-height: 76px; padding: .8rem clamp(1rem,2vw,1.5rem); border-bottom: 1px solid rgba(215,220,228,.78); display: flex; align-items: center; justify-content: space-between; gap: 1rem; background: rgba(255,255,255,.78); backdrop-filter: blur(20px) saturate(160%); }.workspace-title { display: flex; align-items: center; gap: .75rem; }.workspace-kicker { margin: 0; color: var(--brand); font: 750 .64rem/1 var(--font-data); letter-spacing: .1em; }.workspace-header h1 { margin: .3rem 0 0; color: var(--ink); font-size: 1.24rem; line-height: 1; letter-spacing: -.025em; }.mobile-menu, .desktop-sidebar-toggle { width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 12px; place-items: center; background: #fff; color: var(--ink); cursor: pointer; }.mobile-menu { display: none; }.desktop-sidebar-toggle { display: grid; }
+.workspace { min-width: 0; flex: 1; display: flex; flex-direction: column; }.workspace-header { position: sticky; top: 0; z-index: var(--z-header); min-height: 76px; padding: .8rem clamp(1rem,2vw,1.5rem); border-bottom: 1px solid rgba(215,220,228,.78); display: flex; align-items: center; justify-content: space-between; gap: 1rem; background: rgba(255,255,255,.78); backdrop-filter: blur(20px) saturate(160%); }.workspace-actions { display: flex; flex: 0 0 auto; align-items: center; gap: .5rem; }.workspace-title { display: flex; align-items: center; gap: .75rem; }.workspace-header h1 { margin: 0; color: var(--ink); font-size: 1.24rem; line-height: 1; letter-spacing: -.025em; }.mobile-menu, .desktop-sidebar-toggle { width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 12px; place-items: center; background: #fff; color: var(--ink); cursor: pointer; }.mobile-menu { display: none; }.desktop-sidebar-toggle { display: grid; }
 .admin-menu { position: relative; }.admin-trigger { min-height: 44px; border: 1px solid var(--line); border-radius: 999px; padding: 0 .68rem 0 .38rem; display: flex; align-items: center; gap: .5rem; background: #fff; color: var(--ink); font-weight: 680; cursor: pointer; }.avatar-icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: var(--brand-soft); color: var(--brand); }.avatar-icon img { width: 100%; height: 100%; object-fit: cover; }.admin-chevron { color: var(--text-muted); transform: rotate(90deg); transition: transform 180ms var(--ease-in-out); }.admin-menu.open .admin-chevron { transform: rotate(-90deg); }.admin-dropdown { position: absolute; top: calc(100% + 8px); right: 0; min-width: 150px; padding: .4rem; border: 1px solid var(--line); border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: var(--shadow-lift); backdrop-filter: blur(18px); transform-origin: top right; animation: admin-menu-materialize 180ms var(--ease-out) both; }.admin-dropdown::before { content: ''; position: absolute; left: 0; right: 0; top: -9px; height: 9px; }.admin-dropdown button { width: 100%; min-height: 40px; border: 0; border-radius: 10px; padding: 0 .65rem; display: flex; align-items: center; gap: .5rem; background: transparent; color: var(--text-secondary); cursor: pointer; }.admin-dropdown button:hover { background: var(--surface-soft); color: var(--ink); }
 @keyframes admin-menu-materialize { from { opacity: 0; transform: translateY(-5px) scale(.98); } }
 .workspace-content { min-width: 0; flex: 1; overflow: auto; padding: clamp(.75rem,2vw,1.25rem); }.sidebar-scrim { display: none; }
 .sidebar-collapsed .sidebar { width: 72px; }
 .sidebar-collapsed .sidebar-brand { justify-content: center; padding-inline: .5rem; }
-.sidebar-collapsed .console-identity, .sidebar-collapsed .sidebar-foot { display: none; }
+.sidebar-collapsed .console-identity { display: none; }
 .sidebar-collapsed .sidebar-nav { padding: .55rem .5rem 1rem; }
 .sidebar-collapsed .nav-group { margin-top: .3rem; }
 .sidebar-collapsed .nav-group + .nav-group { padding-top: .45rem; border-top: 1px solid var(--line-soft); }
@@ -510,7 +514,7 @@ watch(() => route.fullPath, () => {
 .sidebar-scrim-enter-active { transition: opacity var(--duration-base) var(--ease-out); }
 .sidebar-scrim-leave-active { transition: opacity var(--duration-fast) var(--ease-out); }
 .sidebar-scrim-enter-from, .sidebar-scrim-leave-to { opacity: 0; }
-@media (max-width: 560px) { .workspace-content { padding: .5rem; }.workspace-kicker { display: none; }.workspace-header h1 { margin: 0; font-size: 1.08rem; }.admin-name { display: none; }.admin-trigger { padding-right: .38rem; }.sidebar { width: min(86vw, 300px); } }
+@media (max-width: 560px) { .workspace-content { padding: .5rem; }.workspace-header h1 { font-size: 1.08rem; }.admin-name { display: none; }.admin-trigger { padding-right: .38rem; }.sidebar { width: min(86vw, 300px); } }
 @media (prefers-reduced-motion: reduce) { .sidebar, .expand-icon, .sub-expand, .collapsed-submenu-enter-active, .collapsed-submenu-leave-active { transition: none; }.admin-dropdown { animation: admin-menu-fade 120ms var(--ease-out) both; }.sidebar-scrim-enter-active, .sidebar-scrim-leave-active { transition: opacity 120ms var(--ease-out); } @keyframes admin-menu-fade { from { opacity: 0; } } }
 @media (prefers-reduced-transparency: reduce) { .sidebar, .workspace-header, .admin-dropdown, .collapsed-submenu-popover { background: #fff; backdrop-filter: none; }.sidebar-scrim { backdrop-filter: none; } }
 </style>

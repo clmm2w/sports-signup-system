@@ -83,7 +83,7 @@ public class SignupDetailSqlProvider {
             sql.append(" AND a.gender = #{gender}");
         }
         if (params.get("organizerId") != null) {
-            sql.append(" AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))");
+            sql.append(" AND (e.organizer_id = #{organizerId} OR e.creator_id = #{organizerId})");
         }
         return sql.toString();
     }

@@ -7,4 +7,5 @@ import java.util.List;
 @Data
 public class EventDelegationRulesRequest {
     private List<EventDelegationRule> rules;
+    private EventEntryPolicy policy;
 }

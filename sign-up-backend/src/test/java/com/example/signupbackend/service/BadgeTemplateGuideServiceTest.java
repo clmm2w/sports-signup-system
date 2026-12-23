@@ -17,28 +17,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BadgeTemplateGuideServiceTest {
     @Test
-    void kitContainsPdfFourOverlaysAndFourExamples() throws Exception {
+    void kitContainsPdfOverlaysAndExamplesForAllBadgeTemplates() throws Exception {
         BadgeTemplateGuideService service = new BadgeTemplateGuideService();
 
         Map<String, byte[]> entries = unzip(service.createKit());
 
-        assertEquals(9, entries.size());
+        assertEquals(11, entries.size());
         assertEquals(Set.of(
                 "名牌模板设计指引.pdf",
                 "定位叠层/运动员定位叠层.png",
                 "定位叠层/教练员定位叠层.png",
                 "定位叠层/领队定位叠层.png",
                 "定位叠层/工作人员定位叠层.png",
+                "定位叠层/主办方人员定位叠层.png",
                 "效果示例/运动员效果示例.png",
                 "效果示例/教练员效果示例.png",
                 "效果示例/领队效果示例.png",
-                "效果示例/工作人员效果示例.png"
+                "效果示例/工作人员效果示例.png",
+                "效果示例/主办方人员效果示例.png"
         ), entries.keySet());
 
         byte[] pdf = entries.get("名牌模板设计指引.pdf");
         assertNotNull(pdf);
         PdfReader reader = new PdfReader(pdf);
-        assertEquals(5, reader.getNumberOfPages());
+        assertEquals(6, reader.getNumberOfPages());
         reader.close();
 
         byte[] athleteOverlay = entries.get("定位叠层/运动员定位叠层.png");

@@ -14,6 +14,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.any;
 
 @ExtendWith(MockitoExtension.class)
 class ContestGroupServiceImplYearRangeTest {
@@ -49,6 +51,15 @@ class ContestGroupServiceImplYearRangeTest {
         contestGroupService.createContestGroup(group);
 
         assertEquals("-", group.getYears());
+    }
+
+    @Test
+    void invalidLaterGroupDoesNotPartiallySaveBatch() {
+        ContestGroup valid = group("2019-1-1 至 2099-12-31");
+        ContestGroup invalid = group("not a date range");
+        assertThrows(IllegalArgumentException.class,
+                () -> contestGroupService.createBatch(java.util.List.of(valid, invalid)));
+        verify(contestGroupMapper, never()).insert(any());
     }
 
     private ContestGroup group(String years) {

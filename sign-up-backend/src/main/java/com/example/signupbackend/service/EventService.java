@@ -13,6 +13,7 @@ public interface EventService {
     List<Event> findByConditions(String status, String keyword);
     List<Event> findByCreatorId(Long creatorId);
     List<Event> findByOrganizerId(Long organizerId);
+    List<EventBriefInfoVO> findActiveApprovedByOrganizerId(Long id);
     List<EventBriefInfoVO> findActiveApprovedByOrganizerAccount(String account);
     Map<String, Object> findByConditionsWithPage(String status, String auditStatus, String keyword, int page, int size);
     Long createEvent(Event event);

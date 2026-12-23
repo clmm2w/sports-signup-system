@@ -1,6 +1,8 @@
 <script setup>
+import { useRouter } from 'vue-router'
+const sportsRouter = useRouter()
 import { computed, ref, onMounted } from 'vue'
-import { CalendarDays, MapPin } from '@lucide/vue'
+import { Image as ImageIcon, MapPin } from '@lucide/vue'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
@@ -8,9 +10,11 @@ import { useOrderBook } from '../../../composables/useOrderBook'
 import { useBadgeExport } from '../../../composables/useBadgeExport'
 import { useWeighInSheetExport } from '../../../composables/useWeighInSheetExport'
 import { findBackofficeSelectedEvent, setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
-import { eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
+import { loadEventContestConfig, eventApi, contestGroupApi, contestGroupItemApi, contestApi, unitApi, coachApi, athleteApi, signupApi, signupDetailApi, signupCoachApi } from '../../../utils/api'
+import TeamScoringEditor from '../../../components/TeamScoringEditor.vue'
 import EventConfigEditor from '../../../components/EventConfigEditor.vue'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
+import BuilderManualChecks from '../builder/BuilderManualChecks.vue'
 import BadgeTemplatePanel from '../../../components/BadgeTemplatePanel.vue'
 import { buildContestDisplayGroups, downloadEventConfigTemplate, loadProjectCatalog, parseEventConfigWorkbook } from '../../../utils/projectCatalog'
 import { loadXlsx } from '../../../utils/xlsxLoader'
@@ -49,6 +53,12 @@ const adminSelectedEvent = computed(() => {
   return adminEventList.value.find((item) => item.id === adminEventSelectedId.value) || adminEventList.value[0] || null
 })
 
+const isSportsMeet = computed(() => adminSelectedEvent.value?.registrationMode === 'SPORTS_MEET')
+
+function openSportsMeet() {
+  sportsRouter.push(`/admin/sports-meet/${adminEventSelectedId.value}`)
+}
+
 async function loadEvents() {
   loading.value = true
   try {
@@ -70,14 +80,15 @@ async function loadEvents() {
 }
 
 async function loadContestGroups(eventId) {
+  if (adminEventList.value.find(e => Number(e.id) === Number(eventId))?.registrationMode === 'SPORTS_MEET') {
+    adminContestGroups.value = []
+    adminContestOpenKeys.value = new Set()
+    return
+  }
   try {
-    const [groupRes, contestRes, itemRes] = await Promise.all([
-      contestGroupApi.getList({ eventId }),
-      contestApi.getList(eventId),
-      contestGroupItemApi.getList({ eventId })
-    ])
+    const [contestRes, groupRes, itemRes] = await loadEventContestConfig(eventId)
 
-    adminContestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [], itemRes.data || [])
+    adminContestGroups.value = buildContestDisplayGroups(groupRes.data || [], contestRes.data || [], itemRes.data || [], { includeEmpty: true })
     if (adminContestGroups.value.length > 0) {
       adminContestOpenKeys.value = new Set(adminContestGroups.value.map((g) => g.key))
     }
@@ -155,12 +166,12 @@ async function confirmExportOrderBook(format) {
   await exportGeneratedOrderBook(adminEventSelectedId.value, showToast, format)
 }
 
-async function exportCurrentEventBadges() {
+async function exportCurrentEventBadges(selection) {
   if (!adminEventSelectedId.value) {
     showToast('请先选择赛事', 'error')
     return
   }
-  await exportBadges({ eventId: adminEventSelectedId.value }, showToast)
+  await exportBadges({ ...selection, eventId: adminEventSelectedId.value }, showToast)
 }
 
 function openBadgeTemplatePanel() {
@@ -258,7 +269,7 @@ async function onAdminConfigImportChange(event) {
     const workbook = XLSX.read(arrayBuffer, { type: 'array' })
     const [catalog, existingContestRes] = await Promise.all([
       loadProjectCatalog(contestApi),
-      contestApi.getList(adminEventSelectedId.value)
+      contestApi.getList(adminEventSelectedId.value, { fresh: true })
     ])
     projectCatalog.value = catalog
     const parsed = parseEventConfigWorkbook(XLSX, workbook, {
@@ -686,13 +697,12 @@ onMounted(() => {
 <template>
   <div class="panel-card event-home-panel">
     <section class="admin-event-top">
-      <p class="panel-kicker">赛事主页</p>
       <div class="admin-event-picker">
-        <label>赛事名称</label>
+        <label for="admin-event-search">赛事名称</label>
         <div class="admin-event-picker-main">
-          <input v-model="adminEventSearch" type="text" placeholder="请输入赛事名称" />
+          <input id="admin-event-search" v-model="adminEventSearch" type="text" />
           <button type="button" class="btn btn-primary" @click="searchAdminEvent">查询</button>
-          <select v-model="adminEventSelectedId" @change="chooseAdminEvent">
+          <select v-model="adminEventSelectedId" aria-label="选择赛事" @change="chooseAdminEvent">
             <option v-for="item in adminEventOptions" :key="item.id" :value="item.id">{{ item.name }}</option>
           </select>
         </div>
@@ -702,56 +712,54 @@ onMounted(() => {
     <section v-if="adminSelectedEvent" class="admin-event-hero">
       <div class="admin-event-logo" aria-hidden="true">
         <img v-if="adminSelectedEvent.coverUrl" :src="getThumbnailUrl(adminSelectedEvent.coverUrl, { width: 1200, height: 640, quality: 86 })" alt="" decoding="async" fetchpriority="high" />
-        <span v-else>赛事图</span>
+        <ImageIcon v-else :size="26" />
       </div>
       <h2>{{ adminSelectedEvent.name }}</h2>
-      <div class="admin-event-meta">
-        <span><CalendarDays :size="17" />开赛时间：{{ adminSelectedEvent.date }}</span>
-        <span><MapPin :size="17" />赛事地址：{{ adminSelectedEvent.location }}</span>
+      <div v-if="adminSelectedEvent.location" class="admin-event-meta">
+        <MapPin :size="17" aria-hidden="true" />
+        <span>{{ adminSelectedEvent.location }}</span>
       </div>
       <div class="admin-event-hero-actions">
-        <button type="button" class="btn btn-orange" @click="openAdminSignup">点击报名</button>
-        <button type="button" class="btn btn-outline" :disabled="signupExporting" @click="adminDownloadSignup">
-          {{ signupExporting ? signupExportProgressLabel : '报名信息下载' }}
-        </button>
-        <button type="button" class="btn btn-outline" :disabled="orderBookExporting" @click="handleExportOrderBook">
-          {{ orderBookExporting ? orderBookExportProgressLabel : '导出秩序册' }}
-        </button>
-        <button type="button" class="btn btn-outline" :disabled="weighInSheetExporting" @click="exportCurrentWeighInSheet">
-          {{ weighInSheetExporting ? weighInSheetExportProgressLabel : '导出称重表' }}
-        </button>
-        <button type="button" class="btn btn-outline" @click="openBadgeTemplatePanel">
-          名牌模板与导出
-        </button>
+        <button v-if="isSportsMeet" type="button" class="btn btn-orange" @click="openSportsMeet">进入运动会报名</button>
+        <template v-else>
+          <button type="button" class="btn btn-orange" @click="openAdminSignup">代单位报名</button>
+          <button type="button" class="btn btn-outline" :disabled="signupExporting" @click="adminDownloadSignup">
+            {{ signupExporting ? signupExportProgressLabel : '报名信息下载' }}
+          </button>
+          <button type="button" class="btn btn-outline" :disabled="orderBookExporting" @click="handleExportOrderBook">
+            {{ orderBookExporting ? orderBookExportProgressLabel : '导出秩序册' }}
+          </button>
+          <button type="button" class="btn btn-outline" :disabled="weighInSheetExporting" @click="exportCurrentWeighInSheet">
+            {{ weighInSheetExporting ? weighInSheetExportProgressLabel : '导出称重表' }}
+          </button>
+          <button type="button" class="btn btn-outline" @click="openBadgeTemplatePanel">
+            名牌模板与导出
+          </button>
+        </template>
       </div>
     </section>
 
     <section v-if="adminSelectedEvent" class="admin-event-info-grid">
-      <article class="admin-event-info-panel">
-        <h3>组织机构</h3>
-        <div class="admin-field-grid">
-          <p class="label">主办单位</p>
-          <p class="value">{{ adminSelectedEvent.host || '-' }}</p>
-          <p class="label">承办单位</p>
-          <p class="value">{{ adminSelectedEvent.organizer || '-' }}</p>
-        </div>
-      </article>
+      <dl class="admin-event-info-panel admin-field-grid">
+        <dt>主办单位</dt>
+        <dd>{{ adminSelectedEvent.host || '-' }}</dd>
+        <dt>承办单位</dt>
+        <dd>{{ adminSelectedEvent.organizer || '-' }}</dd>
+        <dt>联系方式</dt>
+        <dd>{{ adminSelectedEvent.contact || '-' }}</dd>
+      </dl>
 
-      <article class="admin-event-info-panel">
-        <h3>报名时间</h3>
-        <div class="admin-field-grid">
-          <p class="label">状态</p>
-          <p class="value">{{ adminSelectedEvent.status }}</p>
-          <p class="label">报名时间</p>
-          <p class="value">{{ adminSelectedEvent.signupStart }} - {{ adminSelectedEvent.signupEnd }}</p>
-          <p class="label">比赛时间</p>
-          <p class="value">{{ adminSelectedEvent.gameStart }} - {{ adminSelectedEvent.gameEnd }}</p>
-          <p class="label">联系方式</p>
-          <p class="value">{{ adminSelectedEvent.contact || '-' }}</p>
-        </div>
-      </article>
+      <dl class="admin-event-info-panel admin-field-grid">
+        <dt>赛事状态</dt>
+        <dd>{{ adminSelectedEvent.status }}</dd>
+        <dt>报名时间</dt>
+        <dd>{{ adminSelectedEvent.signupStart }} - {{ adminSelectedEvent.signupEnd }}</dd>
+        <dt>比赛时间</dt>
+        <dd>{{ adminSelectedEvent.gameStart || adminSelectedEvent.date }}<template v-if="adminSelectedEvent.gameEnd"> - {{ adminSelectedEvent.gameEnd }}</template></dd>
+      </dl>
     </section>
 
+    <BuilderManualChecks v-if="adminSelectedEvent && !isSportsMeet" :event-id="adminSelectedEvent.id" />
     <EventRegulationPanel
       v-if="adminSelectedEvent"
       :event="adminSelectedEvent"
@@ -759,7 +767,8 @@ onMounted(() => {
     />
 
     <BadgeTemplatePanel
-      v-if="adminSelectedEvent"
+      v-if="adminSelectedEvent && !isSportsMeet"
+      :key="adminSelectedEvent.id"
       :event="adminSelectedEvent"
       :badge-exporting="badgeExporting"
       :badge-export-label="badgeExportLabel"
@@ -768,10 +777,11 @@ onMounted(() => {
       @download="downloadCurrentBadges(showToast)"
     />
 
-    <section v-if="adminSelectedEvent" class="admin-contest-section">
+    <section v-if="adminSelectedEvent && !isSportsMeet" class="admin-contest-section">
       <div class="admin-contest-head-row">
         <h3 class="admin-section-title">竞技项目</h3>
         <div class="admin-contest-actions">
+          <TeamScoringEditor :key="adminSelectedEvent.id" :event-id="adminSelectedEvent.id" />
           <button type="button" class="btn btn-orange" @click="adminDownloadConfigTemplate">配置模板下载</button>
           <input id="admin-config-upload" class="hidden-upload" type="file" accept=".xlsx,.xls,.csv,.json" @change="onAdminConfigImportChange" />
           <button type="button" class="btn btn-primary" @click="openAdminConfigImport">导入配置</button>
@@ -791,6 +801,7 @@ onMounted(() => {
         </div>
 
         <div class="admin-contest-table" v-show="isAdminContestOpen(group.key)">
+          <div v-if="!group.rows.length" class="admin-cell">暂无组别</div>
           <div v-for="row in group.rows" :key="group.key + '-' + row.name" class="admin-contest-row" :style="getContestRowGridStyle(row, true)">
             <div class="admin-cell age">
               <p class="admin-group-name">{{ row.name }}</p>
@@ -832,6 +843,7 @@ onMounted(() => {
     </div>
 
     <EventConfigEditor
+      v-if="!isSportsMeet"
       :visible="showConfigEditor"
       :event-id="adminEventSelectedId"
       @close="showConfigEditor = false"
@@ -842,32 +854,32 @@ onMounted(() => {
     <div v-if="showAdminSignupModal" class="admin-modal-overlay" @click.self="closeAdminSignup">
       <div class="admin-signup-modal">
         <div class="admin-modal-header">
-          <h2>报名流程</h2>
+          <h2>代单位报名</h2>
           <button type="button" class="admin-close-btn" @click="closeAdminSignup"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </div>
 
         <div class="admin-progress-steps">
-          <div class="admin-step" :class="{ active: adminCurrentStep >= 1, completed: adminCurrentStep > 1 }">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 1, completed: adminCurrentStep > 1 }" :aria-current="adminCurrentStep === 1 ? 'step' : undefined">
             <div class="admin-step-circle">1</div>
             <div class="admin-step-label">选择单位</div>
           </div>
           <div class="admin-step-line" :class="{ active: adminCurrentStep > 1 }"></div>
-          <div class="admin-step" :class="{ active: adminCurrentStep >= 2, completed: adminCurrentStep > 2 }">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 2, completed: adminCurrentStep > 2 }" :aria-current="adminCurrentStep === 2 ? 'step' : undefined">
             <div class="admin-step-circle">2</div>
-            <div class="admin-step-label">录入领队及教练</div>
+            <div class="admin-step-label">选择带队成员</div>
           </div>
           <div class="admin-step-line" :class="{ active: adminCurrentStep > 2 }"></div>
-          <div class="admin-step" :class="{ active: adminCurrentStep >= 3, completed: adminCurrentStep > 3 }">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 3, completed: adminCurrentStep > 3 }" :aria-current="adminCurrentStep === 3 ? 'step' : undefined">
             <div class="admin-step-circle">3</div>
-            <div class="admin-step-label">选手报名</div>
+            <div class="admin-step-label">选择运动员</div>
           </div>
           <div class="admin-step-line" :class="{ active: adminCurrentStep > 3 }"></div>
-          <div class="admin-step" :class="{ active: adminCurrentStep >= 4, completed: adminCurrentStep > 4 }">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 4, completed: adminCurrentStep > 4 }" :aria-current="adminCurrentStep === 4 ? 'step' : undefined">
             <div class="admin-step-circle">4</div>
-            <div class="admin-step-label">参赛选手</div>
+            <div class="admin-step-label">核对名单</div>
           </div>
           <div class="admin-step-line" :class="{ active: adminCurrentStep > 4 }"></div>
-          <div class="admin-step" :class="{ active: adminCurrentStep >= 5 }">
+          <div class="admin-step" :class="{ active: adminCurrentStep >= 5 }" :aria-current="adminCurrentStep === 5 ? 'step' : undefined">
             <div class="admin-step-circle">5</div>
             <div class="admin-step-label">报名完成</div>
           </div>
@@ -877,7 +889,6 @@ onMounted(() => {
           <Transition name="admin-signup-step" mode="out-in">
           <div :key="adminCurrentStep" class="admin-signup-step-frame">
           <div v-if="adminCurrentStep === 1" class="admin-step-content">
-            <h3>选择单位</h3>
             <div class="admin-unit-list">
               <div
                 v-for="unit in adminUnits"
@@ -887,10 +898,7 @@ onMounted(() => {
                 @click="selectAdminUnit(unit)"
               >
                 <div class="admin-unit-info">
-                  <div class="admin-field">
-                    <span class="admin-field-label">名称</span>
-                    <span class="admin-field-value">{{ unit.name }}</span>
-                  </div>
+                  <strong class="admin-unit-name">{{ unit.name }}</strong>
                   <div class="admin-field">
                     <span class="admin-field-label">地区</span>
                     <span class="admin-field-value">{{ unit.area || '-' }}</span>
@@ -906,7 +914,6 @@ onMounted(() => {
           </div>
 
           <div v-if="adminCurrentStep === 2" class="admin-step-content">
-            <h3>选择带队成员</h3>
             <div class="admin-member-section">
               <div class="admin-section-header">
                 <span class="admin-section-title">教练</span>
@@ -986,7 +993,7 @@ onMounted(() => {
 
             <h3>已选择的参赛人员</h3>
             <div v-if="adminRegisteredAthletes.length === 0" class="admin-empty-state">
-              <p>暂无已选择的运动员，请点击上方按钮选择</p>
+              <p>尚未选择运动员</p>
             </div>
             <div v-else class="admin-registered-athlete-list">
               <div v-for="athlete in adminRegisteredAthletes" :key="athlete.id" class="admin-registered-athlete-item">
@@ -1088,7 +1095,6 @@ onMounted(() => {
           <div v-if="adminCurrentStep === 5" class="admin-step-content admin-complete-step">
             <div class="admin-complete-icon"><IconCheck :size="18" aria-hidden="true" /></div>
             <h3>报名完成</h3>
-            <p>您的报名信息已成功提交</p>
             <button type="button" class="admin-complete-btn" @click="closeAdminSignup">完成</button>
           </div>
           </div>
@@ -1211,9 +1217,8 @@ onMounted(() => {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
 .admin-event-top { border-bottom: 1px solid rgba(148, 163, 184, 0.24); padding-bottom: 0.95rem; }
-.admin-event-picker { margin-top: 0.7rem; display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0.8rem; align-items: center; }
+.admin-event-picker { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 0.8rem; align-items: center; }
 .admin-event-picker label { color: #334155; font-weight: 560; }
 .admin-event-picker-main { display: grid; grid-template-columns: minmax(220px, 360px) auto minmax(260px, 1fr); gap: 0.6rem; align-items: center; }
 .admin-event-picker-main input, .admin-event-picker-main select { height: 40px; border: 1px solid rgba(148, 163, 184, 0.42); border-radius: 10px; padding: 0 0.7rem; background: #fff; }
@@ -1221,12 +1226,12 @@ onMounted(() => {
 .admin-event-logo { width: 90px; height: 66px; border-radius: 12px; margin: 0 auto; border: 1px solid rgba(148, 163, 184, 0.3); background: linear-gradient(145deg, #f8fafc, #e2e8f0); color: #64748b; display: grid; place-items: center; overflow: hidden; }
 .admin-event-logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .admin-event-hero h2 { margin-top: 0.9rem; color: #0f172a; font-size: clamp(1.25rem, 2.3vw, 1.8rem); }
-.admin-event-meta { margin-top: 0.5rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1rem; color: #475569; }
+.admin-event-meta { margin-top: 0.5rem; display: flex; align-items: center; justify-content: center; gap: 0.4rem; color: #475569; }
+.admin-event-meta svg { flex: none; }
 .admin-event-hero-actions { margin-top: 0.85rem; display: inline-flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
 .admin-event-info-grid { margin-top: 1rem; display: grid; grid-template-columns: 1fr 1fr; gap: 0.85rem; }
-.admin-event-info-panel { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.95rem; }
-.admin-event-info-panel h3 { margin: 0 0 0.85rem; color: #0f172a; font-size: 1.2rem; }
-.admin-field-grid { display: grid; grid-template-columns: 110px 1fr; gap: 0.7rem 0.85rem; }
+.admin-event-info-panel { margin: 0; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.95rem; }
+.admin-field-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 0.7rem 0.85rem; }
 .admin-contest-section { margin-top: 1rem; }
 .admin-contest-head-row { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; margin-bottom: 0.8rem; }
 .admin-section-title { margin: 0; color: #0f172a; font-size: 1.4rem; }
@@ -1250,8 +1255,8 @@ onMounted(() => {
 .admin-group-years { margin: 0.4rem 0 0; color: #6b7280; }
 .admin-type-title { margin: 0 0 0.48rem; color: #374151; font-weight: 600; border-bottom: 1px dashed rgba(148, 163, 184, 0.4); padding-bottom: 0.3rem; }
 .admin-type-value { margin: 0; color: #4b5563; line-height: 1.65; }
-.label { color: #374151; font-weight: 560; }
-.value { padding: 0.65rem 0.75rem; border: 1px solid rgba(255, 106, 0, 0.22); border-radius: 10px; background: rgba(255, 255, 255, 0.94); color: #475569; }
+.admin-field-grid dt { color: #374151; font-weight: 560; }
+.admin-field-grid dd { margin: 0; color: #475569; overflow-wrap: anywhere; }
 .btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .btn-primary { background: #2563eb; }
 .btn-green { background: #16a34a; }
@@ -1442,8 +1447,14 @@ onMounted(() => {
 
 .admin-unit-info {
   display: grid;
-  grid-template-columns: 120px 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.6rem 1rem;
+}
+
+.admin-unit-name {
+  grid-column: 1 / -1;
+  color: #111827;
+  overflow-wrap: anywhere;
 }
 
 .admin-field {
@@ -1775,11 +1786,6 @@ onMounted(() => {
 
 .admin-complete-step h3 {
   font-size: 1.6rem;
-  margin-bottom: 0.5rem;
-}
-
-.admin-complete-step p {
-  color: #6b7280;
   margin-bottom: 1.5rem;
 }
 

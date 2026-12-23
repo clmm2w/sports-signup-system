@@ -9,4 +9,5 @@ public class EventDelegationRulesVO {
     private boolean enabled;
     private String fallbackPolicy = "inherit_last";
     private List<EventDelegationRule> rules;
+    private EventEntryPolicy policy;
 }

@@ -11,6 +11,19 @@ import java.time.LocalDateTime;
 @Data
 public class Event {
     private Long id;
+    private String registrationMode;
+    private Integer maxAthletesPerUnit;
+    private Integer maxDelegations;
+    private boolean requirePreviousFull;
+
+    // Optional on create/update. Older clients manage these through the delegation-rules endpoint.
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    private EventDelegationRulesRequest entryRules;
+
+    public EventEntryPolicy entryPolicy() {
+        return new EventEntryPolicy(maxAthletesPerUnit, maxDelegations, requirePreviousFull);
+    }
+
     private String name;
     
     @JsonFormat(pattern = "yyyy-MM-dd")

@@ -66,6 +66,10 @@ public class CoachServiceImpl implements CoachService {
 
     @Override
     public void updateCoach(Coach coach) {
+        Coach stored = coach == null || coach.getId() == null ? null : coachMapper.findById(coach.getId());
+        if (stored == null) throw new IllegalArgumentException("教练/工作人员不存在");
+        if (!java.util.Objects.equals(stored.getUnitId(), coach.getUnitId()))
+            throw new IllegalArgumentException("不能将教练/工作人员移动到其他单位");
         coachMapper.update(coach);
     }
 

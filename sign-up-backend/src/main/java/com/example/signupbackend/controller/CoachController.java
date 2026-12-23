@@ -73,7 +73,11 @@ public class CoachController {
     public Response<?> updateCoach(@RequestHeader(value = "Authorization", required = false) String token,
                                    @RequestBody Coach coach) {
         User currentUser = requireLogin(token);
-        requireWritableUnit(currentUser, coach == null ? null : coach.getUnitId());
+        Coach stored = coach == null || coach.getId() == null ? null : coachService.findById(coach.getId());
+        if (stored == null) throw new IllegalArgumentException("教练/工作人员不存在");
+        requireWritableUnit(currentUser, stored.getUnitId());
+        if (!java.util.Objects.equals(stored.getUnitId(), coach.getUnitId()))
+            throw new IllegalArgumentException("不能将教练/工作人员移动到其他单位");
         coachService.updateCoach(coach);
         return Response.success("更新成功");
     }

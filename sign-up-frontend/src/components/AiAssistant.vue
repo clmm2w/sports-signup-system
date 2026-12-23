@@ -1,13 +1,12 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowUpRight,
   Bot,
-  EyeOff,
   ExternalLink,
-  GripVertical,
   LoaderCircle,
-  MessageCircle,
+  Paperclip,
   Send,
   Square,
   ThumbsDown,
@@ -17,6 +16,12 @@ import {
 import { useAuth } from '../composables/useAuth'
 import { aiApi } from '../utils/api'
 import { streamAiChat } from '../utils/aiStream'
+import { useToast } from '../composables/useToast'
+import { aiEventBuilderEnabled, queueRegulation } from '../utils/eventBuilder'
+
+defineProps({
+  launcherTarget: { type: Object, default: null },
+})
 
 const route = useRoute()
 const router = useRouter()
@@ -30,25 +35,30 @@ const messages = ref([])
 const messageList = ref(null)
 const inputBox = ref(null)
 const streamController = ref(null)
-const assistantRef = ref(null)
-const isHidden = ref(false)
-const position = ref(null)
-const isDragging = ref(false)
-const dragStart = ref(null)
-const didDrag = ref(false)
+const launcher = ref(null)
+const regulationPicker = ref(null)
+const { showToast } = useToast()
+const canBuild = computed(() => aiEventBuilderEnabled && ['admin','organizer'].includes(currentUser.value?.role))
 
-const positionStorageKey = 'ai-assistant-position'
-const assistantStyle = computed(() => {
-  if (!position.value) return undefined
-  return {
-    left: `${position.value.x}px`,
-    top: `${position.value.y}px`,
-    right: 'auto',
-    bottom: 'auto',
+async function openBuilder(event) {
+  if (!canBuild.value || sending.value) return
+  const file = event.target.files?.[0]
+  if (!file) return
+  event.target.value = ''
+  queueRegulation(currentUser.value.id, file, input.value)
+  try {
+    const failure = await router.push({ name: 'event-builder' })
+    if (!failure && router.currentRoute.value.name === 'event-builder') {
+      input.value = ''
+      return
+    }
+  } catch {
+    showToast('未能打开建赛助手，请稍后重试。', 'error')
   }
-})
+  queueRegulation(null)
+}
 
-const canShow = computed(() => isAuthenticated.value && route.name !== 'login')
+const canShow = computed(() => isAuthenticated.value && !['login', 'event-builder', 'event-builder-v2'].includes(route.name))
 const currentEventId = computed(() => {
   const value = route.params.eventId || route.query.eventId
   if (value === undefined || value === null || value === '') return null
@@ -76,119 +86,12 @@ function resetConversation() {
 
 async function toggleOpen() {
   isOpen.value = !isOpen.value
-  if (isOpen.value) {
-    await nextTick()
-    inputBox.value?.focus()
-  }
-}
-
-function hideAssistant() {
-  isOpen.value = false
-  isHidden.value = true
-}
-
-async function revealAssistant() {
-  isHidden.value = false
   await nextTick()
-  constrainPosition()
-}
-
-function getDragBounds() {
-  const root = assistantRef.value
-  if (!root) return null
-
-  const rootRect = root.getBoundingClientRect()
-  let minX = 8
-  let maxX = window.innerWidth - rootRect.width - 8
-  let minY = 8
-  let maxY = window.innerHeight - rootRect.height - 8
-
-  const panel = root.querySelector('.ai-panel')
-  if (panel && window.getComputedStyle(panel).position !== 'fixed') {
-    const panelRect = panel.getBoundingClientRect()
-    const panelOffsetX = panelRect.left - rootRect.left
-    const panelOffsetY = panelRect.top - rootRect.top
-    minX = Math.max(minX, 8 - panelOffsetX)
-    maxX = Math.min(maxX, window.innerWidth - panelRect.width - 8 - panelOffsetX)
-    minY = Math.max(minY, 8 - panelOffsetY)
-    maxY = Math.min(maxY, window.innerHeight - panelRect.height - 8 - panelOffsetY)
+  if (isOpen.value) {
+    inputBox.value?.focus()
+  } else {
+    launcher.value?.focus()
   }
-
-  return {
-    minX: Math.min(minX, maxX),
-    maxX: Math.max(minX, maxX),
-    minY: Math.min(minY, maxY),
-    maxY: Math.max(minY, maxY),
-  }
-}
-
-function clampPosition(nextPosition) {
-  const bounds = getDragBounds()
-  if (!bounds) return nextPosition
-  return {
-    x: Math.round(Math.min(Math.max(nextPosition.x, bounds.minX), bounds.maxX)),
-    y: Math.round(Math.min(Math.max(nextPosition.y, bounds.minY), bounds.maxY)),
-  }
-}
-
-function savePosition() {
-  if (!position.value) return
-  localStorage.setItem(positionStorageKey, JSON.stringify(position.value))
-}
-
-function constrainPosition() {
-  if (!position.value) return
-  position.value = clampPosition(position.value)
-  savePosition()
-}
-
-function startDragging(event) {
-  if (event.button !== undefined && event.button !== 0) return
-  const root = assistantRef.value
-  if (!root) return
-
-  const rootRect = root.getBoundingClientRect()
-  dragStart.value = {
-    pointerId: event.pointerId,
-    clientX: event.clientX,
-    clientY: event.clientY,
-    x: Math.round(rootRect.left),
-    y: Math.round(rootRect.top),
-  }
-  didDrag.value = false
-  isDragging.value = true
-  event.currentTarget.setPointerCapture?.(event.pointerId)
-}
-
-function dragAssistant(event) {
-  const start = dragStart.value
-  if (!start || event.pointerId !== start.pointerId) return
-  const deltaX = event.clientX - start.clientX
-  const deltaY = event.clientY - start.clientY
-  if (!didDrag.value && Math.abs(deltaX) <= 4 && Math.abs(deltaY) <= 4) return
-
-  const nextPosition = clampPosition({
-    x: start.x + deltaX,
-    y: start.y + deltaY,
-  })
-  didDrag.value = true
-  position.value = nextPosition
-}
-
-function stopDragging(event) {
-  if (!dragStart.value || event.pointerId !== dragStart.value.pointerId) return
-  event.currentTarget.releasePointerCapture?.(event.pointerId)
-  dragStart.value = null
-  isDragging.value = false
-  savePosition()
-}
-
-function handleLauncherClick() {
-  if (didDrag.value) {
-    didDrag.value = false
-    return
-  }
-  toggleOpen()
 }
 
 function buildHistory() {
@@ -307,88 +210,49 @@ watch(() => route.fullPath, () => {
   if (isOpen.value) nextTick(() => inputBox.value?.focus())
 })
 
-watch(isOpen, open => {
-  if (open) nextTick(constrainPosition)
-})
-
 watch(canShow, visible => {
-  if (!visible) {
-    isOpen.value = false
-    isHidden.value = false
-  }
+  if (!visible) isOpen.value = false
 })
 
-onMounted(() => {
-  try {
-    const savedPosition = JSON.parse(localStorage.getItem(positionStorageKey))
-    if (Number.isFinite(savedPosition?.x) && Number.isFinite(savedPosition?.y)) {
-      position.value = savedPosition
-      nextTick(constrainPosition)
-    }
-  } catch {
-    localStorage.removeItem(positionStorageKey)
-  }
-  window.addEventListener('resize', constrainPosition)
-})
-
-onBeforeUnmount(() => {
-  streamController.value?.abort()
-  window.removeEventListener('resize', constrainPosition)
-})
+onBeforeUnmount(() => streamController.value?.abort())
 </script>
 
 <template>
-  <button
-    v-if="canShow && isHidden"
-    type="button"
-    class="ai-reopen-button"
-    aria-label="重新打开AI报名助手"
-    title="打开报名助手"
-    @click="revealAssistant"
-  >
-    <MessageCircle :size="20" aria-hidden="true" />
-    <span>报名助手</span>
-  </button>
+  <Teleport v-if="canShow" :to="launcherTarget || 'body'">
+    <button
+      ref="launcher"
+      type="button"
+      class="ai-launcher"
+      :class="{ 'ai-launcher-standalone': !launcherTarget }"
+      :aria-expanded="isOpen"
+      :aria-controls="isOpen ? 'signup-assistant-panel' : undefined"
+      aria-haspopup="dialog"
+      aria-label="报名助手"
+      @click="toggleOpen"
+    >
+      <span class="assistant-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span class="ai-launcher-label">报名助手</span>
+    </button>
+  </Teleport>
 
-  <div
-    v-if="canShow && !isHidden"
-    ref="assistantRef"
-    :class="['ai-assistant', { dragging: isDragging }]"
-    :style="assistantStyle"
-  >
+  <Teleport to="body">
     <transition name="ai-panel">
       <section
-        v-if="isOpen"
+        v-if="canShow && isOpen"
+        id="signup-assistant-panel"
         class="ai-panel"
+        @keydown.esc.stop="toggleOpen"
         role="dialog"
         aria-modal="false"
         aria-label="AI报名助手"
       >
         <header class="ai-header">
-          <button
-            type="button"
-            class="drag-handle"
-            aria-label="拖动报名助手"
-            title="按住拖动"
-            @pointerdown="startDragging"
-            @pointermove="dragAssistant"
-            @pointerup="stopDragging"
-            @pointercancel="stopDragging"
-          >
-            <GripVertical :size="18" aria-hidden="true" />
-          </button>
           <div class="ai-title">
-            <span class="ai-avatar"><Bot :size="20" aria-hidden="true" /></span>
-            <div>
-              <strong>报名助手</strong>
-              <span>系统操作与流程答疑</span>
-            </div>
+            <span class="assistant-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+            <strong>报名助手</strong>
           </div>
           <div class="ai-header-actions">
             <button v-if="messages.length" type="button" class="text-action" @click="resetConversation">新对话</button>
-            <button type="button" class="icon-action" aria-label="隐藏助手" title="隐藏到屏幕边缘" @click="hideAssistant">
-              <EyeOff :size="18" aria-hidden="true" />
-            </button>
             <button type="button" class="icon-action" aria-label="收起助手" title="收起" @click="toggleOpen">
               <X :size="20" aria-hidden="true" />
             </button>
@@ -397,17 +261,23 @@ onBeforeUnmount(() => {
 
         <div ref="messageList" class="ai-messages" aria-live="polite">
           <div v-if="!messages.length" class="ai-welcome">
-            <span class="welcome-icon"><MessageCircle :size="24" aria-hidden="true" /></span>
             <h2>有什么操作问题？</h2>
-            <p>我会结合你的账号、当前页面和赛事状态给出说明。</p>
             <div class="starter-list">
+              <button
+                v-if="canBuild"
+                type="button" @click="router.push({ name: 'event-builder' })"
+              >
+                <span>上传跆拳道规程，AI 创建赛事</span>
+                <ArrowUpRight :size="18" aria-hidden="true" />
+              </button>
               <button
                 v-for="question in starterQuestions"
                 :key="question"
                 type="button"
                 @click="submitQuestion(question)"
               >
-                {{ question }}
+                <span>{{ question }}</span>
+                <ArrowUpRight :size="18" aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -422,7 +292,7 @@ onBeforeUnmount(() => {
                   <LoaderCircle v-if="message.pending && !message.content" class="spin" :size="18" aria-label="正在回答" />
                   <span v-else>{{ message.content }}</span>
                 </div>
-                <p v-if="message.redacted" class="privacy-note">为保护隐私，问题中的敏感信息已隐藏后再处理。</p>
+                <p v-if="message.redacted" class="privacy-note">敏感信息已隐藏。</p>
                 <div v-if="message.actions?.length" class="message-actions">
                   <button
                     v-for="action in message.actions"
@@ -452,6 +322,11 @@ onBeforeUnmount(() => {
 
         <footer class="ai-composer">
           <div class="composer-box">
+            <template v-if="canBuild">
+              <input type="file" hidden ref="regulationPicker" accept=".pdf,.doc,.docx" aria-label="从报名助手选择规程" @change="openBuilder" />
+              <button class="icon-action" type="button" :disabled="sending" title="上传规程创建赛事"
+                aria-label="上传规程创建赛事" @click="regulationPicker.click()"><Paperclip :size="17" /></button>
+            </template>
             <textarea
               ref="inputBox"
               v-model="input"
@@ -481,159 +356,98 @@ onBeforeUnmount(() => {
               <Send :size="17" aria-hidden="true" />
             </button>
           </div>
-          <p>助手仅提供操作指引，实际状态以系统页面为准。</p>
+          <p>操作结果以系统页面为准。</p>
         </footer>
       </section>
     </transition>
-
-    <button
-      type="button"
-      :class="['ai-launcher', { open: isOpen }]"
-      :aria-expanded="isOpen"
-      aria-label="打开AI报名助手"
-      @pointerdown="startDragging"
-      @pointermove="dragAssistant"
-      @pointerup="stopDragging"
-      @pointercancel="stopDragging"
-      @click="handleLauncherClick"
-    >
-      <X v-if="isOpen" :size="24" aria-hidden="true" />
-      <MessageCircle v-else :size="25" aria-hidden="true" />
-      <span v-if="!isOpen">报名助手</span>
-    </button>
-  </div>
+  </Teleport>
 </template>
 
 <style scoped>
-.ai-assistant {
-  --ai-brand: #2256d8;
-  --ai-brand-dark: #173f9e;
-  --ai-ink: #172033;
-  --ai-muted: #6b7280;
-  position: fixed;
-  right: 22px;
-  bottom: 22px;
-  z-index: 2500;
+.ai-launcher,
+.ai-panel {
   font-family: inherit;
 }
 
-.ai-assistant.dragging,
-.ai-assistant.dragging * {
-  user-select: none;
-}
-
-.ai-assistant.dragging .ai-launcher,
-.ai-assistant.dragging .drag-handle {
-  cursor: grabbing;
-}
-
-.ai-reopen-button {
-  position: fixed;
-  top: 50%;
-  right: 0;
-  z-index: 2500;
-  min-height: 118px;
-  border: 0;
-  border-radius: 14px 0 0 14px;
-  padding: 12px 8px;
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  color: #fff;
-  background: linear-gradient(135deg, #2d64e4, #173f9e);
-  box-shadow: 0 12px 28px rgba(30, 73, 170, .28);
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  transform: translateY(-50%);
-}
-
-.ai-reopen-button span {
-  writing-mode: vertical-rl;
-  letter-spacing: 2px;
-}
-
 .ai-launcher {
-  min-width: 58px;
-  height: 54px;
-  border: 0;
-  border-radius: 18px;
-  padding: 0 18px;
-  display: flex;
+  min-height: 42px;
+  padding: 0 12px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 9px;
-  color: #fff;
-  background: linear-gradient(135deg, #2d64e4, #173f9e);
-  box-shadow: 0 14px 34px rgba(30, 73, 170, .3);
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--surface);
   cursor: pointer;
-  touch-action: none;
+  font-size: .875rem;
   font-weight: 700;
-  transition: transform .18s ease, box-shadow .18s ease;
+  white-space: nowrap;
 }
 
-.ai-launcher:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 18px 40px rgba(30, 73, 170, .36);
+.ai-launcher:hover,
+.ai-launcher[aria-expanded="true"] {
+  background: var(--surface-blue);
+  border-color: var(--brand);
 }
 
-.ai-launcher.open {
-  min-width: 54px;
-  width: 54px;
-  padding: 0;
-  border-radius: 50%;
+.ai-launcher:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
 }
+
+.ai-launcher-standalone {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: var(--z-header, 100);
+}
+
+.assistant-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 3px;
+  padding-inline: 3px;
+  transform: skewX(-17deg);
+}
+
+.assistant-mark i {
+  width: 4px;
+  height: 22px;
+  border-radius: 3px;
+  background: var(--brand);
+}
+
+.assistant-mark i:nth-child(2) { height: 17px; }
+.assistant-mark i:nth-child(3) { height: 12px; }
 
 .ai-panel {
-  position: absolute;
-  right: 0;
-  bottom: 68px;
-  width: min(390px, calc(100vw - 28px));
-  height: min(650px, calc(100vh - 110px));
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 2500;
+  width: min(480px, calc(100% - 24px));
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, .25);
-  border-radius: 24px;
-  background: rgba(255, 255, 255, .97);
-  box-shadow: 0 25px 70px rgba(15, 23, 42, .24);
-  backdrop-filter: blur(18px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-material);
 }
 
 .ai-header {
   min-height: 72px;
-  padding: 13px 15px;
+  padding: 14px 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  border-bottom: 1px solid #e9edf5;
-  background:
-    radial-gradient(circle at 85% -20%, rgba(89, 132, 255, .2), transparent 42%),
-    #fff;
-}
-
-.drag-handle {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 38px;
-  border: 0;
-  border-radius: 8px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #94a3b8;
-  background: transparent;
-  cursor: grab;
-  touch-action: none;
-}
-
-.drag-handle:hover {
-  color: var(--ai-brand);
-  background: #f0f5ff;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--surface);
 }
 
 .ai-title,
@@ -648,35 +462,9 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-.ai-avatar,
-.welcome-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  background: linear-gradient(135deg, #346bea, #183e99);
-}
-
-.ai-avatar {
-  width: 39px;
-  height: 39px;
-  border-radius: 13px;
-  box-shadow: 0 7px 16px rgba(34, 86, 216, .2);
-}
-
-.ai-title div {
-  display: grid;
-  gap: 2px;
-}
-
 .ai-title strong {
-  color: var(--ai-ink);
-  font-size: 15px;
-}
-
-.ai-title span {
-  color: var(--ai-muted);
-  font-size: 11px;
+  color: var(--ink);
+  font-size: 1.2rem;
 }
 
 .ai-header-actions {
@@ -686,7 +474,7 @@ onBeforeUnmount(() => {
 .text-action,
 .icon-action {
   border: 0;
-  color: #64748b;
+  color: var(--text-muted);
   background: transparent;
   cursor: pointer;
 }
@@ -707,8 +495,8 @@ onBeforeUnmount(() => {
 
 .icon-action:hover,
 .text-action:hover {
-  color: var(--ai-brand);
-  background: #f0f5ff;
+  color: var(--brand);
+  background: var(--surface-blue);
 }
 
 .ai-messages {
@@ -718,29 +506,14 @@ onBeforeUnmount(() => {
 }
 
 .ai-welcome {
-  padding: 18px 7px 8px;
-  text-align: center;
-}
-
-.welcome-icon {
-  width: 46px;
-  height: 46px;
-  margin-bottom: 13px;
-  border-radius: 16px;
+  padding: 18px 5px 8px;
 }
 
 .ai-welcome h2 {
-  margin: 0;
-  color: var(--ai-ink);
-  font-size: 18px;
-}
-
-.ai-welcome > p {
-  margin: 7px auto 16px;
-  max-width: 280px;
-  color: var(--ai-muted);
-  font-size: 13px;
-  line-height: 1.55;
+  margin: 0 0 19px;
+  color: var(--ink);
+  font-size: clamp(1.45rem, 3vw, 1.85rem);
+  line-height: 1.25;
 }
 
 .starter-list {
@@ -749,20 +522,26 @@ onBeforeUnmount(() => {
 }
 
 .starter-list button {
-  min-height: 42px;
-  border: 1px solid #dfe7f5;
+  min-height: 49px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--line);
   border-radius: 13px;
   padding: 9px 12px;
-  color: #31415f;
-  background: #f8faff;
+  color: var(--text-secondary);
+  background: var(--surface);
   text-align: left;
   cursor: pointer;
   transition: border-color .16s ease, background .16s ease;
 }
 
+.starter-list svg { color: var(--brand); flex-shrink: 0; }
+
 .starter-list button:hover {
-  border-color: #a9c1f8;
-  background: #f0f5ff;
+  border-color: var(--brand);
+  background: var(--surface-blue);
 }
 
 .ai-message-row {
@@ -784,8 +563,8 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   border-radius: 10px;
-  color: var(--ai-brand);
-  background: #eaf0ff;
+  color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .message-stack {
@@ -795,8 +574,8 @@ onBeforeUnmount(() => {
 .message-bubble {
   border-radius: 6px 17px 17px 17px;
   padding: 10px 12px;
-  color: #27324a;
-  background: #f1f4f9;
+  color: var(--ink);
+  background: var(--surface-soft);
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13.5px;
@@ -805,8 +584,8 @@ onBeforeUnmount(() => {
 
 .user .message-bubble {
   border-radius: 17px 17px 6px 17px;
-  color: #fff;
-  background: linear-gradient(135deg, #2c63e2, #1d4db8);
+  color: var(--surface);
+  background: var(--brand-strong);
 }
 
 .message-bubble.pending {
@@ -820,7 +599,7 @@ onBeforeUnmount(() => {
 
 .privacy-note {
   margin: 5px 2px 0;
-  color: #8a6270;
+  color: var(--text-muted);
   font-size: 10.5px;
 }
 
@@ -832,14 +611,14 @@ onBeforeUnmount(() => {
 
 .message-actions button {
   min-height: 31px;
-  border: 1px solid #b9caf3;
+  border: 1px solid var(--line);
   border-radius: 9px;
   padding: 5px 9px;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--ai-brand-dark);
-  background: #f6f8ff;
+  color: var(--brand-strong);
+  background: var(--surface-blue);
   cursor: pointer;
   font-size: 11.5px;
   font-weight: 650;
@@ -849,7 +628,7 @@ onBeforeUnmount(() => {
   min-height: 24px;
   margin-top: 5px;
   gap: 3px;
-  color: #8a94a6;
+  color: var(--text-muted);
   font-size: 10.5px;
 }
 
@@ -861,46 +640,47 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #7a869b;
+  color: var(--text-muted);
   background: transparent;
   cursor: pointer;
 }
 
 .message-feedback button:hover {
-  color: var(--ai-brand);
-  background: #edf2ff;
+  color: var(--brand);
+  background: var(--surface-blue);
 }
 
 .ai-composer {
   padding: 10px 13px 11px;
-  border-top: 1px solid #e9edf5;
-  background: #fff;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
 }
 
 .composer-box {
   min-height: 46px;
-  border: 1px solid #d9e0ec;
+  border: 1px solid var(--line);
   border-radius: 15px;
   padding: 7px 7px 7px 11px;
   display: flex;
   align-items: flex-end;
   gap: 7px;
-  background: #fbfcff;
+  background: var(--canvas);
   transition: border-color .16s ease, box-shadow .16s ease;
 }
 
 .composer-box:focus-within {
-  border-color: #91aff2;
-  box-shadow: 0 0 0 3px rgba(55, 103, 220, .1);
+  border-color: var(--brand);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .composer-box textarea {
+  min-width: 0;
   width: 100%;
   max-height: 90px;
   border: 0;
   outline: 0;
   resize: none;
-  color: var(--ai-ink);
+  color: var(--ink);
   background: transparent;
   font: inherit;
   font-size: 13px;
@@ -916,24 +696,24 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
-  background: var(--ai-brand);
+  color: var(--surface);
+  background: var(--brand);
   cursor: pointer;
 }
 
 .send-button:disabled {
-  color: #aab3c2;
-  background: #e6e9ef;
+  color: var(--text-muted);
+  background: var(--surface-soft);
   cursor: default;
 }
 
 .send-button.stop {
-  background: #354055;
+  background: var(--text-secondary);
 }
 
 .ai-composer > p {
   margin: 7px 1px 0;
-  color: #99a1af;
+  color: var(--text-muted);
   text-align: center;
   font-size: 9.5px;
 }
@@ -941,42 +721,38 @@ onBeforeUnmount(() => {
 .ai-panel-enter-active,
 .ai-panel-leave-active {
   transition: opacity .18s ease, transform .22s cubic-bezier(.22, 1, .36, 1);
-  transform-origin: bottom right;
 }
 
 .ai-panel-enter-from,
 .ai-panel-leave-to {
   opacity: 0;
-  transform: translateY(12px) scale(.96);
+  transform: translateX(10px);
 }
 
 @keyframes ai-spin {
   to { transform: rotate(360deg); }
 }
 
-@media (max-width: 640px) {
-  .ai-assistant {
-    right: 14px;
-    bottom: 14px;
+@media (max-width: 560px) {
+  .ai-launcher {
+    width: 42px;
+    padding: 0;
+  }
+
+  .ai-launcher-label {
+    display: none;
   }
 
   .ai-panel {
-    position: fixed;
-    inset: 10px 10px 78px;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
     width: auto;
-    height: auto;
-    border-radius: 20px;
+    border-radius: var(--radius-card);
   }
 
-  .ai-reopen-button {
-    top: auto;
-    bottom: 84px;
-    min-height: 94px;
-    transform: none;
-  }
-
-  .ai-launcher {
-    height: 50px;
+  .ai-panel-enter-from,
+  .ai-panel-leave-to {
+    transform: translateY(8px);
   }
 }
 

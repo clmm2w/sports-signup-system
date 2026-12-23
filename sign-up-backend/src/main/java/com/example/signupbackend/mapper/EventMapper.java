@@ -16,13 +16,23 @@ public interface EventMapper {
     @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id ORDER BY e.date DESC")
     List<Event> findAll();
 
-    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.id = #{id}")
+    @Select("""
+            SELECT id FROM event WHERE audit_status='approved'
+                OR organizer_id=#{manager} OR creator_id=#{manager}
+            """)
+    List<Long> findPublishedOrManagedIds(@Param("manager") Long manager);
+
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, NULLIF(TRIM(o.nickname), '') AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.id = #{id}")
     Event findById(Long id);
 
     @Select("SELECT * FROM event WHERE id = #{id} FOR UPDATE")
     Event findByIdForUpdate(Long id);
 
-    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.audit_status = 'approved' ORDER BY e.date DESC")
+    // Registration readers may run concurrently; event/rule writers still use FOR UPDATE.
+    @Select("SELECT * FROM event WHERE id = #{id} FOR SHARE")
+    Event findByIdForShare(Long id);
+
+    @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, NULLIF(TRIM(o.nickname), '') AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.audit_status = 'approved' ORDER BY e.date DESC")
     List<Event> findApproved();
 
     @Select("<script>" +
@@ -56,11 +66,17 @@ public interface EventMapper {
     @Select("SELECT e.*, COALESCE(NULLIF(u.nickname, ''), u.username) AS creatorName, COALESCE(NULLIF(o.nickname, ''), o.username) AS organizerNickname FROM event e LEFT JOIN user u ON e.creator_id = u.id LEFT JOIN user o ON e.organizer_id = o.id WHERE e.organizer_id = #{organizerId} ORDER BY e.date DESC")
     List<Event> findByOrganizerId(Long organizerId);
 
-    @Insert("INSERT INTO event (name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, cover_url, creator_id, created_at, updated_at) VALUES (#{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{coverUrl}, #{creatorId}, NOW(), NOW())")
+    @Insert("INSERT INTO event (team_scoring, registration_mode, name, date, location, status, audit_status, host, organizer_id, signup_start, signup_end, game_start, game_end, contact, cover_url, creator_id, created_at, updated_at) VALUES ('[]', COALESCE(#{registrationMode}, 'STANDARD'), #{name}, #{date}, #{location}, #{status}, 'pending', #{host}, #{organizerId}, #{signupStart}, #{signupEnd}, #{gameStart}, #{gameEnd}, #{contact}, #{coverUrl}, #{creatorId}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Event event);
 
-    @Update("UPDATE event SET name = #{name}, date = #{date}, location = #{location}, status = #{status}, audit_status = #{auditStatus}, host = #{host}, organizer_id = #{organizerId}, signup_start = #{signupStart}, signup_end = #{signupEnd}, game_start = #{gameStart}, game_end = #{gameEnd}, contact = #{contact}, cover_url = #{coverUrl}, updated_at = NOW() WHERE id = #{id}")
+    @Select("SELECT team_scoring FROM event WHERE id = #{id}")
+    String getTeamScoring(Long id);
+
+    @Update("UPDATE event SET team_scoring = #{rules} WHERE id = #{id}")
+    void saveTeamScoring(@Param("id") Long id, @Param("rules") String rules);
+
+    @Update("UPDATE event SET registration_mode = COALESCE(#{registrationMode}, registration_mode), name = #{name}, date = #{date}, location = #{location}, status = #{status}, audit_status = #{auditStatus}, host = #{host}, organizer_id = #{organizerId}, signup_start = #{signupStart}, signup_end = #{signupEnd}, game_start = #{gameStart}, game_end = #{gameEnd}, contact = #{contact}, cover_url = #{coverUrl}, updated_at = NOW() WHERE id = #{id}")
     void update(Event event);
 
     @Update("UPDATE event SET status = #{status}, updated_at = NOW() WHERE id = #{id}")

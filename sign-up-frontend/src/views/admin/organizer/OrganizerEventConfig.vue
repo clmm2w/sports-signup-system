@@ -16,40 +16,29 @@ defineProps({
     <div class="module-head">
       <div>
         <h3>赛事配置</h3>
-        <p>复用管理端的组别管理与级别管理能力，仅保留赛事规则相关配置。</p>
       </div>
       <button type="button" class="module-action">保存配置</button>
-    </div>
-
-    <div class="module-toolbar">
-      <span class="toolbar-chip active">组别管理</span>
-      <span class="toolbar-chip">级别管理</span>
-      <span class="toolbar-chip">规则说明</span>
     </div>
 
     <div class="module-table">
       <div class="module-table-row module-table-head">
         <span>配置项</span>
         <span>示例内容</span>
-        <span>来源</span>
         <span>操作</span>
       </div>
       <div class="module-table-row">
         <span>组别管理</span>
         <span>{{ groups[0]?.groupName || '小学组 / 初中组 / 公开组' }}</span>
-        <span>复用管理端</span>
         <span>进入</span>
       </div>
       <div class="module-table-row">
         <span>级别管理</span>
         <span>{{ levels[0]?.levelName || '男35kg / 女43kg / 段位组' }}</span>
-        <span>复用管理端</span>
         <span>进入</span>
       </div>
       <div class="module-table-row">
         <span>规则说明</span>
         <span>赛事范围、报名限制与补充说明</span>
-        <span>主办方自定义</span>
         <span>编辑</span>
       </div>
     </div>
@@ -94,25 +83,6 @@ defineProps({
   white-space: nowrap;
 }
 
-.module-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.6rem;
-}
-
-.toolbar-chip {
-  padding: 0.45rem 0.8rem;
-  border-radius: 999px;
-  background: #f8fafc;
-  color: #475569;
-  font-size: 0.88rem;
-}
-
-.toolbar-chip.active {
-  background: #dbeafe;
-  color: #1d4ed8;
-}
-
 .module-table {
   border: 1px solid rgba(148, 163, 184, 0.18);
   border-radius: 14px;
@@ -121,7 +91,7 @@ defineProps({
 
 .module-table-row {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 0.7fr;
+  grid-template-columns: 2fr 1fr 0.7fr;
   gap: 0.8rem;
   padding: 0.85rem 1rem;
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);

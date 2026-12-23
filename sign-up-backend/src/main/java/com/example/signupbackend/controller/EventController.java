@@ -53,6 +53,7 @@ import java.time.Duration;
 @RestController
 @RequestMapping("/event")
 public class EventController {
+    @Autowired private EventReadAccess readAccess;
     @Autowired
     private EventService eventService;
     
@@ -83,17 +84,25 @@ public class EventController {
     @Value("${app.upload.path}")
     private String uploadPath;
 
-    @Value("${app.external-api-token:m3zxjey6i2ya45kf-token}")
+    @Value("${app.external-api-token:}")
     private String externalApiToken;
 
     @GetMapping("/list")
     public Response<List<Event>> getEventList() {
-        List<Event> events = eventService.findApproved();
-        return Response.success(events);
+        return Response.success(eventService.findApproved().stream().map(this::publicEvent).toList());
+    }
+
+    // Do not modify the shared approved-events cache or disclose internal review and file fields.
+    private Event publicEvent(Event event) {
+        Event copy = new Event();
+        org.springframework.beans.BeanUtils.copyProperties(event,copy,"creatorName","creatorId","organizerId",
+                "auditedBy","auditedAt","rejectReason","orderBookPath","entryRules");
+        return copy;
     }
 
     @GetMapping("/list/all")
     public Response<List<Event>> getAllEventList() {
+        requireAdmin(null);
         List<Event> events = eventService.findAll();
         return Response.success(events);
     }
@@ -107,6 +116,46 @@ public class EventController {
         return Response.success(List.of());
     }
 
+    @Value("${app.arrangement-login:false}")
+    private boolean arrangementLogin;
+
+    public record OrganizerLogin(Long id, String username) {}
+
+    @GetMapping("/organizer/directory")
+    public Response<List<OrganizerLogin>> organizerDirectory(@RequestHeader(value = "X-Api-Token", required = false) String token) {
+        if (!arrangementLogin || !isValidExternalApiToken(token)) return Response.error(401, "无效接口Token");
+        return Response.success(userService.findOrganizers().stream()
+                .filter(u -> Integer.valueOf(1).equals(u.getEnabled()) && u.getUsername() != null && !u.getUsername().isBlank())
+                .map(u -> new OrganizerLogin(u.getId(), u.getUsername())).toList());
+    }
+
+    @GetMapping("/organizer/linked-events")
+    public Response<List<EventBriefInfoVO>> linkedEvents(@RequestHeader(value = "X-Api-Token", required = false) String token,
+                                                        @RequestParam Long id) {
+        if (!arrangementLogin || !isValidExternalApiToken(token)) return Response.error(401, "无效接口Token");
+        User user = userService.findById(id);
+        if (user == null || !"organizer".equals(user.getRole()) || !Integer.valueOf(1).equals(user.getEnabled()))
+            return Response.error(403, "编排账号不可用");
+        return Response.success(eventService.findActiveApprovedByOrganizerId(id));
+    }
+
+    @PostMapping("/organizer/verify")
+    public Response<Long> verifyOrganizer(@RequestHeader(value = "X-Api-Token", required = false) String token,
+                                          @RequestBody java.util.Map<String, String> credentials) {
+        if (!arrangementLogin || !isValidExternalApiToken(token)) return Response.error(401, "无效接口Token");
+        String account = credentials.get("username");
+        String password = credentials.get("password");
+        if (account == null || account.isBlank() || password == null || password.isBlank())
+            return Response.error(403, "账号或密码错误");
+        User user = userService.findByUsernameOrPhone(account);
+        if (user == null || !"organizer".equals(user.getRole()) || !Integer.valueOf(1).equals(user.getEnabled())
+                || !account.equals(user.getUsername())
+                || !requestRateLimiter.tryAcquire("arrangement-login:" + user.getId(), 15, Duration.ofMinutes(1))
+                || !com.example.signupbackend.utils.PasswordHashes.matches(password, user.getPassword()))
+            return Response.error(403, "账号或密码错误");
+        return Response.success(user.getId());
+    }
+
     @GetMapping("/organizer/active-approved")
     public Response<List<EventBriefInfoVO>> getActiveApprovedEventsByOrganizerAccount(@RequestHeader(value = "X-Api-Token", required = false) String apiToken,
                                                                                       @RequestParam String account) {
@@ -118,10 +167,14 @@ public class EventController {
     }
     
     @GetMapping("/organizers")
-    public Response<List<User>> getOrganizers() {
-        List<User> organizers = userService.findOrganizers();
-        return Response.success(organizers);
+    public Response<List<OrganizerOption>> getOrganizers() {
+        requireAdmin(null);
+        return Response.success(userService.findOrganizers().stream().map(u -> new OrganizerOption(
+                u.getId(),u.getNickname() == null || u.getNickname().isBlank() ? "编排员 " + u.getId() : u.getNickname(),
+                u.getEnabled())).toList());
     }
+
+    public record OrganizerOption(Long id, String nickname, Integer enabled) {}
 
     @GetMapping("/list/page")
     public Response<Map<String, Object>> getEventListWithPage(
@@ -130,18 +183,23 @@ public class EventController {
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size) {
+        requireAdmin(null);
         Map<String, Object> result = eventService.findByConditionsWithPage(status, auditStatus, keyword, page, size);
         return Response.success(result);
     }
 
     @GetMapping("/detail/{id}")
-    public Response<Event> getEventDetail(@PathVariable Long id) {
+    public Response<Event> getEventDetail(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String token) {
         Event event = eventService.findById(id);
-        return Response.success(event);
+        readAccess.require(token,event);
+        return Response.success("approved".equals(event.getAuditStatus()) ? publicEvent(event) : event);
     }
 
     @GetMapping("/{id}/delegation-rules")
-    public Response<EventDelegationRulesVO> getDelegationRules(@PathVariable Long id) {
+    public Response<EventDelegationRulesVO> getDelegationRules(@PathVariable Long id,
+            @RequestHeader(value = "Authorization", required = false) String token) {
+        readAccess.require(token,id);
         return Response.success(eventDelegationRuleService.findByEventId(id));
     }
 
@@ -152,7 +210,7 @@ public class EventController {
             @RequestBody(required = false) EventDelegationRulesRequest request) {
         requireManageableEvent(token, id);
         return Response.success(eventDelegationRuleService.replaceRules(
-                id, request == null ? List.of() : request.getRules()));
+                id, request == null ? List.of() : request.getRules(), request == null ? null : request.getPolicy()));
     }
 
     @PostMapping("/create")
@@ -279,13 +337,15 @@ public class EventController {
     }
 
     @GetMapping("/{id}/order-book")
-    public void downloadOrderBook(@PathVariable Long id, HttpServletResponse response) {
+    public void downloadOrderBook(@PathVariable Long id, HttpServletResponse response,
+                                  @RequestHeader(value = "Authorization", required = false) String token) {
         Event event = eventService.findById(id);
         if (event == null || event.getOrderBookPath() == null || event.getOrderBookPath().isEmpty()) {
             response.setStatus(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
 
+        readAccess.require(token,event);
         try {
             Path filePath = Paths.get(event.getOrderBookPath()).toAbsolutePath().normalize();
             if (!Files.exists(filePath)) {
@@ -481,7 +541,10 @@ public class EventController {
     }
 
     private boolean isValidExternalApiToken(String apiToken) {
-        return externalApiToken != null && externalApiToken.equals(apiToken);
+        return externalApiToken != null && !externalApiToken.isBlank()
+                && apiToken != null && !apiToken.isBlank()
+                && java.security.MessageDigest.isEqual(externalApiToken.getBytes(StandardCharsets.UTF_8),
+                        apiToken.getBytes(StandardCharsets.UTF_8));
     }
 
     private User requireLogin(String token) {

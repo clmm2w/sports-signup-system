@@ -29,9 +29,6 @@ onMounted(async () => {
   try {
     const res = await badgeApi.verify(token)
     verifyInfo.value = res.data
-    if (!res.data?.valid && res.data?.state !== 'expired') {
-      errorMessage.value = '名牌核验未通过'
-    }
   } catch (error) {
     console.error('名牌核验失败:', error)
     errorMessage.value = error.message || '名牌核验失败'
@@ -46,17 +43,16 @@ onMounted(async () => {
     <section class="verify-panel">
       <div class="verify-ribbon" :class="{ invalid: !isReadableBadge && !loading, expired: isExpired }"></div>
       <BrandMark />
-      <p class="verify-kicker">BADGE CHECK · 名牌核验</p>
-      <h1>{{ loading ? '正在核验' : (isValid ? '核验有效' : (isExpired ? '历史名牌' : '核验无效')) }}</h1>
+      <h1 aria-live="polite">
+        <LoaderCircle v-if="loading" :size="24" class="verify-spinner" aria-hidden="true" />
+        <Clock3 v-else-if="isExpired" :size="24" aria-hidden="true" />
+        <BadgeCheck v-else-if="isValid" :size="24" class="verify-valid" aria-hidden="true" />
+        <CircleX v-else :size="24" class="verify-invalid" aria-hidden="true" />
+        {{ loading ? '正在核验名牌' : (isExpired ? '历史名牌' : (isValid ? '名牌有效' : '名牌无效')) }}
+      </h1>
 
-      <div v-if="loading" class="verify-state"><LoaderCircle :size="18" />正在读取二维码信息...</div>
-
-      <div v-else-if="isReadableBadge" class="verify-card" :class="{ expired: isExpired }">
-        <div class="verify-status">
-          <Clock3 v-if="isExpired" :size="17" />
-          <BadgeCheck v-else :size="17" />
-          {{ isExpired ? '赛事已结束 · 仅供历史查阅' : '有效名牌' }}
-        </div>
+      <div v-if="!loading && isReadableBadge" class="verify-card" :class="{ expired: isExpired }">
+        <p v-if="isExpired">赛事已结束，仅供历史查阅。</p>
         <dl>
           <div>
             <dt>赛事</dt>
@@ -89,9 +85,8 @@ onMounted(async () => {
         </dl>
       </div>
 
-      <div v-else class="verify-card invalid">
-        <div class="verify-status"><CircleX :size="17" />未通过</div>
-        <p>{{ errorMessage || '二维码内容无效或已被篡改' }}</p>
+      <div v-else-if="!loading && errorMessage" class="verify-card invalid">
+        <p>{{ errorMessage }}</p>
       </div>
     </section>
   </main>
@@ -137,30 +132,19 @@ onMounted(async () => {
   background: linear-gradient(90deg, #64748b, #94a3b8);
 }
 
-.verify-kicker {
-  margin: 0.6rem 0 0.35rem;
-  color: var(--brand);
-  font: 760 0.7rem/1 var(--font-data);
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 h1 {
-  margin: 0;
+  margin: 1rem 0 0;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   color: var(--ink);
   font-size: 1.85rem;
   letter-spacing: -0.035em;
 }
 
-.verify-state {
-  margin-top: 1.2rem;
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  color: var(--text-secondary);
-}
-.verify-state svg { color: var(--brand); animation: verify-spin .9s linear infinite; }
+.verify-spinner { color: var(--brand); animation: verify-spin .9s linear infinite; }
+.verify-valid { color: var(--success); }
+.verify-invalid { color: var(--danger); }
 
 .verify-card {
   margin-top: 1.2rem;
@@ -180,28 +164,8 @@ h1 {
   background: #f8fafc;
 }
 
-.verify-status {
-  display: inline-flex;
-  align-items: center;
-  gap: .38rem;
-  min-height: 32px;
-  padding: 0 0.72rem;
-  border-radius: 999px;
-  background: var(--success);
-  color: #fff;
-  font-weight: 700;
-}
-
-.verify-card.invalid .verify-status {
-  background: #dc2626;
-}
-
-.verify-card.expired .verify-status {
-  background: #64748b;
-}
-
 dl {
-  margin: 1rem 0 0;
+  margin: 0;
   display: grid;
   gap: 0.78rem;
 }
@@ -242,10 +206,13 @@ dd {
 }
 
 p {
+  margin: 0;
   color: var(--text-secondary);
   line-height: 1.65;
 }
 
+.verify-card.expired p { margin-bottom: 1rem; }
+
 @keyframes verify-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .verify-state svg { animation-duration: 1.5s; } }
+@media (prefers-reduced-motion: reduce) { .verify-spinner { animation: none; } }
 </style>

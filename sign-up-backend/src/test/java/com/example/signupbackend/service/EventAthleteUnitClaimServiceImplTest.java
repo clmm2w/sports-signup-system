@@ -30,20 +30,20 @@ class EventAthleteUnitClaimServiceImplTest {
     void rejectsIdentityAlreadyRepresentingAnotherUnit() {
         EventAthleteUnitClaim claim = claim(1L, 1L);
         when(claimMapper.findForUpdate(8L, ID_CARD)).thenReturn(claim);
-        when(claimMapper.findOtherEffectiveUnit(8L, 2L, ID_CARD)).thenReturn(1L);
+        when(claimMapper.findOtherEffectiveUnit(8L, 2L, ID_CARD, false)).thenReturn(1L);
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> service.claim(8L, 2L, List.of(athlete())));
 
-        assertEquals("该运动员已代表其他单位参加当前赛事：" + ID_CARD, error.getMessage());
+        assertEquals("该运动员已代表其他单位参加当前赛事，请核对参赛名单", error.getMessage());
     }
 
     @Test
     void reassignsStaleClaimWhenNoEffectiveRegistrationRemains() {
         EventAthleteUnitClaim claim = claim(1L, 1L);
         when(claimMapper.findForUpdate(8L, ID_CARD)).thenReturn(claim);
-        when(claimMapper.findOtherEffectiveUnit(8L, 2L, ID_CARD)).thenReturn(null);
-        when(claimMapper.countEffectiveRepresentation(8L, 1L, ID_CARD)).thenReturn(0);
+        when(claimMapper.findOtherEffectiveUnit(8L, 2L, ID_CARD, false)).thenReturn(null);
+        when(claimMapper.countEffectiveRepresentation(8L, 1L, ID_CARD, false)).thenReturn(0);
 
         service.claim(8L, 2L, List.of(athlete()));
 
@@ -54,7 +54,7 @@ class EventAthleteUnitClaimServiceImplTest {
     void releasesClaimAfterLastEffectiveRegistrationEnds() {
         EventAthleteUnitClaim claim = claim(1L, 2L);
         when(claimMapper.findForUpdate(8L, ID_CARD)).thenReturn(claim);
-        when(claimMapper.countEffectiveRepresentation(8L, 2L, ID_CARD)).thenReturn(0);
+        when(claimMapper.countEffectiveRepresentation(8L, 2L, ID_CARD, false)).thenReturn(0);
 
         service.releaseIfUnused(8L, 2L, List.of(athlete()));
 

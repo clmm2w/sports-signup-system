@@ -55,11 +55,23 @@ public interface ContestGroupMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("contestId") Long contestId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO contest_group (contest_id, event_id, name, years, male_items, female_items, created_at, updated_at) VALUES (#{contestId}, #{eventId}, #{name}, #{years}, #{maleItems}, #{femaleItems}, NOW(), NOW())")
+    @Insert("""
+            INSERT INTO contest_group (contest_id, event_id, name, years, male_items, female_items,
+                                       max_male_teams_per_unit, max_female_teams_per_unit, created_at, updated_at)
+            VALUES (#{contestId}, #{eventId}, #{name}, #{years}, #{maleItems}, #{femaleItems},
+                    #{maxMaleTeamsPerUnit}, #{maxFemaleTeamsPerUnit}, NOW(), NOW())
+            """)
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(ContestGroup contestGroup);
 
-    @Update("UPDATE contest_group SET contest_id = #{contestId}, event_id = #{eventId}, name = #{name}, years = #{years}, male_items = #{maleItems}, female_items = #{femaleItems}, updated_at = NOW() WHERE id = #{id}")
+    @Update("""
+            UPDATE contest_group
+            SET contest_id = #{contestId}, event_id = #{eventId}, name = #{name}, years = #{years},
+                male_items = #{maleItems}, female_items = #{femaleItems},
+                max_male_teams_per_unit = #{maxMaleTeamsPerUnit},
+                max_female_teams_per_unit = #{maxFemaleTeamsPerUnit}, updated_at = NOW()
+            WHERE id = #{id}
+            """)
     void update(ContestGroup contestGroup);
 
     @Delete("DELETE FROM contest_group WHERE id = #{id}")

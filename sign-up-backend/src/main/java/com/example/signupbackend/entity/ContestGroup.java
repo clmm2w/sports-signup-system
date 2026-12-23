@@ -13,6 +13,8 @@ public class ContestGroup {
     private String years;
     private String maleItems;
     private String femaleItems;
+    private Integer maxMaleTeamsPerUnit;
+    private Integer maxFemaleTeamsPerUnit;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

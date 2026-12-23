@@ -1,13 +1,17 @@
 package com.example.signupbackend.controller;
 
 import com.example.signupbackend.entity.Athlete;
+import com.example.signupbackend.entity.Event;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.service.AthleteService;
+import com.example.signupbackend.service.EventService;
+import com.example.signupbackend.service.SignupBirthdateOverride;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.web.bind.annotation.*;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
@@ -20,9 +24,17 @@ public class AthleteController {
     @Autowired
     private AuthUserResolver authUserResolver;
 
+    @Autowired
+    private SignupBirthdateOverride signupBirthdateOverride;
+
+    @Autowired
+    private EventService eventService;
+
     @GetMapping("/list")
     public Response<List<Athlete>> getAthleteList(@RequestHeader(value = "Authorization", required = false) String token,
-                                                  @RequestParam(required = false) Long unitId) {
+                                                  @RequestParam(required = false) Long unitId,
+                                                  @RequestParam(required = false) Long eventId,
+                                                  @RequestParam(defaultValue = "false") boolean includeSignupBirthdate) {
         User currentUser = requireLogin(token);
         Long scopedUnitId = resolveReadableUnitId(currentUser, unitId);
         List<Athlete> athletes;
@@ -30,6 +42,20 @@ public class AthleteController {
             athletes = athleteService.findByUnitId(scopedUnitId);
         } else {
             athletes = athleteService.findAll();
+        }
+        if (eventId != null) {
+            athletes.forEach(athlete -> athlete.setSignupBirthdate(signupBirthdateOverride.find(eventId, athlete)));
+        } else if (includeSignupBirthdate && scopedUnitId != null) {
+            for (Athlete athlete : athletes) {
+                LocalDate birthdate = signupBirthdateOverride.findForAthlete(athlete);
+                if (birthdate != null) {
+                    Event event = eventService.findById(signupBirthdateOverride.getEventId());
+                    if (event != null) {
+                        athlete.setSignupBirthdate(birthdate);
+                        athlete.setSignupBirthdateEventName(event.getName());
+                    }
+                }
+            }
         }
         return Response.success(athletes);
     }

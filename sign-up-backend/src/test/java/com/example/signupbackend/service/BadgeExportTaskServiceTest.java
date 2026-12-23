@@ -19,10 +19,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,6 +36,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -101,6 +104,45 @@ class BadgeExportTaskServiceTest {
 
         assertThrows(SecurityException.class,
                 () -> service.find("private-task", user(2L, "user")));
+    }
+
+    @Test
+    void streamsOnlyAnAccessibleUnexpiredBadgeArchive() throws Exception {
+        BadgeExportTask archive = task("private-file", 1L, "succeeded");
+        archive.setObjectKey("badge-exports/11/private-file.zip");
+        archive.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        archive.setFileName("测试赛事_裁判长_名牌.zip");
+        when(taskMapper.findById(archive.getId())).thenReturn(archive);
+        var output = new ByteArrayOutputStream();
+        var fileName = new AtomicReference<String>();
+
+        assertThrows(SecurityException.class,
+                () -> service.streamDownload(archive.getId(), user(2L, "user"), output, fileName::set));
+        verify(storageService, never()).writeDownload(anyString(), any());
+        service.streamDownload(archive.getId(), user(1L, "user"), output, fileName::set);
+        assertEquals(archive.getFileName(), fileName.get());
+        verify(storageService).writeDownload(archive.getObjectKey(), output);
+    }
+
+    @Test
+    void staleStaffArchiveCannotBeSignedOrStreamed() throws Exception {
+        BadgeExportSnapshot snapshot = snapshot();
+        snapshot.setEventStaffRoleId(89L);
+        snapshot.setEventStaffRosterHash("c".repeat(64));
+        BadgeExportTask archive = task("stale-file", 1L, "succeeded");
+        archive.setObjectKey("badge-exports/11/stale-file.zip");
+        archive.setExpiresAt(LocalDateTime.now().plusMinutes(10));
+        archive.setSnapshotJson(new ObjectMapper().findAndRegisterModules().writeValueAsString(snapshot));
+        when(taskMapper.findById(archive.getId())).thenReturn(archive);
+        User admin = user(1L, "admin");
+        doThrow(new IllegalStateException("主办方人员名单已更新，请重新生成名牌"))
+                .when(badgeExportService).requireCurrentEventStaffRoster(any(BadgeExportSnapshot.class), eq(admin));
+
+        assertThrows(IllegalStateException.class, () -> service.createDownload(archive.getId(), admin));
+        assertThrows(IllegalStateException.class,
+                () -> service.streamDownload(archive.getId(), admin, new ByteArrayOutputStream()));
+        verify(storageService, never()).createDownloadUrl(anyString(), any());
+        verify(storageService, never()).writeDownload(anyString(), any());
     }
 
     @Test

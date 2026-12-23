@@ -128,6 +128,17 @@ class SignupDetailControllerPageTest {
         verify(eventService, never()).findById(11L);
     }
 
+    @Test
+    void creatorRetainsPageAndGroupedAccessWhenAnotherOrganizerIsAssigned() {
+        authenticatedUser(7L, "organizer");
+        when(eventService.findById(11L)).thenReturn(event(11L, 9L, 7L));
+        SignupDetailPageResult page = new SignupDetailPageResult();
+        when(signupDetailService.findPage(11L, null, null, null, 1, 20, 7L)).thenReturn(page);
+        when(signupDetailService.findGroupedList(11L, null, null, null, 1, 5, true, 7L)).thenReturn(page);
+        assertSame(page, controller.getSignupDetailPage("Bearer token", 11L, null, null, null, 1, 20).getData());
+        assertSame(page, controller.getSignupDetailGroupedList("Bearer token", 11L, null, null, null, 1, 5, true).getData());
+    }
+
     private User authenticatedUser(Long id, String role) {
         User user = new User();
         user.setId(id);

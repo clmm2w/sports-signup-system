@@ -6,6 +6,7 @@ import com.aliyun.oss.model.ObjectMetadata;
 import com.aliyun.oss.model.PutObjectRequest;
 import com.example.signupbackend.entity.ImageUploadResult;
 import com.example.signupbackend.entity.User;
+import com.example.signupbackend.service.EventStaffService;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +31,8 @@ import java.util.UUID;
 public class FileController {
     private static final long MAX_IMAGE_SIZE = 5 * 1024 * 1024;
     private static final DateTimeFormatter MONTH_PATH_FORMAT = DateTimeFormatter.ofPattern("yyyy/MM");
-    private static final Set<String> ALLOWED_SCOPES = Set.of("events", "units", "users", "athletes", "coaches");
+    private static final Set<String> ALLOWED_SCOPES = Set.of(
+            "events", "units", "users", "athletes", "coaches", EventStaffService.PHOTO_SCOPE);
     private static final Map<String, String> ALLOWED_CONTENT_TYPES = Map.of(
             "image/jpeg", ".jpg",
             "image/png", ".png",
@@ -39,6 +41,9 @@ public class FileController {
 
     @Autowired
     private AuthUserResolver authUserResolver;
+
+    @Autowired
+    private EventStaffService eventStaffService;
 
     @Value("${aliyun.oss.endpoint:}")
     private String endpoint;
@@ -58,8 +63,18 @@ public class FileController {
     @PostMapping("/image")
     public Response<ImageUploadResult> uploadImage(@RequestHeader(value = "Authorization", required = false) String token,
                                                    @RequestParam("file") MultipartFile file,
-                                                   @RequestParam(value = "scope", defaultValue = "events") String scope) {
-        requireLogin(token);
+                                                   @RequestParam(value = "scope", defaultValue = "events") String scope,
+                                                   @RequestParam(value = "eventId", required = false) Long eventId) {
+        User currentUser = requireLogin(token);
+        String normalizedScope = normalizeScope(scope);
+        if (normalizedScope == null) {
+            return Response.error("图片分类不支持");
+        }
+        String objectScope = normalizedScope;
+        if (EventStaffService.PHOTO_SCOPE.equals(normalizedScope)) {
+            eventStaffService.requireManageableEvent(eventId, currentUser);
+            objectScope += "/" + eventId;
+        }
         if (!isConfigured()) {
             return Response.error("OSS配置不完整，请检查环境变量或本地.env/.env.local配置");
         }
@@ -68,11 +83,6 @@ public class FileController {
         }
         if (file.getSize() > MAX_IMAGE_SIZE) {
             return Response.error("图片不能超过5MB");
-        }
-
-        String normalizedScope = normalizeScope(scope);
-        if (normalizedScope == null) {
-            return Response.error("图片分类不支持");
         }
 
         String contentType = normalizeContentType(file.getContentType());
@@ -85,7 +95,7 @@ public class FileController {
             contentType = contentTypeForExtension(extension);
         }
 
-        String objectKey = buildObjectKey(normalizedScope, extension);
+        String objectKey = buildObjectKey(objectScope, extension);
         OSS ossClient = new OSSClientBuilder().build(normalizeEndpoint(endpoint), accessKeyId, accessKeySecret);
         try {
             ObjectMetadata metadata = new ObjectMetadata();
@@ -104,11 +114,12 @@ public class FileController {
         }
     }
 
-    private void requireLogin(String token) {
+    private User requireLogin(String token) {
         User currentUser = authUserResolver.resolve(token);
         if (currentUser == null || currentUser.getEnabled() == null || currentUser.getEnabled() != 1) {
             throw new SecurityException("请先登录");
         }
+        return currentUser;
     }
 
     private boolean isConfigured() {

@@ -8,8 +8,10 @@ import {
   Printer,
   Search,
   UploadCloud,
+  UsersRound,
   X,
 } from '@lucide/vue'
+import EventStaffPanel from './EventStaffPanel.vue'
 import { badgeApi } from '../utils/api'
 import { useToast } from '../composables/useToast'
 
@@ -23,40 +25,61 @@ const props = defineProps({
 const emit = defineEmits(['export', 'download'])
 const { showToast } = useToast()
 
+const STAFF_TEMPLATE = 'event_staff'
 const roles = [
-  { key: 'athlete', label: '运动员', mark: 'ATH' },
-  { key: 'coach', label: '教练员', mark: 'COA' },
-  { key: 'leader', label: '领队', mark: 'LEA' },
-  { key: 'staff', label: '工作人员', mark: 'STF' },
+  { key: 'athlete', label: '运动员' },
+  { key: 'coach', label: '教练员' },
+  { key: 'leader', label: '领队' },
+  { key: 'staff', label: '代表队工作人员' },
+  { key: STAFF_TEMPLATE, label: '主办方人员' },
 ]
 
 const loading = ref(false)
+const loadError = ref('')
 const downloadingKit = ref(false)
 const uploadingRole = ref('')
+const applyingDefaults = ref(false)
 const templateStatuses = ref([])
+const showStaffManager = ref(false)
+const selectedExportRole = ref('')
 const showPreview = ref(false)
 const previewRole = ref('athlete')
 const previewLoading = ref(false)
+const noMatchingCandidates = ref(false)
 const previewUrl = ref('')
 const candidates = ref([])
 const selectedPersonKey = ref('')
 const candidateKeyword = ref('')
+let templateRequest = 0
+let previewRequest = 0
+let active = true
 
 const eventId = computed(() => Number(String(props.event?.id || '').replace('em-', '')))
 const statusMap = computed(() => new Map(templateStatuses.value.map(item => [item.role, item])))
 const missingRequired = computed(() => templateStatuses.value.filter(
   item => Number(item.participantCount || 0) > 0 && !item.configured
 ))
-const readyToExport = computed(() => templateStatuses.value.length === 4 && missingRequired.value.length === 0)
-const hasCompletedExport = computed(() => (
-  props.badgeExportTask?.status === 'succeeded'
-  && Number(props.badgeExportTask?.eventId) === eventId.value
-))
-const configuredCount = computed(() => templateStatuses.value.filter(item => item.configured).length)
+const templatesLoaded = computed(() => !loading.value && !loadError.value && roles.every(role => statusMap.value.has(role.key)))
+const currentTask = computed(() => Number(props.badgeExportTask?.eventId) === eventId.value ? props.badgeExportTask : null)
 const totalPeople = computed(() => templateStatuses.value.reduce(
   (sum, item) => sum + Number(item.participantCount || 0),
   0
 ))
+const readyToExport = computed(() => templatesLoaded.value && totalPeople.value > 0 && !missingRequired.value.length)
+const exportRole = computed(() => roles.find(role => role.key === selectedExportRole.value))
+const roleExportIssue = computed(() => {
+  const role = exportRole.value
+  if (!templatesLoaded.value || !role) return ''
+  const status = statusFor(role.key)
+  if (!Number(status.participantCount)) return '该角色暂无可制牌人员'
+  if (!status.configured) return `请先配置${role.label}背景`
+  return ''
+})
+const readyToExportRole = computed(() => templatesLoaded.value && exportRole.value && !roleExportIssue.value)
+
+function templateLabel(role) {
+  return roles.find(item => item.key === role)?.label || role
+}
 
 function statusFor(role) {
   return statusMap.value.get(role) || {
@@ -99,15 +122,16 @@ async function requireBlob(blob, emptyMessage, expectedType = '') {
 
 async function loadTemplates() {
   if (!eventId.value) return
+  const request = ++templateRequest
   loading.value = true
+  loadError.value = ''
   try {
     const response = await badgeApi.getTemplates(eventId.value)
-    templateStatuses.value = response.data || []
+    if (request === templateRequest) templateStatuses.value = response.data || []
   } catch (error) {
-    console.error('加载名牌模板失败:', error)
-    showToast(error.message || '加载名牌模板失败', 'error')
+    if (request === templateRequest) loadError.value = error.message || '加载名牌模板失败'
   } finally {
-    loading.value = false
+    if (request === templateRequest) loading.value = false
   }
 }
 
@@ -130,6 +154,26 @@ async function downloadKit() {
     showToast(error.message || '下载设计指引失败', 'error')
   } finally {
     downloadingKit.value = false
+  }
+}
+
+async function applyDefaults() {
+  if (applyingDefaults.value || uploadingRole.value || !templatesLoaded.value) return
+  const id = eventId.value
+  const role = missingRequired.value[0] || templateStatuses.value.find(item => !item.configured)
+  if (!role) return
+  applyingDefaults.value = true
+  try {
+    await badgeApi.applyDefaultTemplates(id)
+    if (!active || eventId.value !== id) return
+    await loadTemplates()
+    if (!active || eventId.value !== id || loadError.value) return
+    showToast('未配置的角色已使用默认模板', 'success')
+    await openPreview(role.role)
+  } catch (error) {
+    if (active && eventId.value === id) showToast(error.message || '应用默认模板失败', 'error')
+  } finally {
+    applyingDefaults.value = false
   }
 }
 
@@ -166,15 +210,18 @@ async function inspectImage(file) {
 async function onFileChange(role, event) {
   const file = event.target.files?.[0]
   event.target.value = ''
-  if (!file || uploadingRole.value) return
+  if (!file || uploadingRole.value || applyingDefaults.value) return
+  const selectedEventId = eventId.value
   uploadingRole.value = role
   try {
     await inspectImage(file)
     const formData = new FormData()
     formData.append('file', file)
-    await badgeApi.uploadTemplate(eventId.value, role, formData)
+    await badgeApi.uploadTemplate(selectedEventId, role, formData)
+    if (!active || eventId.value !== selectedEventId) return
     await loadTemplates()
-    showToast(`${roles.find(item => item.key === role)?.label || role}模板已保存`, 'success')
+    if (!active || eventId.value !== selectedEventId) return
+    showToast(`${templateLabel(role)}模板已保存`, 'success')
     await openPreview(role)
   } catch (error) {
     showToast(error.message || '上传名牌模板失败', 'error')
@@ -188,158 +235,128 @@ function revokePreviewUrl() {
   previewUrl.value = ''
 }
 
-async function loadCandidates() {
-  if (!eventId.value || !previewRole.value) return
-  try {
-    const response = await badgeApi.getPreviewCandidates(eventId.value, previewRole.value, {
-      keyword: candidateKeyword.value.trim(),
-      page: 1,
-      pageSize: 30,
-    })
-    candidates.value = response.data || []
-    if (!candidates.value.some(item => item.personKey === selectedPersonKey.value)) {
-      selectedPersonKey.value = candidates.value[0]?.personKey || ''
-    }
-  } catch (error) {
-    candidates.value = []
-    showToast(error.message || '加载预览人员失败', 'error')
-  }
-}
-
-async function loadPreview() {
+async function loadPreview(refreshCandidates = false) {
+  const request = ++previewRequest
+  const role = previewRole.value
   previewLoading.value = true
   revokePreviewUrl()
   try {
+    if (refreshCandidates) {
+      const keyword = candidateKeyword.value.trim()
+      noMatchingCandidates.value = false
+      const response = await badgeApi.getPreviewCandidates(eventId.value, role, { keyword, page: 1, pageSize: 30 })
+      if (request !== previewRequest) return
+      candidates.value = response.data || []
+      if (!candidates.value.some(item => item.personKey === selectedPersonKey.value)) {
+        selectedPersonKey.value = candidates.value[0]?.personKey || ''
+      }
+      noMatchingCandidates.value = Boolean(keyword) && !candidates.value.length
+      if (noMatchingCandidates.value) return
+    }
     const response = await badgeApi.previewTemplate(
       eventId.value,
-      previewRole.value,
-      selectedPersonKey.value || undefined
+      role,
+      selectedPersonKey.value || candidates.value[0]?.personKey
     )
     const blob = await requireBlob(response.data, '预览图片为空', 'png')
-    previewUrl.value = URL.createObjectURL(blob)
+    if (request === previewRequest) previewUrl.value = URL.createObjectURL(blob)
   } catch (error) {
-    showToast(error.message || '生成名牌预览失败', 'error')
+    if (request === previewRequest) showToast(error.message || '生成名牌预览失败', 'error')
   } finally {
-    previewLoading.value = false
+    if (request === previewRequest) previewLoading.value = false
   }
 }
 
 async function openPreview(role) {
   if (!statusFor(role).configured) {
-    showToast('请先上传该角色模板', 'warning')
+    showToast('请先配置该角色模板', 'warning')
     return
   }
   previewRole.value = role
   selectedPersonKey.value = ''
+  candidates.value = []
   candidateKeyword.value = ''
   showPreview.value = true
-  await loadCandidates()
-  await loadPreview()
+  await loadPreview(true)
 }
 
-async function switchPreviewRole(role) {
+function switchPreviewRole(role) {
   if (!statusFor(role).configured || previewRole.value === role) return
-  previewRole.value = role
-  selectedPersonKey.value = ''
-  candidateKeyword.value = ''
-  await loadCandidates()
-  await loadPreview()
-}
-
-async function searchCandidates() {
-  await loadCandidates()
-  await loadPreview()
-}
-
-async function changeCandidate() {
-  await loadPreview()
+  openPreview(role)
 }
 
 function closePreview() {
+  previewRequest += 1
   showPreview.value = false
   revokePreviewUrl()
 }
 
-function requestExport() {
-  if (!readyToExport.value) {
-    const names = missingRequired.value.map(item => `${item.roleLabel}（${item.participantCount}人）`)
-    showToast(`请先补齐：${names.join('、')}`, 'warning')
-    return
-  }
-  emit('export')
+function requestFullExport() {
+  if (readyToExport.value && !props.badgeExporting) emit('export', {})
 }
 
-function requestDownload() {
-  emit('download')
+function requestRoleExport() {
+  if (readyToExportRole.value && !props.badgeExporting) emit('export', { roles: [exportRole.value.key] })
 }
 
 watch(eventId, () => {
   closePreview()
+  showStaffManager.value = false
+  templateStatuses.value = []
+  selectedExportRole.value = ''
   loadTemplates()
 }, { immediate: true })
 
-onBeforeUnmount(revokePreviewUrl)
+onBeforeUnmount(() => {
+  active = false
+  templateRequest += 1
+  closePreview()
+})
 </script>
 
 <template>
   <section id="badge-template-panel" class="badge-press-panel" aria-labelledby="badge-template-title">
     <header class="press-header">
       <div class="press-title-block">
-        <p class="press-kicker">名牌印前工作台 · 90 × 130 mm</p>
-        <h3 id="badge-template-title">模板、预览与导出</h3>
+        <h3 id="badge-template-title">名牌模板</h3>
+        <p>成品 90 × 130 mm · 背景支持 PNG / JPG</p>
       </div>
-      <div class="press-proof" aria-label="名牌模板准备进度">
-        <span>{{ configuredCount }}/4</span>
-        <small>角色模板</small>
-        <strong>{{ totalPeople }}</strong>
-        <small>待生成名牌</small>
+      <div class="template-actions">
+        <button
+          v-if="templateStatuses.some(item => !item.configured)"
+          type="button"
+          class="download-guide use-default"
+          title="仅补齐未配置的角色，保留已上传的背景"
+          :disabled="!templatesLoaded || applyingDefaults || Boolean(uploadingRole)"
+          @click="applyDefaults"
+        >
+          {{ applyingDefaults ? '正在应用…' : '使用默认模板' }}
+        </button>
+        <button
+          type="button"
+          class="download-guide"
+          title="下载名牌尺寸、留白区域和效果示例"
+          :disabled="downloadingKit"
+          @click="downloadKit"
+        >
+          <Download :size="18" aria-hidden="true" />
+          {{ downloadingKit ? '正在准备指引' : '下载设计指引' }}
+        </button>
       </div>
     </header>
 
-    <div class="workflow-strip" aria-label="名牌模板流程">
-      <button
-        type="button"
-        class="workflow-step download-step"
-        title="下载名牌尺寸、留白区域和效果示例"
-        :disabled="downloadingKit"
-        @click="downloadKit"
-      >
-        <span class="step-index">01</span>
-        <span>
-          <strong>{{ downloadingKit ? '正在准备指引' : '下载设计指引' }}</strong>
-          <small>点击下载尺寸与留白规范</small>
-        </span>
-        <Download :size="18" aria-hidden="true" />
-      </button>
-      <div class="workflow-step">
-        <span class="step-index">02</span>
-        <span><strong>上传角色背景</strong><small>PNG/JPG，固定比例</small></span>
-        <UploadCloud :size="18" aria-hidden="true" />
-      </div>
-      <div class="workflow-step">
-        <span class="step-index">03</span>
-        <span><strong>选择人员预览</strong><small>检查真实姓名与单位</small></span>
-        <Eye :size="18" aria-hidden="true" />
-      </div>
-      <div class="workflow-step">
-        <span class="step-index">04</span>
-        <span><strong>批量导出</strong><small>生成PNG压缩包</small></span>
-        <Printer :size="18" aria-hidden="true" />
-      </div>
+    <div v-if="loadError" class="panel-state" role="alert">
+      {{ loadError }}
+      <button type="button" class="download-guide" @click="loadTemplates">重试</button>
     </div>
-
-    <div v-if="loading" class="panel-state">正在读取模板状态…</div>
-    <div v-else class="role-plate-grid">
+    <div v-else-if="loading && !templateStatuses.length" class="panel-state" role="status">正在读取模板状态…</div>
+    <div v-else class="role-plate-grid" :aria-busy="loading">
       <article
         v-for="role in roles"
         :key="role.key"
         class="role-plate"
-        :class="{ ready: statusFor(role.key).configured, required: statusFor(role.key).participantCount > 0 }"
+        :class="{ ready: statusFor(role.key).configured, 'organizer-plate': role.key === STAFF_TEMPLATE }"
       >
-        <div class="plate-rail">
-          <span>{{ role.mark }}</span>
-          <small>V{{ statusFor(role.key).version || '—' }}</small>
-        </div>
         <div class="plate-body">
           <div class="plate-heading">
             <div>
@@ -353,13 +370,11 @@ onBeforeUnmount(revokePreviewUrl)
           <div v-if="statusFor(role.key).configured" class="plate-meta">
             <p :title="statusFor(role.key).fileName">{{ statusFor(role.key).fileName }}</p>
             <span>{{ statusFor(role.key).sourceWidth }}×{{ statusFor(role.key).sourceHeight }} px</span>
-            <span>{{ formatSize(statusFor(role.key).fileSize) }} · {{ statusFor(role.key).uploaderName || '未知上传人' }}</span>
+            <span v-if="!statusFor(role.key).defaultTemplate">{{ formatSize(statusFor(role.key).fileSize) }} · {{ statusFor(role.key).uploaderName || '未知上传人' }}</span>
             <span>{{ formatTime(statusFor(role.key).uploadedAt) }}</span>
+            <span v-if="statusFor(role.key).version">版本 {{ statusFor(role.key).version }}</span>
           </div>
-          <div v-else class="plate-empty">
-            <span>{{ statusFor(role.key).participantCount > 0 ? '导出前必须上传' : '当前暂无该角色人员' }}</span>
-            <small>背景会统一归一化为1063×1535 px</small>
-          </div>
+          <p v-else-if="statusFor(role.key).participantCount > 0" class="plate-warning">尚未配置模板</p>
 
           <input
             :id="`badge-template-file-${role.key}`"
@@ -369,7 +384,7 @@ onBeforeUnmount(revokePreviewUrl)
             @change="onFileChange(role.key, $event)"
           />
           <div class="plate-actions">
-            <button type="button" class="plate-upload" :disabled="Boolean(uploadingRole)" @click="openUpload(role.key)">
+            <button type="button" class="plate-upload" :disabled="Boolean(uploadingRole) || applyingDefaults" @click="openUpload(role.key)">
               <UploadCloud :size="16" />
               {{ uploadingRole === role.key ? '正在上传' : statusFor(role.key).configured ? '替换背景' : '上传背景' }}
             </button>
@@ -381,6 +396,16 @@ onBeforeUnmount(revokePreviewUrl)
             >
               <Eye :size="16" />预览
             </button>
+            <button
+              v-if="role.key === STAFF_TEMPLATE"
+              type="button"
+              class="plate-preview"
+              aria-label="管理主办方人员"
+              aria-haspopup="dialog"
+              @click="showStaffManager = true"
+            >
+              <UsersRound :size="16" aria-hidden="true" />管理
+            </button>
           </div>
         </div>
       </article>
@@ -388,35 +413,49 @@ onBeforeUnmount(revokePreviewUrl)
 
     <div class="press-footer">
       <div class="export-cluster">
-        <p v-if="missingRequired.length">
-          待补齐：{{ missingRequired.map(item => `${item.roleLabel} ${item.participantCount}人`).join('、') }}
-        </p>
-        <p v-else>实际有人角色已配齐，可生成 {{ totalPeople }} 张名牌</p>
-        <div class="export-actions">
-          <button
-            v-if="hasCompletedExport"
-            type="button"
-            class="export-download"
-            :disabled="badgeExporting"
-            @click="requestDownload"
-          >
-            <Download :size="18" />下载上次结果
-          </button>
-          <button type="button" :disabled="badgeExporting || !readyToExport" @click="requestExport">
-            <Printer :size="18" />
-            {{ badgeExporting ? badgeExportLabel : hasCompletedExport ? '重新生成名牌' : '导出全部名牌' }}
+        <div class="export-actions role-export-actions">
+          <select v-model="selectedExportRole" aria-label="选择导出角色" :disabled="badgeExporting || !templatesLoaded">
+            <option value="" disabled>选择导出角色</option>
+            <option v-for="role in roles" :key="role.key" :value="role.key">
+              {{ role.label }}（{{ statusFor(role.key).participantCount || 0 }} 人）
+            </option>
+          </select>
+          <button type="button" class="export-secondary" :disabled="badgeExporting || !readyToExportRole" @click="requestRoleExport">
+            按角色导出
           </button>
         </div>
+        <p v-if="roleExportIssue" class="export-note" aria-live="polite">{{ roleExportIssue }}</p>
       </div>
+      <div class="export-cluster full-export">
+        <button type="button" :disabled="badgeExporting || !readyToExport" @click="requestFullExport">
+          <Printer :size="18" aria-hidden="true" />导出全部名牌
+        </button>
+        <p v-if="templatesLoaded && missingRequired.length" class="export-note">
+          待配置模板 · {{ missingRequired.map(item => `${templateLabel(item.role)} ${item.participantCount} 人`).join('、') }}
+        </p>
+        <p v-else-if="templatesLoaded" class="export-note">
+          {{ totalPeople ? `可生成 ${totalPeople} 张名牌` : '暂无可制牌人员' }}
+        </p>
+      </div>
+    </div>
+    <div v-if="currentTask" class="press-task">
+      <div aria-live="polite">
+        <p class="press-task-file" :title="currentTask.fileName">{{ currentTask.fileName || '名牌导出' }}</p>
+        <p v-if="currentTask.status !== 'succeeded'" class="press-task-status">{{ currentTask.errorMessage || badgeExportLabel }}</p>
+      </div>
+      <button
+        v-if="currentTask.status === 'succeeded'"
+        type="button"
+        class="download-guide"
+        :disabled="badgeExporting"
+        @click="emit('download')"
+      ><Download :size="18" aria-hidden="true" />下载上次结果</button>
     </div>
 
     <div v-if="showPreview" class="proof-overlay" @click.self="closePreview">
       <section class="proof-dialog" role="dialog" aria-modal="true" aria-labelledby="proof-title">
         <header>
-          <div>
-            <p>PRINT PREVIEW · 实际数据预览</p>
-            <h3 id="proof-title">{{ event?.name }}名牌预览</h3>
-          </div>
+          <h3 id="proof-title">{{ event?.name }}名牌预览</h3>
           <button type="button" class="proof-close" @click="closePreview">
             <X :size="20" /><span class="sr-only">关闭</span>
           </button>
@@ -442,16 +481,16 @@ onBeforeUnmount(revokePreviewUrl)
               <input
                 v-model="candidateKeyword"
                 type="search"
-                placeholder="输入姓名或单位"
-                @keyup.enter="searchCandidates"
+                :placeholder="previewRole === STAFF_TEMPLATE ? '输入姓名或岗位' : '输入姓名或单位'"
+                @keyup.enter="loadPreview(true)"
               />
-              <button type="button" @click="searchCandidates"><Search :size="17" />查询</button>
+              <button type="button" @click="loadPreview(true)"><Search :size="17" />查询</button>
             </div>
           </label>
           <label>
             <span>预览人员</span>
-            <select v-model="selectedPersonKey" @change="changeCandidate">
-              <option value="">{{ candidates.length ? '自动选择首位人员' : '使用边界演示数据' }}</option>
+            <select v-model="selectedPersonKey" :disabled="previewLoading || noMatchingCandidates" @change="loadPreview()">
+              <option value="">{{ noMatchingCandidates ? '未找到匹配人员' : candidates.length ? '自动选择首位人员' : '使用边界演示数据' }}</option>
               <option v-for="item in candidates" :key="item.personKey" :value="item.personKey">
                 {{ item.label }}
               </option>
@@ -461,6 +500,7 @@ onBeforeUnmount(revokePreviewUrl)
 
         <div class="proof-stage">
           <div v-if="previewLoading" class="proof-loading">正在生成预览…</div>
+          <div v-else-if="noMatchingCandidates" class="proof-loading">未找到匹配人员</div>
           <img v-else-if="previewUrl" :src="previewUrl" alt="名牌实际效果预览" />
           <div v-else class="proof-loading">暂时无法显示预览</div>
         </div>
@@ -471,6 +511,13 @@ onBeforeUnmount(revokePreviewUrl)
       </section>
     </div>
   </section>
+  <EventStaffPanel
+    v-if="eventId"
+    :event-id="eventId"
+    :open="showStaffManager"
+    @close="showStaffManager = false"
+    @changed="loadTemplates"
+  />
 </template>
 
 <style scoped>
@@ -478,7 +525,6 @@ onBeforeUnmount(revokePreviewUrl)
   --press-ink: #14213d;
   --press-blue: #2457a7;
   --press-cyan: #55c7d9;
-  --press-paper: #f7f9fc;
   --press-line: #cfdae9;
   margin-top: 1rem;
   border: 1px solid var(--press-line);
@@ -488,57 +534,52 @@ onBeforeUnmount(revokePreviewUrl)
   color: var(--press-ink);
   box-shadow: 0 14px 36px rgba(20, 33, 61, .08);
 }
-.press-header { padding: 1.2rem 1.25rem; display: flex; justify-content: space-between; gap: 1.5rem; align-items: end; background: linear-gradient(115deg, #f9fbff 0 68%, #eaf6fa 68%); border-bottom: 1px solid var(--press-line); }
-.press-kicker { margin: 0 0 .35rem; font: 750 .72rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; color: var(--press-blue); }
+.press-header { padding: 1.2rem 1.25rem; display: flex; justify-content: space-between; gap: 1.5rem; align-items: center; flex-wrap: wrap; background: linear-gradient(115deg, #f9fbff 0 68%, #eaf6fa 68%); border-bottom: 1px solid var(--press-line); }
 .press-title-block h3 { margin: 0; font-size: clamp(1.35rem, 2.5vw, 1.8rem); letter-spacing: -.03em; }
-.press-proof { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: .1rem .45rem; min-width: 175px; padding-left: 1.1rem; border-left: 3px solid var(--press-cyan); }
-.press-proof span,.press-proof strong { font: 780 1.35rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--press-blue); }
-.press-proof small { color: #63728a; font-size: .72rem; }
-.workflow-strip { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--press-line); background: var(--press-paper); }
-.workflow-step { min-height: 74px; border: 0; border-right: 1px solid var(--press-line); padding: .75rem; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: .7rem; background: transparent; color: var(--press-ink); text-align: left; }
-.workflow-step:last-child { border-right: 0; }
-.download-step { cursor: pointer; }
-.download-step:hover { background: #eef7ff; }
-.step-index { font: 750 .7rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #8a99ad; }
-.workflow-step strong,.workflow-step small { display: block; }
-.workflow-step strong { font-size: .84rem; }
-.workflow-step small { margin-top: .2rem; color: #718096; font-size: .68rem; }
-.workflow-step svg { color: var(--press-blue); }
-.panel-state { padding: 2rem; text-align: center; color: #64748b; }
+.press-title-block p { margin: .3rem 0 0; color: #63728a; font-size: .78rem; }
+.template-actions { display: flex; flex-wrap: wrap; gap: .6rem; }
+.download-guide.use-default { background: var(--press-blue); color: white; border-color: var(--press-blue); }
+.download-guide.use-default:hover:not(:disabled) { background: #163f81; }
+.download-guide { min-height: 42px; border: 1px solid #b7c6da; border-radius: 9px; padding: 0 .8rem; display: inline-flex; align-items: center; justify-content: center; gap: .45rem; background: #fff; color: var(--press-blue); font-weight: 650; cursor: pointer; }
+.download-guide:hover:not(:disabled) { background: #eef7ff; }
+.download-guide:disabled { opacity: .55; cursor: wait; }
+.panel-state { padding: 2rem; display: flex; align-items: center; justify-content: center; gap: .7rem; color: #52627a; }
 .role-plate-grid { padding: 1rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; background: #f2f5f9; }
-.role-plate { min-width: 0; border: 1px solid #d7e0ec; border-radius: 11px; display: grid; grid-template-columns: 58px 1fr; overflow: hidden; background: #fff; box-shadow: 0 6px 14px rgba(20, 33, 61, .04); }
-.plate-rail { padding: .9rem .55rem; display: flex; flex-direction: column; justify-content: space-between; align-items: center; background: #e7ecf4; color: #5f6e84; }
-.role-plate.ready .plate-rail { background: var(--press-blue); color: #fff; }
-.plate-rail span { writing-mode: vertical-rl; font: 780 .72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; }
-.plate-rail small { font: 700 .64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.plate-body { min-width: 0; padding: .95rem; }
+.role-plate { min-width: 0; border: 1px solid #d7e0ec; border-radius: 11px; overflow: hidden; background: #fff; box-shadow: 0 6px 14px rgba(20, 33, 61, .04); }
+.organizer-plate { grid-column: 1 / -1; border-color: #aacadb; }
+.plate-body { min-width: 0; height: 100%; padding: .95rem; display: flex; flex-direction: column; gap: .65rem; }
 .plate-heading { display: flex; justify-content: space-between; align-items: start; gap: .75rem; }
 .plate-heading p { margin: 0; color: #53627a; font-size: .78rem; }
 .plate-heading strong { display: block; margin-top: .18rem; font-size: 1.35rem; }
 .role-plate.ready .plate-heading svg { color: #16936b; }
 .role-plate:not(.ready) .plate-heading svg { color: #d97706; }
-.plate-meta { min-height: 76px; margin-top: .65rem; display: grid; grid-template-columns: 1fr 1fr; gap: .25rem .8rem; color: #67758a; font-size: .7rem; }
+.plate-meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .25rem .8rem; color: #67758a; font-size: .7rem; overflow-wrap: anywhere; }
 .plate-meta p { grid-column: 1 / -1; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #293a55; font-weight: 650; }
-.plate-empty { min-height: 76px; margin-top: .65rem; display: flex; flex-direction: column; justify-content: center; color: #69788d; }
-.plate-empty span { font-weight: 650; color: #a16207; }
-.plate-empty small { margin-top: .25rem; }
+.plate-warning { margin: 0; font-size: .78rem; font-weight: 650; color: #a16207; }
 .hidden-file { display: none; }
-.plate-actions { margin-top: .65rem; display: flex; gap: .5rem; }
+.plate-actions { margin-top: auto; display: flex; flex-wrap: wrap; gap: .5rem; }
 .plate-actions button { min-height: 34px; border-radius: 8px; padding: 0 .72rem; display: inline-flex; align-items: center; justify-content: center; gap: .35rem; font-weight: 650; cursor: pointer; }
 .plate-upload { border: 0; background: var(--press-blue); color: #fff; }
 .plate-preview { border: 1px solid #b7c6da; background: #fff; color: var(--press-blue); }
 .plate-actions button:disabled { opacity: .45; cursor: not-allowed; }
-.press-footer { padding: 1rem 1.15rem; display: flex; justify-content: flex-end; gap: 1rem; align-items: center; border-top: 1px solid var(--press-line); }
-.export-cluster { text-align: right; }
-.export-cluster p { margin: 0 0 .45rem; color: #64748b; font-size: .72rem; }
-.export-actions { display: flex; justify-content: flex-end; gap: .55rem; }
-.export-cluster button { min-height: 42px; border: 0; border-radius: 9px; padding: 0 1rem; display: inline-flex; align-items: center; gap: .5rem; background: #172b4d; color: #fff; font-weight: 720; cursor: pointer; }
-.export-cluster .export-download { border: 1px solid #b7c6da; background: #fff; color: var(--press-blue); }
-.export-cluster button:disabled { background: #a8b2c1; cursor: not-allowed; }
+.press-footer { padding: 1rem 1.15rem; display: flex; justify-content: space-between; align-items: start; gap: .8rem 1.3rem; border-top: 1px solid var(--press-line); }
+.export-cluster { min-width: 0; }
+.export-cluster .export-note { margin: .4rem 0 0; color: #52627a; font-size: .78rem; line-height: 1.45; }
+.full-export { text-align: right; }
+.export-actions { display: flex; align-items: start; gap: .55rem; }
+.export-cluster button { min-height: 42px; border: 1px solid #172b4d; border-radius: 9px; padding: 0 .85rem; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; background: #172b4d; color: #fff; font-weight: 720; cursor: pointer; white-space: nowrap; }
+.export-cluster .export-secondary, .export-actions select { border: 1px solid #b7c6da; background: #fff; color: var(--press-blue); }
+.export-actions select { min-height: 42px; min-width: 0; max-width: min(280px, 100%); border-radius: 9px; padding: 0 .55rem; color: var(--press-ink); font: inherit; text-overflow: ellipsis; }
+.export-cluster button:disabled, .export-actions select:disabled { opacity: .55; cursor: not-allowed; }
+.press-task { display: flex; justify-content: space-between; align-items: center; gap: .65rem; padding: .75rem 1.15rem; border-top: 1px solid var(--press-line); background: #f9fbff; }
+.press-task > div { min-width: 0; }
+.press-task p { margin: 0; overflow-wrap: anywhere; }
+.press-task-file { font-size: .85rem; font-weight: 650; }
+.press-task .press-task-status { margin-top: .2rem; color: #52627a; font-size: .78rem; }
+.press-task button { flex: 0 0 auto; }
 .proof-overlay { position: fixed; inset: 0; z-index: var(--z-modal, 1000); padding: 1rem; display: grid; place-items: center; background: rgba(9, 18, 35, .68); backdrop-filter: blur(7px); }
 .proof-dialog { width: min(980px, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid rgba(255,255,255,.38); border-radius: 16px; background: #f4f7fb; box-shadow: 0 28px 80px rgba(0,0,0,.35); }
 .proof-dialog > header { position: sticky; top: 0; z-index: 2; padding: 1rem 1.15rem; display: flex; justify-content: space-between; gap: 1rem; background: rgba(255,255,255,.94); border-bottom: 1px solid var(--press-line); backdrop-filter: blur(12px); }
-.proof-dialog > header p { margin: 0 0 .2rem; font: 750 .65rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .1em; color: var(--press-blue); }
 .proof-dialog > header h3 { margin: 0; font-size: 1.2rem; }
 .proof-close { width: 36px; height: 36px; border: 1px solid #cbd5e1; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #334155; cursor: pointer; }
 .proof-role-tabs { padding: .75rem 1rem 0; display: flex; gap: .4rem; overflow-x: auto; }
@@ -557,26 +598,18 @@ onBeforeUnmount(revokePreviewUrl)
 .proof-dialog > footer { padding: .85rem 1rem; display: flex; justify-content: space-between; gap: 1rem; align-items: center; background: #fff; color: #64748b; font-size: .75rem; }
 .proof-dialog > footer button { min-height: 38px; border: 0; border-radius: 8px; padding: 0 1rem; background: var(--press-blue); color: #fff; font-weight: 680; cursor: pointer; }
 button:focus-visible,input:focus-visible,select:focus-visible { outline: 3px solid rgba(85,199,217,.45); outline-offset: 2px; }
-@media (max-width: 900px) {
-  .workflow-strip { grid-template-columns: repeat(2, 1fr); }
-  .workflow-step:nth-child(2) { border-right: 0; }
-  .workflow-step:nth-child(-n+2) { border-bottom: 1px solid var(--press-line); }
-}
 @media (max-width: 720px) {
-  .press-header,.press-footer { align-items: stretch; flex-direction: column; }
-  .press-proof { border-left: 0; border-top: 3px solid var(--press-cyan); padding: .7rem 0 0; }
+  .press-footer { align-items: stretch; flex-direction: column; }
   .role-plate-grid { grid-template-columns: 1fr; padding: .7rem; }
-  .export-cluster { text-align: left; }
-  .export-actions { flex-direction: column; }
+  .full-export { text-align: left; }
+  .export-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .export-actions select { width: 100%; max-width: none; }
   .export-cluster button { width: 100%; justify-content: center; }
   .proof-controls { grid-template-columns: 1fr; }
   .proof-stage { min-height: 430px; }
   .proof-dialog > footer { align-items: stretch; flex-direction: column; }
 }
 @media (max-width: 480px) {
-  .workflow-strip { grid-template-columns: 1fr; }
-  .workflow-step { border-right: 0; border-bottom: 1px solid var(--press-line); }
-  .workflow-step:nth-child(3) { border-bottom: 1px solid var(--press-line); }
   .press-header { background: #f9fbff; }
 }
 @media (prefers-reduced-motion: reduce) {

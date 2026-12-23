@@ -1,7 +1,11 @@
 const ORGANIZER_ROUTE_NAMES = new Set([
+  'event-builder',
+  'event-builder-v2',
+  'sports-meet',
   'organizer-dashboard',
   'organizer-event',
   'organizer-event-home',
+  'organizer-arrangement',
   'organizer-signup',
   'organizer-single-signup',
   'organizer-config',
@@ -92,6 +96,7 @@ export function getSafePostLoginRedirect(rawRedirect, user) {
 
   if (user?.role === 'organizer') {
     const allowed = rawRedirect.startsWith('/admin/org-') || rawRedirect.startsWith('/admin/personal-info')
+      || ['/admin/event-builder', '/admin/event-builder-v2'].includes(rawRedirect.split('?')[0])
     return allowed ? rawRedirect : defaultPath
   }
 

@@ -110,6 +110,20 @@ class SignupServiceImplFullInfoTest {
         verify(signupParticipantService, never()).findMemberInfos(any());
     }
 
+    @Test
+    void buildsLegacyIndividualRosterWithoutParticipantIds() {
+        when(signupMapper.findById(11L)).thenReturn(signup(11L, 7L, 3L, "pending"));
+        when(signupDetailMapper.findBySignupIds(List.of(11L)))
+                .thenReturn(List.of(detail(11L, 201L, null, "individual", 401L, "48kg")));
+        when(athleteMapper.findByIds(List.of(201L))).thenReturn(List.of(athlete(201L, "运动员甲", "男")));
+
+        SignupFullInfoVO.AthleteInfoVO athlete = signupService.getFullInfoBySignupId(11L).getAthletes().get(0);
+
+        assertEquals("运动员甲", athlete.getName());
+        assertTrue(athlete.getMembers().isEmpty());
+        verify(signupDetailMapper, never()).findParticipantMemberRows(any());
+    }
+
     private Signup signup(Long id, Long eventId, Long unitId, String status) {
         Signup signup = new Signup();
         signup.setId(id);

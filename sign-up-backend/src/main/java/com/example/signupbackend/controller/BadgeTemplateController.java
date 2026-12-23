@@ -47,6 +47,14 @@ public class BadgeTemplateController {
         return Response.success(badgeExportService.templateStatuses(eventId, currentUser));
     }
 
+    @PostMapping("/defaults")
+    public Response<Void> applyDefaults(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @PathVariable Long eventId) {
+        templateService.applyDefaults(eventId, authUserResolver.resolve(token));
+        return Response.success();
+    }
+
     @PostMapping("/{role}")
     public Response<BadgeTemplateVersion> upload(
             @RequestHeader(value = "Authorization", required = false) String token,

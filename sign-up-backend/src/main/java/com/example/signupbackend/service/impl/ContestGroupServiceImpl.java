@@ -1,11 +1,15 @@
 package com.example.signupbackend.service.impl;
 
 import com.example.signupbackend.entity.ContestGroup;
+import com.example.signupbackend.entity.Contest;
+import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.service.ContestGroupService;
+import com.example.signupbackend.service.ProjectCatalogService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -25,6 +29,12 @@ public class ContestGroupServiceImpl implements ContestGroupService {
     private ContestGroupMapper contestGroupMapper;
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+    @Autowired
+    private com.example.signupbackend.mapper.EventMapper sportsEventMapper;
+    @Autowired
+    private ContestMapper contestMapper;
+    @Autowired
+    private ProjectCatalogService projectCatalogService;
 
     @Override
     public List<ContestGroup> findByContestId(Long contestId) {
@@ -72,27 +82,39 @@ public class ContestGroupServiceImpl implements ContestGroupService {
     @Override
     public void createContestGroup(ContestGroup contestGroup) {
         normalizeAndValidateYearRange(contestGroup);
+        validateTeamLimits(contestGroup);
         contestGroupMapper.insert(contestGroup);
     }
 
     @Override
+    @Transactional
     public List<ContestGroup> createBatch(List<ContestGroup> contestGroups) {
+        if (contestGroups == null || contestGroups.isEmpty()) return List.of();
+        // Validate the entire import before the first write; database failures also roll back the batch.
         for (ContestGroup group : contestGroups) {
             normalizeAndValidateYearRange(group);
+            validateTeamLimits(group);
+        }
+        for (ContestGroup group : contestGroups) {
             contestGroupMapper.insert(group);
         }
         return contestGroups;
     }
 
     @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateContestGroup(ContestGroup contestGroup) {
         if (contestGroup == null || contestGroup.getId() == null) {
             throw new IllegalArgumentException("组别信息不完整");
+        }
+        if (sportsEventMapper != null) {
+            sportsEventMapper.findByIdForUpdate(contestGroup.getEventId());
         }
         if (signupDetailMapper.countByContestGroupId(contestGroup.getId()) > 0) {
             throw new IllegalArgumentException("该组别已有报名数据，不能修改");
         }
         normalizeAndValidateYearRange(contestGroup);
+        validateTeamLimits(contestGroup);
         contestGroupMapper.update(contestGroup);
     }
 
@@ -115,7 +137,24 @@ public class ContestGroupServiceImpl implements ContestGroupService {
         contestGroupMapper.deleteBatch(ids);
     }
 
+    private void validateTeamLimits(ContestGroup group) {
+        Integer maleLimit = group.getMaxMaleTeamsPerUnit();
+        Integer femaleLimit = group.getMaxFemaleTeamsPerUnit();
+        if (maleLimit == null && femaleLimit == null) {
+            return;
+        }
+        if ((maleLimit != null && maleLimit < 1) || (femaleLimit != null && femaleLimit < 1)) {
+            throw new IllegalArgumentException("每单位团体队数上限必须是正整数");
+        }
+        Contest contest = contestMapper.findById(group.getContestId());
+        if (contest == null || contest.getProjectCode() == null
+                || !projectCatalogService.supportsSignupType(contest.getProjectCode(), "team")) {
+            throw new IllegalArgumentException("只有团队项目可以设置团体队数上限");
+        }
+    }
+
     private void normalizeAndValidateYearRange(ContestGroup contestGroup) {
+        if (sportsEventMapper != null && contestGroup != null) com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(sportsEventMapper.findById(contestGroup.getEventId()));
         if (contestGroup == null) {
             throw new IllegalArgumentException("组别信息不能为空");
         }

@@ -6,10 +6,13 @@ import com.aliyun.oss.OSSClientBuilder;
 import com.aliyun.oss.model.CannedAccessControlList;
 import com.aliyun.oss.model.GeneratePresignedUrlRequest;
 import com.aliyun.oss.model.ObjectMetadata;
+import com.aliyun.oss.model.OSSObject;
 import com.aliyun.oss.model.PutObjectRequest;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -67,6 +70,16 @@ public class BadgeExportStorageService {
             request.setExpiration(expiration);
             URL url = client.generatePresignedUrl(request);
             return new SignedDownload(url.toString(), expiresAt);
+        } finally {
+            client.shutdown();
+        }
+    }
+
+    public void writeDownload(String objectKey, OutputStream output) throws IOException {
+        validateConfiguration();
+        OSS client = createClient();
+        try (OSSObject object = client.getObject(bucket, objectKey)) {
+            object.getObjectContent().transferTo(output);
         } finally {
             client.shutdown();
         }

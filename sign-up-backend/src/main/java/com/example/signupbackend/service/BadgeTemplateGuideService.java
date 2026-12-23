@@ -133,6 +133,7 @@ public class BadgeTemplateGuideService {
                 case "coach" -> new Color(68, 64, 161);
                 case "leader" -> new Color(17, 124, 97);
                 case "staff" -> new Color(190, 98, 28);
+                case BadgeLayoutSpec.EVENT_STAFF -> new Color(102, 54, 122);
                 default -> new Color(34, 100, 190);
             };
             g.setColor(base);
@@ -164,12 +165,13 @@ public class BadgeTemplateGuideService {
             g.setColor(Color.WHITE);
             g.setFont(font(34, Font.BOLD));
             g.drawString("姓名：欧阳示例选手", 440, 620);
-            g.drawString("单位：浙江省示范代表队", 440, 760);
+            boolean eventStaff = BadgeLayoutSpec.EVENT_STAFF.equals(role);
+            g.drawString(eventStaff ? "主办单位：赛事主办单位" : "单位：浙江省示范代表队", 440, 760);
             if ("athlete".equals(role)) {
                 g.drawString("队伍：浙江省示范一队", 440, 865);
                 g.drawString("组别：男子甲组 78KG", 440, 970);
             }
-            String roleLabel = BadgeLayoutSpec.roleLabel(role);
+            String roleLabel = eventStaff ? "裁判长" : BadgeLayoutSpec.roleLabel(role);
             g.setFont(font("staff".equals(role) ? 54 : 68, Font.BOLD));
             int roleWidth = g.getFontMetrics().stringWidth(roleLabel);
             g.drawString(
@@ -252,7 +254,8 @@ public class BadgeTemplateGuideService {
                 body);
         addParagraph(document, "上传检查", heading);
         addParagraph(document,
-                "每个赛事分别上传运动员、教练员、领队、工作人员模板。系统会校验真实图片格式、文件大小、"
+                "每个赛事分别上传运动员、教练员、领队、工作人员和主办方人员模板。"
+                        + "主办方岗位共用一张背景图片，岗位名称由系统按人员叠加。系统会校验真实图片格式、文件大小、"
                         + "像素数量、最低清晰度和宽高比；不符合时不会自动拉伸。",
                 body);
 

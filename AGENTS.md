@@ -43,6 +43,14 @@ Backend code uses Java 17, Spring Boot, MyBatis annotations, and Lombok entities
 
 Frontend code uses Vue single-file components and ES modules. Use `camelCase` for variables/functions, `PascalCase` for components, and keep shared domain logic in `src/utils/` instead of duplicating it across views.
 
+## AI Feature Development
+
+Before changing AI features, read [AI 功能开发规范](docs/ai-development-guidelines.md). Use Kimi for open-ended language understanding and draft generation. Keep permissions, validation, confirmation and execution in application code. When a new phrasing breaks a feature, review the failure layer and test unseen wording before adding another pattern. Report regression, blind evaluation and actual user outcomes separately.
+
+## UI Design Guidelines
+
+Avoid unnecessary secondary labels and descriptions. Let the layout do the explaining.
+
 ## Testing Guidelines
 
 Backend tests use JUnit 5 and Mockito. Place tests under matching packages in `sign-up-backend/src/test/java/`. Name tests after the behavior under test, for example `TeamMemberRulesTest`.

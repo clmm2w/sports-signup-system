@@ -1,5 +1,6 @@
 package com.example.signupbackend.entity;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.util.List;
@@ -14,6 +15,8 @@ public class SignupSubmissionRequest {
     private List<Item> items;
     private Boolean existingDetailsLoaded;
     private Boolean appendExisting;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String expectedDraftHash;
     private Map<String, Object> draftState;
 
     @Data

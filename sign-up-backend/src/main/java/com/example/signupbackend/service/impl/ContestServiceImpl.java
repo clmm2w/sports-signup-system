@@ -25,9 +25,13 @@ public class ContestServiceImpl implements ContestService {
     @Autowired
     private ContestMapper contestMapper;
     @Autowired
+    private com.example.signupbackend.service.SignupEntryLimitService entryLimits;
+    @Autowired
     private ContestGroupMapper contestGroupMapper;
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+    @Autowired
+    private com.example.signupbackend.mapper.EventMapper sportsEventMapper;
     @Autowired
     private ProjectCatalogService projectCatalogService;
 
@@ -86,10 +90,17 @@ public class ContestServiceImpl implements ContestService {
     }
 
     @Override
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void updateContest(Contest contest) {
         Contest existing = contestMapper.findById(contest.getId());
         if (existing == null) {
             throw new IllegalArgumentException("竞赛项目不存在");
+        }
+        if (sportsEventMapper != null) {
+            sportsEventMapper.findByIdForUpdate(existing.getEventId());
+            // A concurrent edit may have changed fields omitted by a legacy client.
+            existing = contestMapper.findByIdForUpdate(contest.getId());
+            if (existing == null) throw new IllegalArgumentException("竞赛项目不存在");
         }
         if (contest.getEventId() == null) {
             contest.setEventId(existing.getEventId());
@@ -97,12 +108,27 @@ public class ContestServiceImpl implements ContestService {
         if (contest.getAgePolicy() == null || contest.getAgePolicy().isBlank()) {
             contest.setAgePolicy(existing.getAgePolicy());
         }
+        if (!existing.getEventId().equals(contest.getEventId())) {
+            throw new IllegalArgumentException("不能将项目移动到其他赛事");
+        }
+        if (contest.getAllowMultipleItems() == null) {
+            contest.setAllowMultipleItems(existing.getAllowMultipleItems());
+            if (contest.getMaxAthletesPerUnit() == null) contest.setMaxAthletesPerUnit(existing.getMaxAthletesPerUnit());
+        }
+        if (!contest.isDelegationLimitSpecified()) contest.setMaxAthletesPerDelegation(existing.getMaxAthletesPerDelegation());
+        if (!contest.isExclusiveGroupSpecified()) contest.setExclusiveGroup(existing.getExclusiveGroup());
+        if (contest.getDeduplicateByMember() == null) contest.setDeduplicateByMember(existing.getDeduplicateByMember());
         normalizeAndValidateContest(contest, true);
         if (signupDetailMapper.countByContestId(contest.getId()) > 0 &&
                 (!contest.getProjectCode().equals(existing.getProjectCode()) || !contest.getName().equals(existing.getName()))) {
             throw new IllegalArgumentException("该竞赛项目已有报名数据，不能修改项目编号或名称");
         }
         contestMapper.update(contest);
+        if (contest.getMaxAthletesPerUnit() != null || contest.getMaxAthletesPerDelegation() != null
+                || contest.getExclusiveGroup() != null || contest.getDeduplicateByMember() || Boolean.TRUE.equals(existing.getAllowMultipleItems())
+                && !contest.getAllowMultipleItems()) {
+            entryLimits.validateProjects(contest.getEventId(), null);
+        }
     }
 
     @Override
@@ -142,6 +168,7 @@ public class ContestServiceImpl implements ContestService {
     }
 
     private void normalizeAndValidateContest(Contest contest, boolean updating) {
+        if (sportsEventMapper != null && contest != null) com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(sportsEventMapper.findById(contest.getEventId()));
         if (contest == null) {
             throw new IllegalArgumentException("竞赛项目信息不能为空");
         }
@@ -156,6 +183,19 @@ public class ContestServiceImpl implements ContestService {
         if (!inputName.isBlank() && !catalogItem.getName().equals(inputName)) {
             throw new IllegalArgumentException("项目编号 " + contest.getProjectCode() + " 对应的项目名称应为：" + catalogItem.getName());
         }
+        if (contest.getMaxAthletesPerUnit() != null && contest.getMaxAthletesPerUnit() < 1) {
+            throw new IllegalArgumentException("项目每单位人数上限必须是正整数");
+        }
+        if (contest.getMaxAthletesPerDelegation() != null && contest.getMaxAthletesPerDelegation() < 1)
+            throw new IllegalArgumentException("项目每支代表队人数上限必须是正整数");
+        if (contest.getExclusiveGroup() != null) {
+            String group = contest.getExclusiveGroup().strip();
+            if (group.length() > 30 || group.chars().anyMatch(Character::isISOControl))
+                throw new IllegalArgumentException("互斥组名不能超过 30 个字或包含控制字符");
+            contest.setExclusiveGroup(group.isEmpty() ? null : group);
+        }
+        contest.setAllowMultipleItems(Boolean.TRUE.equals(contest.getAllowMultipleItems()));
+        contest.setDeduplicateByMember(Boolean.TRUE.equals(contest.getDeduplicateByMember()));
         contest.setName(catalogItem.getName());
         contest.setAgePolicy(normalizeAgePolicy(contest.getAgePolicy()));
         if (AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR.equals(contest.getAgePolicy()) &&

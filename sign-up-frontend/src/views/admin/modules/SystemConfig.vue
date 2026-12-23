@@ -138,15 +138,9 @@ onMounted(loadAiAdmin)
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>系统配置</h1>
-
     <section class="system-config-block ai-config-block">
       <div class="system-config-row">
-        <div>
-          <p class="section-label">AI 报名助手</p>
-          <h3>运行状态与用户问题</h3>
-        </div>
+        <h2>AI 报名助手</h2>
         <button class="btn btn-muted" type="button" :disabled="aiLoading" @click="loadAiAdmin">
           {{ aiLoading ? '刷新中…' : '刷新数据' }}
         </button>
@@ -155,11 +149,7 @@ onMounted(loadAiAdmin)
       <div class="ai-status-line">
         <span :class="['status-dot', { online: aiDashboard.providerConfigured }]" />
         <strong>{{ aiDashboard.providerConfigured ? 'Kimi API 已配置' : 'Kimi API 未配置' }}</strong>
-        <span>
-          {{ aiDashboard.providerConfigured
-            ? '固定知识与复杂问题均可正常回答。'
-            : '固定知识仍可回答；复杂问题需要配置后端 KIMI_API_KEY。' }}
-        </span>
+        <span v-if="!aiDashboard.providerConfigured" class="ai-status-help">固定知识仍可回答。要回答复杂问题，请配置后端 KIMI_API_KEY。</span>
       </div>
 
       <div class="stats-grid">
@@ -186,7 +176,7 @@ onMounted(loadAiAdmin)
       </div>
 
       <div class="unresolved-panel">
-        <h4>高频未解决问题</h4>
+        <h3>高频未解决问题</h3>
         <div v-if="aiDashboard.topUnresolved?.length" class="unresolved-list">
           <div v-for="item in aiDashboard.topUnresolved" :key="`${item.question}-${item.lastAskedAt}`">
             <span>{{ item.question }}</span>
@@ -199,10 +189,7 @@ onMounted(loadAiAdmin)
 
     <section class="system-config-block knowledge-editor">
       <div class="system-config-row">
-        <div>
-          <p class="section-label">知识库维护</p>
-          <h3>{{ isEditingKnowledge ? '编辑知识条目' : '新增知识条目' }}</h3>
-        </div>
+        <h2>{{ isEditingKnowledge ? '编辑知识条目' : '新增知识条目' }}</h2>
         <button v-if="isEditingKnowledge" class="btn btn-muted" type="button" @click="resetKnowledgeForm">取消编辑</button>
       </div>
 
@@ -259,17 +246,15 @@ onMounted(loadAiAdmin)
 
     <section class="system-config-block">
       <div class="system-config-row">
-        <div>
-          <p class="section-label">当前知识库</p>
-          <h3>{{ aiKnowledge.length }} 条系统操作说明</h3>
-        </div>
+        <h2>知识库</h2>
+        <span v-if="aiKnowledge.length" class="knowledge-count">{{ aiKnowledge.length }} 条</span>
       </div>
       <div v-if="aiKnowledge.length" class="knowledge-list">
         <article v-for="item in aiKnowledge" :key="item.id">
           <div class="knowledge-heading">
             <div>
               <span>{{ item.category }}</span>
-              <h4>{{ item.title }}</h4>
+              <h3>{{ item.title }}</h3>
             </div>
             <em :class="{ disabled: item.enabled === false }">{{ item.enabled === false ? '已停用' : '已启用' }}</em>
           </div>
@@ -281,28 +266,26 @@ onMounted(loadAiAdmin)
           </div>
         </article>
       </div>
-      <p v-else class="empty-copy">数据库中暂无知识条目，请先执行迁移或新增条目。</p>
+      <p v-else class="empty-copy">暂无知识条目</p>
     </section>
   </div>
 </template>
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
-.system-config-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 1rem; }
+.system-config-block { border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 1rem; }
+.system-config-block + .system-config-block { margin-top: 1rem; }
 .system-config-row { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; }
-.system-config-row h3 { margin: 0; color: #0f172a; font-size: 1.02rem; }
+.system-config-row h2 { margin: 0; color: #0f172a; font-size: 1.02rem; }
 .system-config-actions { margin-top: 0.75rem; display: inline-flex; gap: 0.5rem; flex-wrap: wrap; }
 .system-config-preview { margin-top: 0.75rem; width: 190px; min-height: 88px; border: 1px solid #e5e7eb; border-radius: 8px; background: #f8fafc; padding: 0.55rem; color: #475569; display: flex; align-items: flex-start; }
 .btn { border: none; border-radius: 10px; padding: 0.56rem 0.92rem; color: #fff; cursor: pointer; font-weight: 600; white-space: nowrap; }
 .btn-primary { background: #2563eb; }
 .btn-muted { background: #64748b; }
 .btn:disabled { opacity: .6; cursor: wait; }
-.section-label { margin: 0 0 .25rem; color: #64748b; font-size: .76rem; letter-spacing: .08em; text-transform: uppercase; }
 .ai-config-block { background: linear-gradient(145deg, #fff, #f7faff); }
 .ai-status-line { margin-top: 1rem; display: flex; align-items: center; gap: .55rem; color: #475569; font-size: .9rem; flex-wrap: wrap; }
-.ai-status-line > span:last-child { color: #718096; }
+.ai-status-help, .knowledge-count { color: #64748b; font-size: .85rem; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 0 4px rgba(239,68,68,.1); }
 .status-dot.online { background: #16a34a; box-shadow: 0 0 0 4px rgba(22,163,74,.1); }
 .stats-grid { margin-top: 1rem; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .65rem; }
@@ -310,7 +293,7 @@ onMounted(loadAiAdmin)
 .stats-grid span { color: #64748b; font-size: .78rem; }
 .stats-grid strong { color: #172033; font-size: 1.35rem; }
 .unresolved-panel { margin-top: 1rem; border-top: 1px solid #e6ebf3; padding-top: .9rem; }
-.unresolved-panel h4 { margin: 0 0 .7rem; color: #1e293b; }
+.unresolved-panel h3 { margin: 0 0 .7rem; color: #1e293b; font-size: 1rem; }
 .unresolved-list { display: grid; gap: .5rem; }
 .unresolved-list > div { display: flex; justify-content: space-between; gap: .8rem; padding: .65rem .75rem; border-radius: 10px; background: #fff; color: #334155; }
 .unresolved-list small { color: #8490a4; white-space: nowrap; }
@@ -327,7 +310,7 @@ onMounted(loadAiAdmin)
 .knowledge-list article { border: 1px solid #e0e6ef; border-radius: 13px; padding: .9rem; background: #fff; }
 .knowledge-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: .7rem; }
 .knowledge-heading span { color: #2563eb; font-size: .72rem; font-weight: 700; }
-.knowledge-heading h4 { margin: .18rem 0 0; color: #1e293b; }
+.knowledge-heading h3 { margin: .18rem 0 0; color: #1e293b; font-size: 1rem; }
 .knowledge-heading em { border-radius: 999px; padding: .25rem .5rem; color: #18723a; background: #eaf8ef; font-size: .7rem; font-style: normal; white-space: nowrap; }
 .knowledge-heading em.disabled { color: #64748b; background: #eef1f5; }
 .knowledge-list article > p { margin: .7rem 0; color: #475569; font-size: .86rem; line-height: 1.55; }

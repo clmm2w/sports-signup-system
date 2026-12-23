@@ -47,9 +47,18 @@ export function isValidChineseIdCard(value) {
   return !getIdCardError(card)
 }
 
-export function getIdCardError(value) {
-  const card = normalizeIdCard(value)
+export function normalizeAthleteDocumentNumber(value, identityType) {
+  return identityType === 'PASSPORT'
+    ? String(value || '').toUpperCase().replace(/\s+/g, '')
+    : normalizeIdCard(value)
+}
+
+export function getIdCardError(value, identityType) {
+  const card = normalizeAthleteDocumentNumber(value, identityType)
   if (!card) return '证件号不能为空'
+  if (identityType === 'PASSPORT') {
+    return /^[A-Z0-9]{3,30}$/.test(card) ? '' : '护照号应为3至30位字母或数字'
+  }
   if (/^\d{15}$/.test(card) || /^\d{17}[\dX]$/.test(card)) {
     if (!getIdCardBirthdate(card)) return '身份证号中的出生日期无效'
     if (card.length === 18 && !isValid18DigitChecksum(card)) return '身份证号校验位不正确'
@@ -64,7 +73,8 @@ export function getIdCardError(value) {
 }
 
 export function getBirthdateForAgeGroup(athlete) {
-  return getIdCardBirthdate(athlete?.idCard) || String(athlete?.birthdate || '').split('T')[0]
+  const idBirthdate = athlete?.identityType === 'PASSPORT' ? '' : getIdCardBirthdate(athlete?.idCard)
+  return athlete?.signupBirthdate || idBirthdate || String(athlete?.birthdate || '').split('T')[0]
 }
 
 function isValidHongKongChecksum(card) {

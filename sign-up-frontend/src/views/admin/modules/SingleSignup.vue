@@ -459,9 +459,6 @@ async function submitSingleSignupForm() {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">报名管理</p>
-    <h1>参赛报名</h1>
-
     <section class="single-signup-summary">
       <div class="summary-card success"><span>参赛单位</span><strong>{{ singleSignupStats.unitCount }}</strong></div>
       <div class="summary-card info"><span>运动员人数</span><strong>{{ singleSignupStats.athleteCount }}</strong></div>
@@ -480,7 +477,7 @@ async function submitSingleSignupForm() {
         </label>
         <label>
           <span>所属单位</span>
-          <input v-model="singleSignupFilter.unitName" type="text" placeholder="请输入单位名称" />
+          <input v-model="singleSignupFilter.unitName" type="text" />
         </label>
         <label>
           <span>竞赛类型</span>
@@ -541,7 +538,7 @@ async function submitSingleSignupForm() {
     <div class="modal-mask" v-if="showSingleSignupModal" @click.self="closeSingleSignupModal">
       <section class="single-op-modal">
         <header class="single-op-head">
-          <h3>参赛报名_操作页</h3>
+          <h3>{{ singleSignupModalMode === 'add' ? '添加报名' : '编辑报名' }}</h3>
           <button type="button" class="modal-close" @click="closeSingleSignupModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -606,8 +603,6 @@ async function submitSingleSignupForm() {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .single-signup-summary { margin-top: 1rem; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem; }
 .summary-card { border: 1px solid #e5e7eb; background: #fff; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.35rem; }
 .summary-card span { color: #64748b; font-size: 0.86rem; }

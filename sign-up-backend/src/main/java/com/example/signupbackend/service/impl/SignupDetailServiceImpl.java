@@ -20,9 +20,11 @@ import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.service.SignupDetailService;
 import com.example.signupbackend.service.SignupParticipantService;
 import com.example.signupbackend.service.EventDelegationRuleService;
+import com.example.signupbackend.service.SignupEntryLimitService;
 import com.example.signupbackend.utils.DelegationNames;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
@@ -57,6 +59,9 @@ public class SignupDetailServiceImpl implements SignupDetailService {
 
     @Autowired
     private EventDelegationRuleService eventDelegationRuleService;
+
+    @Autowired
+    private SignupEntryLimitService signupEntryLimitService;
 
     @Autowired
     private EventMapper eventMapper;
@@ -175,20 +180,27 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void createSignupDetail(SignupDetail signupDetail) {
         Signup signup = signupMapper.findById(signupDetail.getSignupId());
         lockSignupEvent(signup);
         ensureParticipant(signupDetail, signup);
         signupDetailMapper.insert(signupDetail);
+        signupMapper.bumpRevision(signup.getId());
         eventDelegationRuleService.validateEffectiveSignups(signup.getEventId());
+        signupEntryLimitService.validate(signup.getEventId(), signup.getUnitId());
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateSignupDetail(SignupDetail signupDetail) {
+        if (signupDetail == null || signupDetail.getId() == null) throw new IllegalArgumentException("报名明细信息不完整");
         SignupDetail oldDetail = signupDetailMapper.findById(signupDetail.getId());
-        Long oldParticipantId = oldDetail == null ? null : oldDetail.getParticipantId();
+        if (oldDetail == null) throw new IllegalArgumentException("报名明细不存在");
+        if (signupDetail.getSignupId() == null) signupDetail.setSignupId(oldDetail.getSignupId());
+        if (!Objects.equals(oldDetail.getSignupId(), signupDetail.getSignupId()))
+            throw new IllegalArgumentException("不能将报名明细移动到其他报名");
+        Long oldParticipantId = oldDetail.getParticipantId();
         if (signupDetail.getDelegationNo() == null && oldDetail != null) {
             signupDetail.setDelegationNo(oldDetail.getDelegationNo());
         }
@@ -199,6 +211,7 @@ public class SignupDetailServiceImpl implements SignupDetailService {
         signupDetailMapper.update(signupDetail);
         markForReviewIfApproved(newSignup);
         eventDelegationRuleService.validateEffectiveSignups(newSignup.getEventId());
+        signupEntryLimitService.validate(newSignup.getEventId(), newSignup.getUnitId());
 
         if (oldParticipantId != null && !oldParticipantId.equals(signupDetail.getParticipantId())) {
             signupParticipantService.deleteIfUnused(oldParticipantId);
@@ -258,8 +271,11 @@ public class SignupDetailServiceImpl implements SignupDetailService {
     }
 
     private void markForReviewIfApproved(Signup signup) {
-        if (signup != null && "approved".equals(signup.getStatus())) {
-            signupMapper.updateStatus(signup.getId(), "pending");
+        if (signup == null) return;
+        if ("approved".equals(signup.getStatus())) {
+            signupMapper.resetForSubmission(signup.getId(), false);
+        } else {
+            signupMapper.bumpRevision(signup.getId());
         }
     }
 
@@ -308,6 +324,7 @@ public class SignupDetailServiceImpl implements SignupDetailService {
         if (signup == null) {
             throw new IllegalArgumentException("报名记录不存在");
         }
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(eventMapper.findByIdForUpdate(signup.getEventId()));
         if (eventMapper.findByIdForUpdate(signup.getEventId()) == null) {
             throw new IllegalArgumentException("赛事不存在");
         }

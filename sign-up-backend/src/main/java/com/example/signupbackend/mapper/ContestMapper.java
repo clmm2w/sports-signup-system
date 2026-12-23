@@ -19,6 +19,9 @@ public interface ContestMapper {
     @Select("SELECT * FROM contest WHERE id = #{id}")
     Contest findById(Long id);
 
+    @Select("SELECT * FROM contest WHERE id = #{id} FOR UPDATE")
+    Contest findByIdForUpdate(Long id);
+
     @Select("<script>SELECT * FROM contest WHERE id IN " +
             "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     List<Contest> findByIds(@Param("ids") List<Long> ids);
@@ -65,11 +68,11 @@ public interface ContestMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("keyword") String keyword);
 
-    @Insert("INSERT INTO contest (event_id, project_code, name, age_policy, created_at, updated_at) VALUES (#{eventId}, #{projectCode}, #{name}, #{agePolicy}, NOW(), NOW())")
+    @Insert("INSERT INTO contest (event_id, project_code, name, age_policy, max_athletes_per_unit, max_athletes_per_delegation, exclusive_group, allow_multiple_items, deduplicate_by_member, created_at, updated_at) VALUES (#{eventId}, #{projectCode}, #{name}, #{agePolicy}, #{maxAthletesPerUnit}, #{maxAthletesPerDelegation}, #{exclusiveGroup}, #{allowMultipleItems}, #{deduplicateByMember}, NOW(), NOW())")
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Contest contest);
 
-    @Update("UPDATE contest SET event_id = #{eventId}, project_code = #{projectCode}, name = #{name}, age_policy = #{agePolicy}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE contest SET event_id = #{eventId}, project_code = #{projectCode}, name = #{name}, age_policy = #{agePolicy}, max_athletes_per_unit = #{maxAthletesPerUnit}, max_athletes_per_delegation = #{maxAthletesPerDelegation}, exclusive_group = #{exclusiveGroup}, allow_multiple_items = #{allowMultipleItems}, deduplicate_by_member = #{deduplicateByMember}, updated_at = NOW() WHERE id = #{id}")
     void update(Contest contest);
 
     @Delete("DELETE FROM contest WHERE id = #{id}")

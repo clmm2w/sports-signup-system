@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,17 +46,17 @@ class EventUnitParticipationServiceImplTest {
     private EventUnitParticipationServiceImpl service;
 
     @Test
-    void unitCanCancelBeforeDeadlineWithoutTypingReasonAndHistoryIsKept() {
+    void unitCanCancelBeforeDeadlineWithoutConsultingPausedIntentions() {
         EventUnitParticipation participation = participation();
         Event event = event(LocalDateTime.now().plusDays(1));
         User unitAdmin = user(8L, "user", "unit_admin", 3L);
         when(participationMapper.findById(6L)).thenReturn(participation);
         when(eventMapper.findById(5L)).thenReturn(event);
-        when(intentionMapper.countEffectiveByEventAndUnit(5L, 3L)).thenReturn(0);
         when(signupMapper.findByEventIdAndUnitId(5L, 3L)).thenReturn(null);
 
         service.cancel(6L, " ", unitAdmin);
 
+        verifyNoInteractions(intentionMapper);
         verify(participationMapper).updateCancelled(argThat(item ->
                 "cancelled".equals(item.getStatus())
                         && "单位主动取消参赛".equals(item.getCancelReason())
@@ -103,7 +104,6 @@ class EventUnitParticipationServiceImplTest {
         signup.setStatus("pending");
         when(participationMapper.findById(6L)).thenReturn(participation);
         when(eventMapper.findById(5L)).thenReturn(event);
-        when(intentionMapper.countEffectiveByEventAndUnit(5L, 3L)).thenReturn(0);
         when(signupMapper.findByEventIdAndUnitId(5L, 3L)).thenReturn(signup);
 
         IllegalArgumentException error = assertThrows(

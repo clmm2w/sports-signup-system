@@ -25,6 +25,9 @@ public interface SignupIntentionMapper {
     @Select(SELECT_WITH_JOIN + "WHERE si.id = #{id}")
     SignupIntention findById(Long id);
 
+    @Select("SELECT * FROM signup_intention WHERE id = #{id} FOR UPDATE")
+    SignupIntention findByIdForUpdate(Long id);
+
     @Select("<script>" + SELECT_WITH_JOIN +
             "WHERE si.id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> " +
             "ORDER BY si.created_at DESC, si.id DESC</script>")

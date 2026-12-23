@@ -57,7 +57,6 @@ const unit = computed(() => currentUser.value?.unit || null)
 // 加载运动员数据
 async function loadAthletes() {
   if (!unit.value) return
-  
   loading.value = true
   try {
     const response = await athleteApi.getList(unit.value.id)
@@ -80,7 +79,6 @@ async function loadAthletes() {
 // 加载教练和领队数据
 async function loadTeamMembers() {
   if (!unit.value) return
-  
   loading.value = true
   try {
     // 加载教练
@@ -91,7 +89,6 @@ async function loadTeamMembers() {
       role: '教练',
       phone: ''
     }))
-    
     // 加载领队
     const leaderResponse = await leaderApi.getList(unit.value.id)
     const leaderList = leaderResponse.data.map(item => ({
@@ -100,7 +97,6 @@ async function loadTeamMembers() {
       role: '领队',
       phone: ''
     }))
-    
     coaches.value = coachList
     leaders.value = leaderList
   } catch (error) {
@@ -152,7 +148,6 @@ async function saveUnit() {
       area: unitForm.area.trim(),
       address: unitForm.address.trim(),
     })
-    
     if (result.ok) {
       showUnitModal.value = false
       showToast('单位信息已更新', 'success')
@@ -608,7 +603,6 @@ async function removeTeamMember(id) {
           <input v-model="unitForm.name" type="text" />
         </label>
 
-        <p class="modal-note">注：单位类型选择为个人时，单位名称请设置为“张三（个人）”</p>
 
         <label>
           <span>联系人</span>
@@ -639,7 +633,6 @@ async function removeTeamMember(id) {
           <span>详细地址</span>
           <input v-model="unitForm.address" type="text" />
         </label>
-        <p class="modal-note">注：请设置正确的地址，该地址可作为证书邮寄地址</p>
 
         <div class="modal-actions">
           <button class="tool-btn" type="button" @click="saveUnit">提交数据</button>

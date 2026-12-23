@@ -7,6 +7,7 @@ import com.example.signupbackend.service.SignupIntentionService;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -20,9 +21,13 @@ public class SignupIntentionController {
     @Autowired
     private AuthUserResolver authUserResolver;
 
+    @Value("${app.signup.intention-enabled:false}")
+    private boolean signupIntentionEnabled;
+
     @PostMapping("/create")
     public Response<SignupIntention> create(@RequestHeader(value = "Authorization", required = false) String token,
                                             @RequestBody SignupIntention intention) {
+        if (!signupIntentionEnabled) return Response.error(410, "报名意向已暂停，请由单位管理员统一报名");
         User currentUser = authUserResolver.resolve(token);
         return Response.success(signupIntentionService.create(intention, currentUser));
     }
@@ -54,6 +59,7 @@ public class SignupIntentionController {
     public Response<SignupIntention> audit(@RequestHeader(value = "Authorization", required = false) String token,
                                            @PathVariable Long id,
                                            @RequestBody SignupIntentionAuditRequest request) {
+        if (!signupIntentionEnabled) return Response.error(410, "报名意向审核已暂停");
         User currentUser = authUserResolver.resolve(token);
         return Response.success(signupIntentionService.audit(id, request, currentUser));
     }

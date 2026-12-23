@@ -1,4 +1,5 @@
 <script setup>
+import { Image as ImageIcon } from '@lucide/vue'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useToast } from '../../../composables/useToast'
 import { unitApi, coachApi, athleteApi, unitCreateRequestApi, fileApi } from '../../../utils/api'
@@ -206,7 +207,6 @@ async function editUnit(unit) {
   unitEditForm.contactPhone = unit.contactPhone || ''
   unitEditForm.address = unit.address || ''
   unitEditForm.logoUrl = unit.logoUrl || ''
-  
   // 从后端加载成员列表
   try {
     const unitId = unit.id.replace('unit-', '')
@@ -219,7 +219,6 @@ async function editUnit(unit) {
       idNumber: member.idNumber || '',
       photoUrl: member.photoUrl || ''
     }))
-    
     const newStore = {
       ...unitMemberStore.value,
       [unit.id]: members
@@ -228,7 +227,6 @@ async function editUnit(unit) {
   } catch (error) {
     console.error('加载成员列表失败:', error)
   }
-  
   // 从后端加载运动员列表
   try {
     const unitId = unit.id.replace('unit-', '')
@@ -242,7 +240,6 @@ async function editUnit(unit) {
       birthdate: athlete.birthdate ? String(athlete.birthdate).split('T')[0] : '',
       photoUrl: athlete.photoUrl || ''
     }))
-    
     unitAthleteStore.value = {
       ...unitAthleteStore.value,
       [unit.id]: athletes
@@ -250,7 +247,6 @@ async function editUnit(unit) {
   } catch (error) {
     console.error('加载运动员列表失败:', error)
   }
-  
   showUnitEditModal.value = true
 }
 
@@ -396,7 +392,6 @@ async function saveUnitMember() {
 
 function deleteUnitMember(memberId) {
   if (!confirm('确定要删除该成员吗？')) return
-  
   async function doDelete() {
     try {
       const id = memberId.replace('mem-', '')
@@ -412,7 +407,6 @@ function deleteUnitMember(memberId) {
       showToast(error.message || '删除失败', 'error')
     }
   }
-  
   doDelete()
 }
 
@@ -547,7 +541,6 @@ async function saveUnitAthlete() {
 
 function deleteUnitAthlete(athleteId) {
   if (!confirm('确定要处理该运动员吗？无关联记录的误录档案会删除；有报名或认领记录的档案将移出单位并保留历史。')) return
-  
   async function doDelete() {
     try {
       const id = athleteId.replace('ath-', '')
@@ -562,7 +555,6 @@ function deleteUnitAthlete(athleteId) {
       showToast(error.message || '删除失败', 'error')
     }
   }
-  
   doDelete()
 }
 
@@ -681,14 +673,11 @@ async function auditUnitCreateRequest(item, status) {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>单位管理</h1>
-
     <section class="query-block unit-query">
       <div class="unit-query-grid">
         <label>
           <span>单位名称</span>
-          <input v-model="unitFilter.name" type="text" placeholder="请输入单位名称" />
+          <input v-model="unitFilter.name" type="text" />
         </label>
         <label>
           <span>单位类型</span>
@@ -699,7 +688,7 @@ async function auditUnitCreateRequest(item, status) {
         </label>
         <label>
           <span>地区</span>
-          <input v-model="unitFilter.region" type="text" placeholder="请输入地区" />
+          <input v-model="unitFilter.region" type="text" />
         </label>
         <div class="query-actions vertical">
           <button class="btn btn-primary" type="button" @click="queryUnits">查询</button>
@@ -806,7 +795,7 @@ async function auditUnitCreateRequest(item, status) {
     <div class="modal-mask" v-if="showUnitEditModal" @click.self="closeUnitEditModal">
       <section class="unit-detail-modal">
         <header class="unit-detail-head">
-          <h3>单位管理_详情页</h3>
+          <h3>{{ unitModalMode === 'add' ? '添加单位' : '编辑单位' }}</h3>
           <button type="button" class="modal-close" @click="closeUnitEditModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -842,12 +831,11 @@ async function auditUnitCreateRequest(item, status) {
           </div>
 
           <section class="unit-logo-section add-unit-logo">
-            <h4>单位头像</h4>
             <div class="unit-logo-box">
               <img v-if="unitEditForm.logoUrl" :src="getThumbnailUrl(unitEditForm.logoUrl, { width: 360, height: 280 })" alt="单位头像" decoding="async" />
-              <span v-else>image</span>
+              <ImageIcon v-else :size="32" aria-hidden="true" />
             </div>
-            <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">上传</button>
+            <button class="btn btn-primary" type="button" @click="openUnitLogoUpload">{{ unitEditForm.logoUrl ? '更换单位头像' : '上传单位头像' }}</button>
             <input
               ref="unitLogoInput"
               class="hidden-file-input"
@@ -897,7 +885,7 @@ async function auditUnitCreateRequest(item, status) {
         </div>
 
         <div class="modal-actions roomy-actions">
-          <button class="btn btn-primary" type="button" @click="saveUnitEdit">{{ unitModalMode.value === 'add' ? '添加' : '保存' }}</button>
+          <button class="btn btn-primary" type="button" @click="saveUnitEdit">{{ unitModalMode === 'add' ? '添加' : '保存' }}</button>
           <button class="btn btn-outline" type="button" @click="closeUnitEditModal">取消</button>
         </div>
       </section>
@@ -906,21 +894,18 @@ async function auditUnitCreateRequest(item, status) {
     <div class="modal-mask" v-if="showUnitMemberModal" @click.self="closeUnitMemberModal">
       <section class="unit-member-modal">
         <header class="unit-detail-head">
-          <h3>单位管理_成员操作</h3>
+          <h3>{{ unitMemberModalMode === 'add' ? '添加带队成员' : '编辑带队成员' }}</h3>
           <button type="button" class="modal-close" @click="closeUnitMemberModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="unit-member-form-grid">
           <div class="unit-member-left">
-            <p class="meta-label">单位名称:</p>
-            <p class="meta-value">{{ unitEditForm.name }}</p>
-
-            <p class="meta-label">队员头像:</p>
-            <button class="member-avatar-box" type="button" @click="openUnitMemberPhotoUpload">
-              <img v-if="unitMemberForm.photoUrl" :src="getThumbnailUrl(unitMemberForm.photoUrl, { width: 360, height: 280 })" alt="成员头像" decoding="async" />
-              <span v-else>image</span>
+            <p class="meta-value">{{ unitEditForm.name || '新建单位' }}</p>
+            <button class="member-avatar-box" type="button" aria-label="选择成员头像" @click="openUnitMemberPhotoUpload">
+              <img v-if="unitMemberForm.photoUrl" :src="getThumbnailUrl(unitMemberForm.photoUrl, { width: 360, height: 280 })" alt="" decoding="async" />
+              <ImageIcon v-else :size="32" aria-hidden="true" />
             </button>
-            <button class="btn btn-primary" type="button" @click="openUnitMemberPhotoUpload">上传</button>
+            <button class="btn btn-primary" type="button" @click="openUnitMemberPhotoUpload">{{ unitMemberForm.photoUrl ? '更换头像' : '上传头像' }}</button>
             <input
               ref="unitMemberPhotoInput"
               class="hidden-file-input"
@@ -932,7 +917,7 @@ async function auditUnitCreateRequest(item, status) {
 
           <div class="unit-member-right">
             <label>
-              <span>队员类型:</span>
+              <span>成员角色</span>
               <select v-model="unitMemberForm.role">
                 <option value="">请选择</option>
                 <option value="教练">教练</option>
@@ -940,7 +925,7 @@ async function auditUnitCreateRequest(item, status) {
                 <option value="工作人员">工作人员</option>
               </select>
             </label>
-            <label><span>队员姓名</span><input v-model="unitMemberForm.name" type="text" /></label>
+            <label><span>姓名</span><input v-model="unitMemberForm.name" type="text" /></label>
             <label><span>联系方式</span><input v-model="unitMemberForm.phone" type="text" /></label>
             <label><span>身份证号码</span><input v-model="unitMemberForm.idNumber" type="text" /></label>
           </div>
@@ -956,20 +941,18 @@ async function auditUnitCreateRequest(item, status) {
     <div class="modal-mask" v-if="showUnitAthleteModal" @click.self="closeUnitAthleteModal">
       <section class="unit-member-modal">
         <header class="unit-detail-head">
-          <h3>单位管理_运动员操作</h3>
+          <h3>{{ unitAthleteModalMode === 'add' ? '添加运动员' : '编辑运动员' }}</h3>
           <button type="button" class="modal-close" @click="closeUnitAthleteModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
         <div class="unit-member-form-grid">
           <div class="unit-member-left">
-            <p class="meta-label">单位名称:</p>
-            <p class="meta-value">{{ unitEditForm.name }}</p>
-            <p class="meta-label">运动员头像:</p>
-            <button class="member-avatar-box" type="button" @click="openUnitAthletePhotoUpload">
-              <img v-if="unitAthleteForm.photoUrl" :src="getThumbnailUrl(unitAthleteForm.photoUrl, { width: 360, height: 280 })" alt="运动员头像" decoding="async" />
-              <span v-else>image</span>
+            <p class="meta-value">{{ unitEditForm.name || '新建单位' }}</p>
+            <button class="member-avatar-box" type="button" aria-label="选择运动员头像" @click="openUnitAthletePhotoUpload">
+              <img v-if="unitAthleteForm.photoUrl" :src="getThumbnailUrl(unitAthleteForm.photoUrl, { width: 360, height: 280 })" alt="" decoding="async" />
+              <ImageIcon v-else :size="32" aria-hidden="true" />
             </button>
-            <button class="btn btn-primary" type="button" @click="openUnitAthletePhotoUpload">上传</button>
+            <button class="btn btn-primary" type="button" @click="openUnitAthletePhotoUpload">{{ unitAthleteForm.photoUrl ? '更换头像' : '上传头像' }}</button>
             <input
               ref="unitAthletePhotoInput"
               class="hidden-file-input"
@@ -980,7 +963,7 @@ async function auditUnitCreateRequest(item, status) {
           </div>
 
           <div class="unit-member-right">
-            <label><span>运动员姓名</span><input v-model="unitAthleteForm.name" type="text" placeholder="请输入运动员姓名" /></label>
+            <label><span>姓名</span><input v-model="unitAthleteForm.name" type="text" /></label>
             <label>
               <span>性别</span>
               <select v-model="unitAthleteForm.gender" :disabled="unitAthleteIdentityAutoDetected">
@@ -988,14 +971,12 @@ async function auditUnitCreateRequest(item, status) {
                 <option value="男">男</option>
                 <option value="女">女</option>
               </select>
-              <small v-if="unitAthleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
             </label>
-            <label><span>联系方式</span><input v-model="unitAthleteForm.phone" type="text" placeholder="请输入联系电话" /></label>
-            <label><span>身份证号码</span><input v-model="unitAthleteForm.idCard" type="text" placeholder="请输入身份证号码" @input="handleUnitAthleteIdCardInput" /></label>
+            <label><span>联系方式</span><input v-model="unitAthleteForm.phone" type="text" /></label>
+            <label><span>身份证号码</span><input v-model="unitAthleteForm.idCard" type="text" @input="handleUnitAthleteIdCardInput" /></label>
             <label>
               <span>出生日期</span>
               <input v-model="unitAthleteForm.birthdate" type="date" :disabled="unitAthleteIdentityAutoDetected" />
-              <small v-if="unitAthleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
             </label>
           </div>
         </div>
@@ -1011,8 +992,6 @@ async function auditUnitCreateRequest(item, status) {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .unit-query .unit-query-grid { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .unit-query .unit-query-grid label { display: grid; gap: 0.35rem; }
@@ -1062,7 +1041,6 @@ async function auditUnitCreateRequest(item, status) {
 .unit-detail-form-grid span { color: #111827; font-size: 0.92rem; }
 .unit-detail-form-grid input, .unit-detail-form-grid select { height: 40px; border: 1px solid #d1d5db; border-radius: 6px; padding: 0 0.72rem; }
 .add-unit-logo { padding: 0.4rem 1.2rem 1rem; display: grid; gap: 0.5rem; width: 250px; }
-.add-unit-logo h4 { margin: 0; color: #111827; }
 .unit-logo-box { height: 120px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; overflow: hidden; }
 .unit-logo-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hidden-file-input { display: none; }
@@ -1077,8 +1055,7 @@ async function auditUnitCreateRequest(item, status) {
 .unit-member-modal { width: min(930px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; }
 .unit-member-form-grid { min-height: 0; padding: 1.2rem; display: grid; grid-template-columns: 320px 1fr; gap: 1.4rem; overflow: auto; }
 .unit-member-left { display: grid; align-content: start; gap: 0.65rem; }
-.meta-label { margin: 0; color: #111827; font-size: 1.05rem; }
-.meta-value { margin: 0; color: #111827; font-size: 2rem; font-weight: 600; }
+.meta-value { margin: 0; color: #111827; font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; }
 .member-avatar-box { width: 170px; height: 130px; border: 1px dashed #cbd5e1; border-radius: 8px; display: grid; place-items: center; color: #94a3b8; background: #f8fafc; cursor: pointer; overflow: hidden; padding: 0; }
 .member-avatar-box img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .unit-member-right { display: grid; gap: 0.75rem; }

@@ -54,6 +54,22 @@ function evaluate(fixture, members, options = {}) {
   })[0]
 }
 
+test('uses the event signup birthdate to determine eligible groups', () => {
+  const fixture = projectFixture({ projectCode: 1, signupType: 'individual', years: '2013-09-01 至 2015-08-31' })
+  const member = athlete(1, '测试运动员', '男', '2010-12-18')
+
+  assert.equal(evaluate(fixture, [member]).status, ELIGIBILITY_STATUS.BLOCKED)
+  const eligible = evaluate(fixture, [{ ...member, signupBirthdate: '2013-11-21' }])
+  assert.ok(eligible.eligibleGroups.length > 0)
+})
+
+test('passport signup uses the roster birthday even when the passport number resembles a mainland ID', () => {
+  const fixture = projectFixture({ projectCode: 1, signupType: 'individual', years: '2013-09-01 至 2015-08-31' })
+  const member = { ...athlete(1, '测试护照运动员', '男', '2009-12-18'), identityType: 'PASSPORT', birthdate: '2014-01-12' }
+  assert.equal(evaluate(fixture, [member]).status, ELIGIBILITY_STATUS.ELIGIBLE)
+  assert.equal(evaluate(fixture, [{ ...member, idCard: 'AA-120' }]).status, ELIGIBILITY_STATUS.BLOCKED)
+})
+
 test('strict age policy names the member outside the group range', () => {
   const fixture = projectFixture({
     rules: { minMembers: 3, maxMembers: 4, minMale: 2, maxMale: 2, minFemale: 1, maxFemale: 2 }
@@ -196,7 +212,7 @@ test('duplicate project is visible but blocked', () => {
   assert.equal(result.reasons[0].code, 'duplicate')
 })
 
-test('weight language is marked for manual review without being rejected', () => {
+test('weight language alone does not require manual review', () => {
   const fixture = projectFixture({
     itemName: '混合团体竞技（2名男子总重量≤80kg，女子仅报一人≤39kg）',
     rules: { minMembers: 3, maxMembers: 4, minMale: 2, maxMale: 2, minFemale: 1, maxFemale: 2 }
@@ -207,8 +223,26 @@ test('weight language is marked for manual review without being rejected', () =>
     athlete(3, '丙', '女', '2015-02-01')
   ])
 
-  assert.equal(result.status, ELIGIBILITY_STATUS.REVIEW)
-  assert.match(result.manualNotes[0], /体重/)
+  assert.equal(result.status, ELIGIBILITY_STATUS.ELIGIBLE)
+})
+
+test('school and club group names do not change team eligibility', () => {
+  const fixture = projectFixture({ itemName: '团体品势（含替补）' })
+  fixture.groups[0].name = '少儿甲组'
+  fixture.groups.push({ ...fixture.groups[0], id: 12, name: '小学社团A组' })
+  fixture.items.push({ ...fixture.items[0], id: 102, contestGroupId: 12, itemName: '学校团体品势' })
+  const members = [
+    athlete(1, '甲', '男', '2014-02-01'),
+    athlete(2, '乙', '女', '2015-02-01')
+  ]
+
+  const eligible = evaluate(fixture, members)
+  assert.equal(eligible.status, ELIGIBILITY_STATUS.ELIGIBLE)
+  assert.deepEqual(eligible.eligibleGroups.map(result => result.group.name), ['少儿甲组', '小学社团A组'])
+
+  const blocked = evaluate(fixture, [members[0], athlete(2, '乙', '女', '2016-02-01')])
+  assert.equal(blocked.status, ELIGIBILITY_STATUS.BLOCKED)
+  assert.equal(blocked.reasons[0].code, 'age-strict')
 })
 
 test('missing member information blocks every related project with a clear reason', () => {

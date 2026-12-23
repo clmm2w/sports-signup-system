@@ -110,18 +110,8 @@ onMounted(loadProjects)
 <template>
   <div class="panel-card">
     <div class="page-head">
-      <div>
-        <p class="panel-kicker">系统管理</p>
-        <h1>项目管理</h1>
-      </div>
+      <span v-if="!loading && projects.length" class="project-count">{{ projects.length }} 个项目</span>
       <button class="btn btn-primary" type="button" @click="openAddModal">新增项目</button>
-    </div>
-
-    <div class="summary-row">
-      <div class="summary-item">
-        <span>项目总数</span>
-        <strong>{{ projects.length }}</strong>
-      </div>
     </div>
 
     <div class="table-wrap">
@@ -175,7 +165,7 @@ onMounted(loadProjects)
           </label>
           <label class="form-field">
             <span>项目名称</span>
-            <input v-model="projectForm.name" type="text" placeholder="请输入项目名称" />
+            <input v-model="projectForm.name" type="text" />
           </label>
           <label class="form-field">
             <span>报名类型</span>
@@ -188,7 +178,7 @@ onMounted(loadProjects)
         </div>
 
         <p v-if="modalMode === 'edit' && projectForm.referenced" class="form-note">
-          该项目已被赛事引用，只能修改项目名称。
+          已被赛事引用，仅可修改名称。
         </p>
 
         <div class="modal-actions">
@@ -213,43 +203,15 @@ onMounted(loadProjects)
 }
 .page-head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: center;
   gap: 1rem;
 }
-.panel-kicker {
-  font-size: 0.82rem;
-  color: #64748b;
-  margin-bottom: 0.45rem;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.page-head .btn {
+  margin-inline-start: auto;
 }
-.panel-card h1 {
-  font-size: 1.6rem;
-  color: #0f172a;
-}
-.summary-row {
-  display: grid;
-  grid-template-columns: minmax(0, 180px);
-  gap: 0.75rem;
-  margin-top: 1rem;
-}
-.summary-item {
-  border: 1px solid #e5e7eb;
-  border-radius: 8px;
-  background: #fff;
-  padding: 0.8rem 1rem;
-}
-.summary-item span {
-  display: block;
+.project-count {
   color: #64748b;
   font-size: 0.85rem;
-}
-.summary-item strong {
-  display: block;
-  margin-top: 0.3rem;
-  color: #0f172a;
-  font-size: 1.35rem;
 }
 .table-wrap {
   margin-top: 1rem;
@@ -394,14 +356,5 @@ onMounted(loadProjects)
   justify-content: flex-end;
   gap: 0.65rem;
   padding: 1rem 1.1rem 1.1rem;
-}
-@media (max-width: 720px) {
-  .page-head {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .summary-row {
-    grid-template-columns: 1fr;
-  }
 }
 </style>

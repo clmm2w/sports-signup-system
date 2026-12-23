@@ -1,44 +1,13 @@
 import { computed, ref } from 'vue'
 import { userApi, unitApi, unitBindingApi } from '../utils/api'
-
-const STORAGE_KEY = 'boyue_auth_user'
-
-function normalizeRegionText(value) {
-  const text = String(value || '').trim()
-  return /^.+.+/.test(text) ? text : ''
-}
-
-function sanitizeUser(user) {
-  if (!user || typeof user !== 'object') return null
-
-  const normalized = { ...user }
-
-  if (normalized.unit && typeof normalized.unit === 'object') {
-    normalized.unit = {
-      ...normalized.unit,
-      area: normalizeRegionText(normalized.unit.area),
-    }
-  }
-
-  return normalized
-}
+import { loadStoredUser, saveStoredUser, sanitizeUser } from '../utils/authUserStorage'
 
 function loadUser() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return null
-    return sanitizeUser(JSON.parse(raw))
-  } catch {
-    return null
-  }
+  return loadStoredUser(localStorage)
 }
 
 function saveUser(user) {
-  if (!user) {
-    localStorage.removeItem(STORAGE_KEY)
-    return
-  }
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizeUser(user)))
+  saveStoredUser(localStorage, user)
 }
 
 const currentUser = ref(loadUser())
@@ -112,10 +81,10 @@ async function updateProfile(payload) {
     const response = await userApi.updateProfile(payload)
     const updatedUser = response.data
 
-    currentUser.value = {
+    currentUser.value = sanitizeUser({
       ...currentUser.value,
       ...updatedUser,
-    }
+    })
     saveUser(currentUser.value)
 
     return { ok: true, message: '个人信息已更新', user: updatedUser }
@@ -180,7 +149,6 @@ async function unbindUnit(bindingId = null) {
       await userApi.update({
         id: currentUser.value.id,
         username: currentUser.value.username,
-        password: currentUser.value.password,
         nickname: currentUser.value.nickname,
         phone: currentUser.value.phone,
         role: currentUser.value.role,
@@ -211,10 +179,7 @@ async function changePassword({ oldPassword, newPassword }) {
   try {
     await userApi.changePassword({ oldPassword, newPassword })
 
-    currentUser.value = {
-      ...currentUser.value,
-      password: newPassword,
-    }
+    currentUser.value = sanitizeUser(currentUser.value)
     saveUser(currentUser.value)
 
     return { ok: true, message: '密码修改成功' }

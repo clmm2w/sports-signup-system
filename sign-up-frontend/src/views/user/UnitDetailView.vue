@@ -1,4 +1,5 @@
 <script setup>
+import SportsMeetSignupList from '../../components/SportsMeetSignupList.vue'
 import { computed, reactive, ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Building2, Plus } from '@lucide/vue'
@@ -10,8 +11,9 @@ import { useBadgeExport } from '../../composables/useBadgeExport'
 import { canExportSignupRoster, useSignupRosterExport } from '../../composables/useSignupRosterExport'
 import { useToast } from '../../composables/useToast'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
+import { saveStoredUser, sanitizeUser } from '../../utils/authUserStorage'
 import { formatSignupFullInfo } from '../../utils/signupFullInfo'
-import { athleteApi, coachApi, signupApi, eventApi, unitJoinRequestApi, signupIntentionApi, eventUnitParticipationApi, fileApi, unitApi } from '../../utils/api'
+import { athleteApi, coachApi, signupApi, eventApi, unitJoinRequestApi, eventUnitParticipationApi, fileApi, unitApi } from '../../utils/api'
 import { parseUserAthleteImportWorkbook } from '../../utils/athleteImport'
 import { getIdCardBirthdate, getIdCardError, getIdCardGender, normalizeIdCard } from '../../utils/idCard'
 import {
@@ -96,11 +98,13 @@ const participationFilter = reactive({
 })
 
 const loading = ref(false)
+const unitValidationError = ref('')
+const unitValidationLoading = ref(false)
+const unitReady = ref(false)
 const athletes = ref([])
 const teamMembers = ref([])
 const signupList = ref([])
 const joinRequests = ref([])
-const signupIntentions = ref([])
 const participationEvents = ref([])
 
 const showDetailModal = ref(false)
@@ -117,9 +121,10 @@ const isUnitAdmin = computed(() => {
 })
 const joinAuditMatchesExisting = computed(() => Boolean(joinAuditForm.matchedAthleteId))
 
-const validTabs = ['athlete', 'team', 'signup', 'participation', 'joinAudit', 'intentionAudit']
+const validTabs = ['athlete', 'team', 'signup', 'participation', 'joinAudit']
 
 async function ensureCurrentUnitValid() {
+  unitValidationError.value = ''
   const unitId = currentUser.value?.unitId || currentUser.value?.unit?.id
   if (!unitId) {
     clearLocalUnit()
@@ -135,19 +140,23 @@ async function ensureCurrentUnitValid() {
       router.replace('/profile')
       return false
     }
-    currentUser.value = {
+    currentUser.value = sanitizeUser({
       ...currentUser.value,
       unitId: response.data.id,
       unit: response.data,
       userType: 'unit_admin',
-    }
-    localStorage.setItem('boyue_auth_user', JSON.stringify(currentUser.value))
+    })
+    saveStoredUser(localStorage, currentUser.value)
     return true
   } catch (error) {
     console.error('校验单位状态失败:', error)
-    clearLocalUnit()
-    showToast('单位状态已失效，请重新申请或绑定单位', 'warning')
-    router.replace('/profile')
+    if (error.code === 404 || error.original?.response?.status === 404) {
+      clearLocalUnit()
+      showToast('该单位已被删除，请重新申请或绑定单位', 'warning')
+      router.replace('/profile')
+    } else {
+      unitValidationError.value = '单位资料暂时无法加载，请检查网络后重试。'
+    }
     return false
   }
 }
@@ -182,8 +191,6 @@ function getTabTodoCount(tab) {
       return participationEvents.value.filter(item => getParticipationFormalSignupState(item) === 'incomplete').length
     case 'joinAudit':
       return isUnitAdmin.value ? joinRequests.value.length : 0
-    case 'intentionAudit':
-      return isUnitAdmin.value ? signupIntentions.value.filter(item => item.status === 'pending').length : 0
     default:
       return 0
   }
@@ -195,8 +202,7 @@ const unitTodoItems = computed(() => {
     { tab: 'team', label: '未添加团队成员', count: getTabTodoCount('team') },
     { tab: 'signup', label: '报名需继续处理', count: getTabTodoCount('signup'), unit: '条' },
     { tab: 'participation', label: '已确认未报名', count: getTabTodoCount('participation'), unit: '场' },
-    { tab: 'joinAudit', label: '加入单位申请待审核', count: getTabTodoCount('joinAudit'), unit: '条' },
-    { tab: 'intentionAudit', label: '资格/意向待审核', count: getTabTodoCount('intentionAudit'), unit: '条' }
+    { tab: 'joinAudit', label: '加入单位申请待审核', count: getTabTodoCount('joinAudit'), unit: '条' }
   ]
   return items.filter(item => item.count > 0)
 })
@@ -230,15 +236,16 @@ function maybeShowTodoModal() {
 // 加载运动员数据
 async function loadAthletes() {
   if (!unit.value) return
-  
   loading.value = true
   try {
-    const response = await athleteApi.getList({ unitId: unit.value.id })
+    const response = await athleteApi.getList({ unitId: unit.value.id, includeSignupBirthdate: true })
     athletes.value = response.data.map(item => ({
       id: item.id,
       name: item.name,
       gender: item.gender,
       birthDate: item.birthdate ? item.birthdate.split('T')[0] : '',
+      signupBirthdate: item.signupBirthdate,
+      signupBirthdateEventName: item.signupBirthdateEventName,
       identityType: item.identityType || inferIdentityType(item.idCard),
       issuingCountry: item.issuingCountry || '',
       idNumber: item.idCard,
@@ -256,7 +263,6 @@ async function loadAthletes() {
 // 加载团队成员数据
 async function loadTeamMembers() {
   if (!unit.value) return
-  
   loading.value = true
   try {
     const response = await coachApi.getList({ unitId: unit.value.id })
@@ -278,20 +284,16 @@ async function loadTeamMembers() {
 
 async function loadSignupInfo() {
   if (!unit.value) return
-  
   loading.value = true
   try {
     const [signupRes, eventRes] = await Promise.all([
       signupApi.getByUnitId(unit.value.id),
       eventApi.getList()
     ])
-    
     const signups = signupRes.data || []
     const events = eventRes.data || []
-    
     const eventMap = new Map()
     events.forEach(e => eventMap.set(e.id, e))
-    
     signupList.value = signups.map(s => ({
       id: s.id,
       eventId: s.eventId,
@@ -318,21 +320,6 @@ async function loadJoinRequests() {
   } catch (error) {
     console.error('加载加入申请失败:', error)
     showToast(error.message || '加载加入申请失败', 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
-async function loadSignupIntentions() {
-  if (!unit.value || !isUnitAdmin.value) return
-
-  loading.value = true
-  try {
-    const response = await signupIntentionApi.getByUnit(unit.value.id)
-    signupIntentions.value = response.data || []
-  } catch (error) {
-    console.error('加载报名意向失败:', error)
-    showToast(error.message || '加载报名意向失败', 'error')
   } finally {
     loading.value = false
   }
@@ -406,15 +393,6 @@ function getSignupStatusTag(status) {
   if (status === 'rejected') return 'red'
   if (status === 'draft' || status === 'withdrawn') return 'orange'
   return 'blue'
-}
-
-function getIntentionStatusLabel(status) {
-  switch (status) {
-    case 'approved': return '已通过'
-    case 'rejected': return '已驳回'
-    case 'cancelled': return '已取消'
-    default: return '待审核'
-  }
 }
 
 function getParticipationStatusLabel(status) {
@@ -561,26 +539,38 @@ async function exportCurrentSignupRoster() {
   await exportRoster(currentSignup.value)
 }
 
-onMounted(async () => {
-  const validUnit = await ensureCurrentUnitValid()
-  if (!validUnit) return
+async function initializeUnit() {
+  if (unitValidationLoading.value) return
+  unitValidationLoading.value = true
+  unitReady.value = false
+  try {
+    const validUnit = await ensureCurrentUnitValid()
+    if (!validUnit) return
 
-  if (unit.value) {
-    await Promise.all([
-      loadAthletes(),
-      loadTeamMembers(),
-      loadSignupInfo(),
-      loadJoinRequests(),
-      loadSignupIntentions(),
-      loadParticipationEvents()
-    ])
-    const tab = typeof route.query.tab === 'string' ? route.query.tab : ''
-    if (validTabs.includes(tab) && (isUnitAdmin.value || !['participation', 'joinAudit', 'intentionAudit'].includes(tab))) {
-      activeTab.value = tab
+    if (unit.value) {
+      await Promise.all([
+        loadAthletes(),
+        loadTeamMembers(),
+        loadSignupInfo(),
+        loadJoinRequests(),
+        loadParticipationEvents()
+      ])
+      const tab = typeof route.query.tab === 'string' ? route.query.tab : ''
+      if (validTabs.includes(tab) && (isUnitAdmin.value || !['participation', 'joinAudit'].includes(tab))) {
+        activeTab.value = tab
+      }
+      if (tab !== 'signup') maybeShowTodoModal()
     }
-    maybeShowTodoModal()
+    unitReady.value = true
+  } catch (error) {
+    console.error('初始化单位资料失败:', error)
+    unitValidationError.value = '单位资料暂时无法加载，请稍后重试。'
+  } finally {
+    unitValidationLoading.value = false
   }
-})
+}
+
+onMounted(initializeUnit)
 
 function goBack() {
   router.replace(getRegistrationHomePath(currentUser.value))
@@ -614,7 +604,6 @@ async function saveUnit() {
       address: unitForm.address.trim(),
       logoUrl: unitForm.logoUrl,
     })
-    
     if (result.ok) {
       showUnitModal.value = false
       showToast('单位信息已更新', 'success')
@@ -726,6 +715,8 @@ function openAthleteModal(mode, item = null) {
 
   showAthleteModal.value = true
 }
+
+const athleteSignupBirthdate = computed(() => athletes.value.find(athlete => athlete.id === athleteForm.id))
 
 const athleteBirthDateHint = computed(() => {
   const idNumber = normalizeIdentityNumber(athleteForm.identityType, athleteForm.idNumber)
@@ -1088,34 +1079,20 @@ async function rejectJoinRequest(item) {
   }
 }
 
-async function auditIntention(item, status) {
-  const payload = { status }
-  if (status === 'rejected') {
-    const rejectReason = window.prompt(`请输入驳回「${item.athleteName}」报名意向的原因`, '不符合本单位报名安排')
-    if (rejectReason === null) return
-    payload.rejectReason = rejectReason
-  }
-
-  loading.value = true
-  try {
-    await signupIntentionApi.audit(item.id, payload)
-    await loadSignupIntentions()
-    showToast(status === 'approved' ? '报名意向已通过' : '报名意向已驳回', 'success')
-  } catch (error) {
-    console.error('审核报名意向失败:', error)
-    showToast(error.message || '审核失败', 'error')
-  } finally {
-    loading.value = false
-  }
-}
-
 </script>
 
 <template>
   <main class="unit-page">
     <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
 
-    <section class="container" v-if="unit">
+    <section v-if="unitValidationError" class="container unit-validation" role="alert">
+      <h1>单位资料暂时无法加载</h1>
+      <p>{{ unitValidationError }}</p>
+      <button class="btn btn-primary" type="button" :disabled="unitValidationLoading" @click="initializeUnit">重新加载</button>
+    </section>
+    <p v-else-if="!unitReady" class="container unit-validation" role="status">正在确认单位信息…</p>
+
+    <section class="container" v-else-if="unit">
       <header class="summary-card glass">
         <div class="summary-avatar">
           <img v-if="unit.logoUrl" :src="getThumbnailUrl(unit.logoUrl, { width: 240, height: 240 })" alt="" decoding="async" />
@@ -1149,10 +1126,6 @@ async function auditIntention(item, status) {
           加入单位审核
           <span v-if="getTabTodoCount('joinAudit')" class="tab-badge">{{ getTabTodoCount('joinAudit') }}</span>
         </button>
-        <button v-if="isUnitAdmin" type="button" :class="['tab-btn', { active: activeTab === 'intentionAudit' }]" @click="activeTab = 'intentionAudit'">
-          资格/意向审核
-          <span v-if="getTabTodoCount('intentionAudit')" class="tab-badge">{{ getTabTodoCount('intentionAudit') }}</span>
-        </button>
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'athlete'">
@@ -1164,7 +1137,7 @@ async function auditIntention(item, status) {
           </select>
           <input v-model="athleteFilter.keyword" type="text" placeholder="输入姓名、证件号搜索" />
           <button class="tool-btn" type="button" @click="resetAthleteFilter">重置</button>
-          <p>共计{{ filteredAthletes.length }}名运动员</p>
+          <p>{{ filteredAthletes.length }} 人</p>
           <button class="add-btn" type="button" @click="openAthleteModal('add')"><Plus :size="17" /> 新增运动员</button>
         </div>
 
@@ -1205,7 +1178,7 @@ async function auditIntention(item, status) {
           </select>
           <input v-model="teamFilter.keyword" type="text" placeholder="输入姓名、联系电话搜索" />
           <button class="tool-btn" type="button" @click="resetTeamFilter">重置</button>
-          <p>共计{{ filteredTeam.length }}名成员</p>
+          <p>{{ filteredTeam.length }} 人</p>
           <button class="add-btn" type="button" @click="openTeamModal('add')"><Plus :size="17" /> 新增成员</button>
         </div>
 
@@ -1235,8 +1208,9 @@ async function auditIntention(item, status) {
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'signup'">
+        <SportsMeetSignupList />
         <div class="table-tools">
-          <p>共计{{ signupList.length }}条报名记录</p>
+          <p>其他赛事报名 · {{ signupList.length }} 条记录</p>
         </div>
 
         <table class="data-table" v-if="signupList.length > 0">
@@ -1274,7 +1248,7 @@ async function auditIntention(item, status) {
             </tr>
           </tbody>
         </table>
-        <div v-else class="empty-tip">暂无报名信息</div>
+        <div v-else class="empty-tip">暂无其他赛事报名记录</div>
       </section>
 
       <section class="table-card glass" v-if="activeTab === 'participation' && isUnitAdmin">
@@ -1338,10 +1312,9 @@ async function auditIntention(item, status) {
 
       <section class="table-card glass" v-if="activeTab === 'joinAudit' && isUnitAdmin">
         <div class="table-tools">
-          <p>待审核加入申请 {{ joinRequests.length }} 条</p>
+          <p>{{ joinRequests.length }} 条待审核</p>
           <button class="tool-btn" type="button" @click="loadJoinRequests">刷新</button>
         </div>
-        <p class="audit-scope-tip">单位管理员审核运动员本人认领申请；命中已有档案时只建立账号绑定，不会重复建档。</p>
 
         <table class="data-table" v-if="joinRequests.length > 0">
           <thead>
@@ -1374,53 +1347,11 @@ async function auditIntention(item, status) {
         <div v-else class="empty-tip">暂无待审核加入申请</div>
       </section>
 
-      <section class="table-card glass" v-if="activeTab === 'intentionAudit' && isUnitAdmin">
-        <div class="table-tools">
-          <p>运动员资格/报名意向 {{ signupIntentions.length }} 条</p>
-          <button class="tool-btn" type="button" @click="loadSignupIntentions">刷新</button>
-        </div>
-        <p class="audit-scope-tip">这里对应单位侧的运动员参赛资格审核；通过后，该运动员才可进入网页端正式报名选择范围。</p>
-
-        <table class="data-table" v-if="signupIntentions.length > 0">
-          <thead>
-            <tr>
-              <th>运动员</th>
-              <th>赛事</th>
-              <th>代表单位</th>
-              <th>状态</th>
-              <th>操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in signupIntentions" :key="item.id">
-              <td>{{ item.athleteName }}</td>
-              <td>{{ item.eventName }}</td>
-              <td>{{ item.unitName || unit.name }}</td>
-              <td>
-                <span :class="['tag', item.status === 'approved' ? 'green' : item.status === 'rejected' ? 'red' : 'blue']">
-                  {{ getIntentionStatusLabel(item.status) }}
-                </span>
-              </td>
-              <td>
-                <template v-if="item.status === 'pending'">
-                  <button class="row-btn edit" type="button" @click="auditIntention(item, 'approved')">通过</button>
-                  <button class="row-btn delete" type="button" @click="auditIntention(item, 'rejected')">驳回</button>
-                </template>
-                <span v-else>-</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="empty-tip">暂无报名意向</div>
-      </section>
     </section>
 
     <div v-if="showTodoModal" class="todo-modal-mask" @click.self="dismissTodoPopup">
-      <section class="todo-modal glass">
-        <header>
-          <p class="modal-kicker">待办提醒</p>
-          <h3>你有 {{ unitTodoSummary.total }} 个未处理事项</h3>
-        </header>
+      <section class="todo-modal glass" role="dialog" aria-modal="true" aria-labelledby="unit-todo-title">
+        <h3 id="unit-todo-title">{{ unitTodoSummary.total }} 项待处理</h3>
         <ul class="todo-list">
           <li v-for="item in unitTodoItems" :key="item.tab">
             <span>{{ item.label }}</span>
@@ -1474,7 +1405,6 @@ async function auditIntention(item, status) {
           <input v-model="unitForm.name" type="text" />
         </label>
 
-        <p class="modal-note">注：单位类型选择为个人时，单位名称请设置为“张三（个人）”</p>
 
         <label>
           <span>联系人</span>
@@ -1505,10 +1435,9 @@ async function auditIntention(item, status) {
           <span>详细地址</span>
           <input v-model="unitForm.address" type="text" />
         </label>
-        <p class="modal-note">注：请设置正确的地址，该地址可作为证书邮寄地址</p>
 
         <div class="modal-actions">
-          <button class="tool-btn" type="button" @click="saveUnit">提交数据</button>
+          <button class="tool-btn" type="button" @click="saveUnit">保存</button>
           <button class="row-btn delete" type="button" @click="showUnitModal = false">取消</button>
         </div>
       </section>
@@ -1545,7 +1474,7 @@ async function auditIntention(item, status) {
         <div class="form-grid">
           <label>
             <span>* 姓名</span>
-            <input v-model="athleteForm.name" type="text" placeholder="请输入运动员姓名" />
+            <input v-model="athleteForm.name" type="text" />
           </label>
 
           <label>
@@ -1554,7 +1483,6 @@ async function auditIntention(item, status) {
               <option>男</option>
               <option>女</option>
             </select>
-            <p v-if="athleteIdentityAutoDetected" class="form-hint">根据身份证自动识别</p>
           </label>
 
           <label>
@@ -1578,25 +1506,28 @@ async function auditIntention(item, status) {
           <label v-if="athleteForm.identityType === IDENTITY_TYPES.PASSPORT" class="country-field">
             <span>* 签发国家或地区</span>
             <CountryCombobox v-model="athleteForm.issuingCountry" />
-            <p class="form-hint">可输入中文、英文、常用别名或两位代码搜索</p>
           </label>
 
           <label>
-            <span>* 出生日期</span>
+            <span>* {{ athleteSignupBirthdate?.signupBirthdate ? '证件出生日期' : '出生日期' }}</span>
             <input
               v-model="athleteForm.birthDate"
               type="date"
               :disabled="athleteIdentityAutoDetected"
               class="readonly-input"
             />
-            <p class="form-hint" :class="{ error: athleteForm.idNumber && !athleteForm.birthDate }">
+            <p v-if="athleteForm.idNumber && !athleteForm.birthDate" class="form-hint error">
               {{ athleteBirthDateHint }}
+            </p>
+            <p v-if="athleteSignupBirthdate?.signupBirthdate" class="form-hint signup-birthdate">
+              {{ athleteSignupBirthdate.signupBirthdateEventName }}参赛出生日期
+              <strong>{{ athleteSignupBirthdate.signupBirthdate }}</strong>
             </p>
           </label>
 
           <label>
             <span>联系电话（选填）</span>
-            <input v-model="athleteForm.phone" type="text" placeholder="可不填" />
+            <input v-model="athleteForm.phone" type="tel" />
           </label>
         </div>
 
@@ -1625,7 +1556,7 @@ async function auditIntention(item, status) {
         <div class="form-grid">
           <label>
             <span>* 姓名</span>
-            <input v-model="teamForm.name" type="text" placeholder="请输入成员姓名" />
+            <input v-model="teamForm.name" type="text" />
           </label>
 
           <label>
@@ -1639,12 +1570,12 @@ async function auditIntention(item, status) {
 
           <label>
             <span>身份证号</span>
-            <input v-model="teamForm.idNumber" type="text" placeholder="请输入身份证号" />
+            <input v-model="teamForm.idNumber" type="text" />
           </label>
 
           <label>
             <span>* 联系电话</span>
-            <input v-model="teamForm.phone" type="text" placeholder="请输入联系电话" />
+            <input v-model="teamForm.phone" type="tel" />
           </label>
         </div>
 
@@ -1658,8 +1589,8 @@ async function auditIntention(item, status) {
     <div class="modal-mask" v-if="showJoinAuditModal" @click.self="showJoinAuditModal = false">
       <section class="member-modal glass">
         <h3>加入单位审核</h3>
-        <p class="modal-note" v-if="joinAuditMatchesExisting">已匹配单位内“{{ joinAuditForm.matchedAthleteName || '现有运动员' }}”档案；审核通过后只绑定该账号，不会修改档案资料。</p>
-        <p class="modal-note" v-else>未匹配现有档案；审核通过后将按申请资料创建运动员档案并绑定账号。</p>
+        <p class="modal-note" v-if="joinAuditMatchesExisting">匹配档案：{{ joinAuditForm.matchedAthleteName || '现有运动员' }}，通过后绑定账号。</p>
+        <p class="modal-note" v-else>未匹配档案，通过后新建并绑定账号。</p>
 
         <div class="form-grid">
           <label>
@@ -1920,13 +1851,6 @@ async function auditIntention(item, status) {
   margin: 0.25rem 0 0;
   color: #0f172a;
   font-size: 1.2rem;
-}
-
-.modal-kicker {
-  margin: 0;
-  color: #ef4444;
-  font-weight: 800;
-  font-size: 0.82rem;
 }
 
 .todo-list {
@@ -2323,6 +2247,15 @@ async function auditIntention(item, status) {
   color: #dc2626;
 }
 
+.form-hint.signup-birthdate {
+  color: #334155;
+}
+
+.form-hint.signup-birthdate strong {
+  display: block;
+  margin-top: 0.2rem;
+}
+
 .audit-mode {
   display: flex;
   gap: 1rem;
@@ -2376,6 +2309,8 @@ async function auditIntention(item, status) {
     justify-items: start;
   }
 }
+.unit-validation { padding: 2rem 1rem; }
+.unit-validation p { margin: 1rem 0; }
 </style>
 
 <style scoped>
@@ -2393,4 +2328,6 @@ async function auditIntention(item, status) {
 
 @media (max-width: 860px) { .unit-page { padding: .5rem; padding-top: 4.3rem; }.container { width: 100%; }.summary-card { grid-template-columns: 64px minmax(0,1fr); padding: 1.15rem 1rem 1.15rem 1.35rem; }.summary-avatar { width: 60px; height: 60px; border-radius: 16px; }.summary-edit { grid-column: 1/-1; width: 100%; }.summary-card::after { display: none; }.tab-card { top: .5rem; }.table-card { overflow-x: auto; }.data-table { min-width: 760px; } }
 @media (prefers-reduced-motion: reduce) { .tab-btn,.add-btn,.tool-btn { transition: none; } }
+.unit-validation { padding: 2rem 1rem; }
+.unit-validation p { margin: 1rem 0; }
 </style>

@@ -30,64 +30,57 @@ const stats = computed(() => overview.value?.summary || {})
 const metricCards = computed(() => {
   if (isOrganizer.value) {
     return [
-      { key: 'events', mark: '赛', label: '我的赛事', value: stats.value.totalEvents, note: `${stats.value.approvedEvents || 0} 场已通过`, target: { path: '/admin/org-event' } },
-      { key: 'open', mark: '开', label: '报名开放', value: stats.value.registrationOpenEvents, note: '正在接收报名', target: eventStageTarget('open') },
-      { key: 'units', mark: '队', label: '报名单位', value: stats.value.totalUnits, note: `${stats.value.totalSignups || 0} 份报名`, target: { path: '/admin/org-signup' } },
-      { key: 'pending', mark: '审', label: '待审报名', value: stats.value.pendingSignups, note: '需要尽快处理', target: signupTarget({ status: 'pending' }), urgent: (stats.value.pendingSignups || 0) > 0 },
-      { key: 'week', mark: '周', label: '本周新增', value: stats.value.signupsThisWeek, note: `${stats.value.closingSoonEvents || 0} 场即将截止`, target: { path: '/admin/org-signup' } }
+      { key: 'events', label: '我的赛事', value: stats.value.totalEvents, note: `${stats.value.approvedEvents || 0} 场已通过`, target: { path: '/admin/org-event' } },
+      { key: 'open', label: '报名开放', value: stats.value.registrationOpenEvents, target: eventStageTarget('open') },
+      { key: 'units', label: '报名单位', value: stats.value.totalUnits, note: `${stats.value.totalSignups || 0} 份报名`, target: { path: '/admin/org-signup' } },
+      { key: 'pending', label: '待审报名', value: stats.value.pendingSignups, target: signupTarget({ status: 'pending' }), urgent: (stats.value.pendingSignups || 0) > 0 },
+      { key: 'week', label: '本周新增', value: stats.value.signupsThisWeek, target: { path: '/admin/org-signup' } }
     ]
   }
 
   return [
-    { key: 'events', mark: '赛', label: '赛事总数', value: stats.value.totalEvents, note: `${stats.value.approvedEvents || 0} 场已通过`, target: { path: '/admin/event' } },
-    { key: 'signups', mark: '报', label: '报名总数', value: stats.value.totalSignups, note: `${stats.value.pendingSignups || 0} 条待审核`, target: signupTarget({ status: stats.value.pendingSignups > 0 ? 'pending' : undefined }), urgent: (stats.value.pendingSignups || 0) > 0 },
-    { key: 'week', mark: '周', label: '本周新增', value: stats.value.signupsThisWeek, note: '自然周报名量', target: signupTarget() },
-    { key: 'users', mark: '人', label: '用户总数', value: stats.value.totalUsers, note: '系统注册用户', target: { path: '/admin/user' } },
-    { key: 'units', mark: '队', label: '单位总数', value: stats.value.totalUnits, note: '已录入参赛单位', target: { path: '/admin/unit' } }
+    { key: 'events', label: '赛事总数', value: stats.value.totalEvents, note: `${stats.value.approvedEvents || 0} 场已通过`, target: { path: '/admin/event' } },
+    { key: 'signups', label: '报名总数', value: stats.value.totalSignups, note: `${stats.value.pendingSignups || 0} 条待审核`, target: signupTarget({ status: stats.value.pendingSignups > 0 ? 'pending' : undefined }), urgent: (stats.value.pendingSignups || 0) > 0 },
+    { key: 'week', label: '本周新增', value: stats.value.signupsThisWeek, target: signupTarget() },
+    { key: 'users', label: '用户总数', value: stats.value.totalUsers, target: { path: '/admin/user' } },
+    { key: 'units', label: '单位总数', value: stats.value.totalUnits, target: { path: '/admin/unit' } }
   ]
 })
 
 const lifecycleStages = computed(() => [
-  { key: 'audit', label: '待审核', value: stats.value.pendingEvents || 0, hint: '赛事准入', tone: 'amber', target: isOrganizer.value ? { path: '/admin/org-event', query: { auditStatus: 'pending' } } : { path: '/admin/audit-event', query: { auditStatus: 'pending' } } },
-  { key: 'open', label: '报名开放', value: stats.value.registrationOpenEvents || 0, hint: '正在报名', tone: 'blue', target: eventStageTarget('open') },
-  { key: 'upcoming', label: '等待开赛', value: stats.value.upcomingEvents || 0, hint: '报名已截止', tone: 'violet', target: eventStageTarget('upcoming') },
-  { key: 'running', label: '比赛进行', value: stats.value.runningEvents || 0, hint: '赛期内', tone: 'green', target: eventStageTarget('running') },
-  { key: 'ended', label: '已经结束', value: stats.value.endedEvents || 0, hint: '历史赛事', tone: 'slate', target: eventStageTarget('ended') }
+  { key: 'audit', label: '待审核', value: stats.value.pendingEvents || 0, tone: 'amber', target: isOrganizer.value ? { path: '/admin/org-event', query: { auditStatus: 'pending' } } : { path: '/admin/audit-event', query: { auditStatus: 'pending' } } },
+  { key: 'open', label: '报名开放', value: stats.value.registrationOpenEvents || 0, tone: 'blue', target: eventStageTarget('open') },
+  { key: 'upcoming', label: '等待开赛', value: stats.value.upcomingEvents || 0, tone: 'violet', target: eventStageTarget('upcoming') },
+  { key: 'running', label: '比赛进行', value: stats.value.runningEvents || 0, tone: 'green', target: eventStageTarget('running') },
+  { key: 'ended', label: '已经结束', value: stats.value.endedEvents || 0, tone: 'slate', target: eventStageTarget('ended') }
 ])
 const lifecycleTotal = computed(() => lifecycleStages.value.reduce((total, stage) => total + stage.value, 0))
 
 const taskItems = computed(() => {
   if (isOrganizer.value) {
     return [
-      { key: 'signup', label: '审核报名资料', value: stats.value.pendingSignups || 0, unit: '条待处理', target: signupTarget({ status: 'pending' }), tone: 'urgent' },
-      { key: 'closing', label: '关注报名截止', value: stats.value.closingSoonEvents || 0, unit: '场在 7 日内截止', target: eventStageTarget('closing-soon'), tone: 'warning' },
-      { key: 'pending-event', label: '跟进赛事审核', value: stats.value.pendingEvents || 0, unit: '场等待审核', target: { path: '/admin/org-event', query: { auditStatus: 'pending' } }, tone: 'neutral' },
-      { key: 'rejected', label: '修正驳回赛事', value: stats.value.rejectedEvents || 0, unit: '场需要修改', target: { path: '/admin/org-event', query: { auditStatus: 'rejected' } }, tone: 'danger' }
+      { key: 'signup', label: '审核报名资料', value: stats.value.pendingSignups || 0, target: signupTarget({ status: 'pending' }), tone: 'urgent' },
+      { key: 'closing', label: '7 日内报名截止', value: stats.value.closingSoonEvents || 0, target: eventStageTarget('closing-soon'), tone: 'warning' },
+      { key: 'pending-event', label: '跟进赛事审核', value: stats.value.pendingEvents || 0, target: { path: '/admin/org-event', query: { auditStatus: 'pending' } }, tone: 'neutral' },
+      { key: 'rejected', label: '修正驳回赛事', value: stats.value.rejectedEvents || 0, target: { path: '/admin/org-event', query: { auditStatus: 'rejected' } }, tone: 'danger' }
     ]
   }
 
   return [
-    { key: 'event', label: '审核赛事', value: stats.value.pendingEvents || 0, unit: '场待审核', target: { path: '/admin/audit-event', query: { auditStatus: 'pending' } }, tone: 'urgent' },
-    { key: 'signup', label: '审核报名', value: stats.value.pendingSignups || 0, unit: '条待处理', target: signupTarget({ status: 'pending' }), tone: 'urgent' },
-    { key: 'rejected', label: '查看驳回赛事', value: stats.value.rejectedEvents || 0, unit: '场被驳回', target: { path: '/admin/event', query: { auditStatus: 'rejected' } }, tone: 'danger' },
-    { key: 'closing', label: '关注报名截止', value: stats.value.closingSoonEvents || 0, unit: '场在 7 日内截止', target: eventStageTarget('closing-soon'), tone: 'warning' }
+    { key: 'event', label: '审核赛事', value: stats.value.pendingEvents || 0, target: { path: '/admin/audit-event', query: { auditStatus: 'pending' } }, tone: 'urgent' },
+    { key: 'signup', label: '审核报名', value: stats.value.pendingSignups || 0, target: signupTarget({ status: 'pending' }), tone: 'urgent' },
+    { key: 'rejected', label: '查看驳回赛事', value: stats.value.rejectedEvents || 0, target: { path: '/admin/event', query: { auditStatus: 'rejected' } }, tone: 'danger' },
+    { key: 'closing', label: '7 日内报名截止', value: stats.value.closingSoonEvents || 0, target: eventStageTarget('closing-soon'), tone: 'warning' }
   ]
 })
 
 const priorityTotal = computed(() => (stats.value.pendingEvents || 0) + (stats.value.pendingSignups || 0) + (stats.value.rejectedEvents || 0))
 
 const heroTitle = computed(() => {
-  if (!overview.value) return isOrganizer.value ? '赛事运营工作台' : '系统运营总览'
-  if (priorityTotal.value > 0) return `还有 ${formatNumber(priorityTotal.value)} 项需要处理`
-  return isOrganizer.value ? '你负责的赛事运行平稳' : '系统当前运行平稳'
-})
-
-const heroDescription = computed(() => {
-  if (!overview.value) return '正在汇总赛事、报名和待办数据。'
-  if (isOrganizer.value) {
-    return `${stats.value.registrationOpenEvents || 0} 场赛事开放报名，${stats.value.closingSoonEvents || 0} 场将在 7 日内截止。`
-  }
-  return `${stats.value.registrationOpenEvents || 0} 场正在报名，${stats.value.runningEvents || 0} 场正在比赛，本周新增 ${stats.value.signupsThisWeek || 0} 份报名。`
+  if (loading.value) return '正在加载总览数据'
+  if (loadError.value) return '总览数据暂不可用'
+  if (priorityTotal.value > 0) return `还有 ${formatNumber(priorityTotal.value)} 项待处理`
+  return '暂无审核待办'
 })
 
 const maxTrendValue = computed(() => Math.max(1, ...(overview.value?.signupTrend || []).map(item => Number(item.total) || 0)))
@@ -231,11 +224,7 @@ onMounted(loadOverview)
 <template>
   <section class="dashboard-page" :class="{ organizer: isOrganizer }">
     <header class="command-hero">
-      <div class="hero-copy">
-        <p class="hero-kicker">{{ isOrganizer ? '赛事运营 · 今日' : '系统运营 · 今日' }}</p>
-        <h2>{{ heroTitle }}</h2>
-        <p>{{ heroDescription }}</p>
-      </div>
+      <h2>{{ heroTitle }}</h2>
       <div class="hero-actions">
         <button type="button" class="hero-button primary" @click="goToPrimaryTask">{{ priorityTotal > 0 ? '处理待办' : '查看赛事' }}</button>
         <button type="button" class="hero-button secondary" :disabled="loading || refreshing" @click="loadOverview">
@@ -269,11 +258,10 @@ onMounted(loadOverview)
           :class="{ urgent: card.urgent }"
           @click="go(card.target)"
         >
-          <span class="metric-mark">{{ card.mark }}</span>
           <span class="metric-copy">
             <span class="metric-label">{{ card.label }}</span>
             <strong>{{ formatNumber(card.value) }}</strong>
-            <span class="metric-note">{{ card.note }}</span>
+            <span v-if="card.note" class="metric-note">{{ card.note }}</span>
           </span>
           <ArrowRight class="metric-arrow" :size="17" aria-hidden="true" />
         </button>
@@ -281,7 +269,7 @@ onMounted(loadOverview)
 
       <section class="panel lifecycle-panel">
         <div class="panel-heading compact">
-          <div><p class="section-kicker">赛事生命周期</p><h3>从审核到完赛，一眼掌握当前分布</h3></div>
+          <h3>赛事阶段分布</h3>
           <span>{{ formatNumber(lifecycleTotal) }} 场已进入流程</span>
         </div>
         <ol class="lifecycle-rail">
@@ -290,7 +278,6 @@ onMounted(loadOverview)
             <div class="stage-node"><span></span></div>
             <strong>{{ formatNumber(stage.value) }}</strong>
             <p>{{ stage.label }}</p>
-            <small>{{ stage.hint }}</small>
           </li>
         </ol>
       </section>
@@ -298,7 +285,7 @@ onMounted(loadOverview)
       <div class="primary-grid">
         <section class="panel focus-panel">
           <div class="panel-heading">
-            <div><p class="section-kicker">重点赛事</p><h3>{{ isOrganizer ? '接下来要运营的赛事' : '近期关键赛事' }}</h3></div>
+            <h3>近期重点赛事</h3>
             <button type="button" class="text-action" @click="go({ path: isOrganizer ? '/admin/org-event' : '/admin/event' })">查看全部 <ArrowRight :size="15" /></button>
           </div>
 
@@ -329,16 +316,16 @@ onMounted(loadOverview)
             </article>
           </div>
           <div v-else class="inline-empty">
-            <span>○</span><div><strong>近期没有待运营赛事</strong><p>新建或审核通过的赛事会显示在这里。</p></div>
+            <span>○</span><div><strong>近期没有待运营赛事</strong></div>
           </div>
         </section>
 
         <aside class="panel task-panel">
-          <div class="panel-heading"><div><p class="section-kicker">待办中心</p><h3>下一步工作</h3></div></div>
+          <div class="panel-heading"><h3>待办</h3></div>
           <div class="task-list">
             <button v-for="task in taskItems" :key="task.key" type="button" class="task-row" @click="go(task.target)">
               <span class="task-signal" :class="`tone-${task.tone}`"></span>
-              <span class="task-copy"><strong>{{ task.label }}</strong><small>{{ task.value > 0 ? `${task.value} ${task.unit}` : '当前已清空' }}</small></span>
+              <strong class="task-label">{{ task.label }}</strong>
               <span class="task-value">{{ formatNumber(task.value) }}</span>
               <ChevronRight class="task-arrow" :size="17" aria-hidden="true" />
             </button>
@@ -349,8 +336,7 @@ onMounted(loadOverview)
       <div class="insight-grid">
         <section class="panel trend-panel">
           <div class="panel-heading compact">
-            <div><p class="section-kicker">报名趋势</p><h3>近 7 日新增报名</h3></div>
-            <span>本周 {{ formatNumber(stats.signupsThisWeek) }} 份</span>
+            <h3>近 7 日新增报名</h3>
           </div>
           <div class="trend-chart" role="img" aria-label="近七日每日新增报名柱状图">
             <div v-for="point in overview.signupTrend" :key="point.day" class="trend-column" :title="`${point.day}：${point.total} 份报名`">
@@ -362,7 +348,7 @@ onMounted(loadOverview)
         </section>
 
         <section class="panel activity-panel">
-          <div class="panel-heading compact"><div><p class="section-kicker">最新动态</p><h3>最近报名记录</h3></div></div>
+          <div class="panel-heading compact"><h3>最近报名记录</h3></div>
           <div v-if="overview.recentActivities.length" class="activity-list">
             <article v-for="activity in overview.recentActivities" :key="activity.id" class="activity-row">
               <span class="activity-dot" :class="`tone-${statusMeta(activity.status).tone}`"></span>
@@ -370,7 +356,7 @@ onMounted(loadOverview)
               <div class="activity-meta"><span :class="`tone-${statusMeta(activity.status).tone}`">{{ statusMeta(activity.status).label }}</span><time>{{ formatDateTime(activity.createdAt) }}</time></div>
             </article>
           </div>
-          <div v-else class="inline-empty compact"><span>○</span><div><strong>暂无报名动态</strong><p>新的报名提交后会显示在这里。</p></div></div>
+          <div v-else class="inline-empty compact"><span>○</span><div><strong>暂无报名动态</strong></div></div>
         </section>
       </div>
     </template>
@@ -381,7 +367,6 @@ onMounted(loadOverview)
 .dashboard-page {
   --navy: #101828;
   --brand: #2166f3;
-  --brand-soft: #e7efff;
   --ink: #101828;
   --muted: #667085;
   --line: #e1e5eb;
@@ -434,12 +419,8 @@ button { font: inherit; }
   pointer-events: none;
 }
 
-.hero-copy, .hero-actions { position: relative; z-index: 1; }
-.hero-copy { max-width: 680px; }
-.hero-kicker, .section-kicker { margin: 0; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
-.hero-kicker { color: #a9c7f5; }
-.hero-copy h2 { margin: 0.45rem 0 0.55rem; font-family: var(--font-display); font-size: clamp(1.65rem, 2.5vw, 2.25rem); letter-spacing: -0.035em; }
-.hero-copy > p:last-child { margin: 0; color: #cfddf2; line-height: 1.65; }
+.command-hero h2, .hero-actions { position: relative; z-index: 1; }
+.command-hero h2 { align-self: center; margin: 0; font-family: var(--font-display); font-size: clamp(1.65rem, 2.5vw, 2.25rem); letter-spacing: -0.035em; }
 
 .hero-actions { min-width: 245px; display: grid; grid-template-columns: 1fr 1fr; align-content: center; gap: 0.55rem; }
 .hero-actions small { grid-column: 1 / -1; color: #aec0db; text-align: right; }
@@ -458,8 +439,6 @@ button { font: inherit; }
 .metric-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--brand); }
 .metric-card.urgent::before { background: #ff5a4f; }
 .metric-card.urgent { border-color: rgba(195,77,99,0.34); }
-.metric-mark { flex: 0 0 auto; width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; font-weight: 800; color: var(--brand); background: var(--brand-soft); }
-.urgent .metric-mark { color: var(--rose); background: #fff0f3; }
 .metric-copy { min-width: 0; display: grid; }
 .metric-label { color: var(--muted); font-size: 0.78rem; }
 .metric-copy strong { margin: 0.14rem 0 0.06rem; font-family: var(--font-data); font-size: 1.55rem; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -469,8 +448,7 @@ button { font: inherit; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 1.15rem; box-shadow: var(--shadow-card); }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
 .panel-heading.compact { align-items: center; }
-.section-kicker { color: var(--brand); }
-.panel-heading h3 { margin: 0.28rem 0 0; font-size: 1.04rem; }
+.panel-heading h3 { margin: 0; font-size: 1.04rem; }
 .panel-heading > span { color: var(--muted); font-size: 0.8rem; }
 .text-action { border: 0; padding: 0.25rem 0; display: inline-flex; align-items: center; gap: .25rem; color: var(--brand); background: transparent; cursor: pointer; font-weight: 700; }
 
@@ -509,11 +487,10 @@ button { font: inherit; }
 .task-list { display: grid; }
 .task-row { display: grid; grid-template-columns: 8px minmax(0,1fr) auto auto; gap: 0.65rem; align-items: center; padding: 0.75rem 0; text-align: left; color: var(--ink); background: transparent; border: 0; border-top: 1px solid rgba(128,147,173,0.16); cursor: pointer; }
 .task-row:first-child { border-top: 0; }
-.task-row:hover .task-copy strong { color: var(--brand); }
+.task-row:hover .task-label { color: var(--brand); }
 .task-signal { width: 7px; height: 28px; border-radius: 999px; background: #cbd5e1; }
 .task-signal.tone-urgent { background: var(--brand); }.task-signal.tone-warning { background: var(--amber); }.task-signal.tone-danger { background: var(--rose); }.task-signal.tone-neutral { background: #8c9bb0; }
-.task-copy { min-width: 0; display: grid; gap: 0.18rem; }
-.task-copy strong { font-size: 0.84rem; transition: color 0.15s ease; }.task-copy small { overflow: hidden; color: #8996a8; text-overflow: ellipsis; white-space: nowrap; }
+.task-label { min-width: 0; font-size: 0.84rem; transition: color 0.15s ease; }
 .task-value { font-family: "DIN Alternate", "Roboto Mono", monospace; font-size: 1.05rem; font-weight: 700; }.task-arrow { color: #9ca9b9; }
 
 .insight-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 1rem; }
@@ -560,6 +537,7 @@ button:focus-visible { outline: 3px solid rgba(37,99,201,0.28); outline-offset: 
 
 @media (max-width: 880px) {
   .command-hero { flex-direction: column; gap: 1.2rem; }
+  .command-hero h2 { align-self: flex-start; }
   .hero-actions { width: min(100%, 420px); }
   .hero-actions small { text-align: left; }
   .lifecycle-panel { overflow-x: auto; }
@@ -576,7 +554,6 @@ button:focus-visible { outline: 3px solid rgba(37,99,201,0.28); outline-offset: 
   .hero-actions small { grid-column: 1; }
   .metric-grid { grid-template-columns: 1fr 1fr; gap: 0.65rem; }
   .metric-card { padding: 0.85rem; }
-  .metric-mark { width: 32px; height: 32px; }
   .metric-copy strong { font-size: 1.3rem; }
   .metric-arrow { display: none; }
   .panel { padding: 0.95rem; border-radius: 14px; }

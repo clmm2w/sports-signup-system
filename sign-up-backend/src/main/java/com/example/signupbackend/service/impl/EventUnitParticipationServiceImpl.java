@@ -12,6 +12,7 @@ import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
 import com.example.signupbackend.service.EventUnitParticipationService;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +40,9 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
     @Autowired
     private UserUnitBindingMapper bindingMapper;
 
+    @Value("${app.signup.intention-enabled:false}")
+    private boolean signupIntentionEnabled;
+
     @Override
     @Transactional
     public EventUnitParticipation confirm(Long eventId, Long unitId, User currentUser) {
@@ -48,6 +52,7 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
         }
         requireCanManageUnit(currentUser, unitId);
         Event event = eventMapper.findById(eventId);
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
@@ -93,6 +98,7 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
             throw new IllegalArgumentException("只有已确认参赛的记录可以取消");
         }
         Event event = eventMapper.findById(participation.getEventId());
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
@@ -109,7 +115,7 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
         if (backofficeOperator && !unitOperator && normalizedReason == null) {
             throw new IllegalArgumentException("后台取消参赛必须填写原因");
         }
-        if (intentionMapper.countEffectiveByEventAndUnit(participation.getEventId(), participation.getUnitId()) > 0) {
+        if (signupIntentionEnabled && intentionMapper.countEffectiveByEventAndUnit(participation.getEventId(), participation.getUnitId()) > 0) {
             throw new IllegalArgumentException("该赛事已有待处理或已通过的报名意向，不能取消参赛");
         }
         Signup signup = signupMapper.findByEventIdAndUnitId(participation.getEventId(), participation.getUnitId());
@@ -141,6 +147,7 @@ public class EventUnitParticipationServiceImpl implements EventUnitParticipation
             throw new IllegalArgumentException("请选择赛事");
         }
         Event event = eventMapper.findById(eventId);
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }

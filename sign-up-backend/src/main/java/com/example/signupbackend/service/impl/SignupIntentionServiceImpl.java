@@ -12,11 +12,13 @@ import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.mapper.EventUnitParticipationMapper;
 import com.example.signupbackend.mapper.SignupIntentionMapper;
 import com.example.signupbackend.mapper.UserUnitBindingMapper;
+import com.example.signupbackend.mapper.SignupConcurrencyMapper;
 import com.example.signupbackend.service.SignupIntentionService;
 import com.example.signupbackend.service.EventAthleteUnitClaimService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -42,8 +44,11 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
     @Autowired
     private EventAthleteUnitClaimService claimService;
 
+    @Autowired
+    private SignupConcurrencyMapper signupConcurrencyMapper;
+
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SignupIntention create(SignupIntention intention, User currentUser) {
         requireLogin(currentUser);
         if (!"user".equals(currentUser.getRole()) || !"athlete".equals(currentUser.getUserType())) {
@@ -63,11 +68,13 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
             throw new IllegalArgumentException("运动员档案与代表单位不一致");
         }
 
-        Event event = eventMapper.findById(intention.getEventId());
+        Event event = eventMapper.findByIdForShare(intention.getEventId());
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
         validateEventOpen(event);
+        signupConcurrencyMapper.lockUnit(intention.getEventId(), intention.getUnitId());
 
         EventUnitParticipation participation = participationMapper.findByEventAndUnit(intention.getEventId(), intention.getUnitId());
         if (participation == null || !"confirmed".equals(participation.getStatus())) {
@@ -110,7 +117,7 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SignupIntention audit(Long id, SignupIntentionAuditRequest auditRequest, User currentUser) {
         requireLogin(currentUser);
         SignupIntention intention = intentionMapper.findById(id);
@@ -118,6 +125,14 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
             throw new IllegalArgumentException("报名意向不存在");
         }
         requireCanAuditUnit(currentUser, intention.getUnitId());
+        if (eventMapper.findByIdForShare(intention.getEventId()) == null) {
+            throw new IllegalArgumentException("赛事不存在");
+        }
+        signupConcurrencyMapper.lockUnit(intention.getEventId(), intention.getUnitId());
+        intention = intentionMapper.findByIdForUpdate(id);
+        if (intention == null) {
+            throw new IllegalArgumentException("报名意向不存在");
+        }
         if (!"pending".equals(intention.getStatus())) {
             throw new IllegalArgumentException("该报名意向已处理");
         }
@@ -170,6 +185,7 @@ public class SignupIntentionServiceImpl implements SignupIntentionService {
             return;
         }
         Event event = eventMapper.findById(eventId);
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if ("organizer".equals(user.getRole()) && event != null
                 && (Objects.equals(event.getOrganizerId(), user.getId()) || Objects.equals(event.getCreatorId(), user.getId()))) {
             return;

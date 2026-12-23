@@ -489,14 +489,11 @@ async function deleteAthlete(id, name) {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">人员管理</p>
-    <h1>运动员管理</h1>
-
     <section class="query-block athlete-query">
       <div class="athlete-query-grid">
         <label>
           <span>运动员名称</span>
-          <input v-model="athleteFilter.name" type="text" placeholder="请输入运动员名称" />
+          <input v-model="athleteFilter.name" type="text" />
         </label>
         <label>
           <span>所属单位</span>
@@ -568,7 +565,7 @@ async function deleteAthlete(id, name) {
     <div class="modal-mask" v-if="showAthleteModal" @click.self="closeAthleteModal">
       <section class="athlete-modal">
         <header class="athlete-modal-head">
-          <h3>运动员管理_操作页</h3>
+          <h3>{{ athleteModalMode === 'add' ? '添加运动员' : '编辑运动员' }}</h3>
           <button type="button" class="modal-close" @click="closeAthleteModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -595,7 +592,6 @@ async function deleteAthlete(id, name) {
               <option value="男">男</option>
               <option value="女">女</option>
             </select>
-            <small v-if="athleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
           </label>
           <label>
             <span class="required">证件类型</span>
@@ -607,7 +603,6 @@ async function deleteAthlete(id, name) {
           <label v-if="athleteForm.identityType === IDENTITY_TYPES.PASSPORT" class="country-field">
             <span class="required">签发国家或地区</span>
             <CountryCombobox v-model="athleteForm.issuingCountry" />
-            <small class="field-hint">可输入中文、英文、常用别名或两位代码搜索</small>
           </label>
           <label>
             <span class="required">单位名称</span>
@@ -620,7 +615,6 @@ async function deleteAthlete(id, name) {
           <label>
             <span>出生日期</span>
             <input v-model="athleteForm.birthdate" type="date" :disabled="athleteIdentityAutoDetected" />
-            <small v-if="athleteIdentityAutoDetected" class="field-hint">根据身份证自动识别</small>
           </label>
         </div>
 
@@ -635,8 +629,6 @@ async function deleteAthlete(id, name) {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .athlete-query .athlete-query-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .athlete-query .athlete-query-grid label { display: grid; gap: 0.35rem; }

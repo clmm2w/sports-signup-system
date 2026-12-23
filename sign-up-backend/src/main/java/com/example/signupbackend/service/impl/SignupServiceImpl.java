@@ -5,6 +5,8 @@ import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.mapper.SignupCoachMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.mapper.SignupDraftMapper;
+import com.example.signupbackend.mapper.SignupAmendmentMapper;
+import com.example.signupbackend.mapper.EventUnitParticipationMapper;
 import com.example.signupbackend.mapper.SignupIntentionMapper;
 import com.example.signupbackend.mapper.UnitMapper;
 import com.example.signupbackend.mapper.EventMapper;
@@ -14,20 +16,28 @@ import com.example.signupbackend.mapper.ContestMapper;
 import com.example.signupbackend.mapper.ContestGroupMapper;
 import com.example.signupbackend.mapper.ContestGroupItemMapper;
 import com.example.signupbackend.mapper.SignupParticipantMapper;
+import com.example.signupbackend.mapper.SignupConcurrencyMapper;
 import com.example.signupbackend.service.SignupService;
+import com.example.signupbackend.service.SignupConflictException;
+import com.example.signupbackend.service.SignupDetailService;
+import com.example.signupbackend.service.SignupBirthdateOverride;
 import com.example.signupbackend.service.SignupCoachService;
 import com.example.signupbackend.service.SignupParticipantService;
 import com.example.signupbackend.service.ProjectCatalogService;
 import com.example.signupbackend.service.EventAthleteUnitClaimService;
+import com.example.signupbackend.service.SignupEntryLimitService;
 import com.example.signupbackend.service.EventDelegationRuleService;
+import com.example.signupbackend.service.SignupItemRules;
 import com.example.signupbackend.utils.DelegationNames;
-import com.example.signupbackend.utils.TeamMemberRules;
+import com.example.signupbackend.utils.ResourceAccessPolicy;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
@@ -44,16 +54,12 @@ import java.util.LinkedHashMap;
 import java.util.Objects;
 import java.util.Set;
 import java.time.LocalDateTime;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class SignupServiceImpl implements SignupService {
-    private static final String AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = "allow_younger_with_anchor";
-    private static final Pattern GROUP_YEAR_RANGE_PATTERN = Pattern.compile(
-            "^\\s*(\\d{4}-\\d{1,2}-\\d{1,2})\\s*至\\s*(\\d{4}-\\d{1,2}-\\d{1,2})\\s*$"
-    );
+    @Autowired
+    private SignupBirthdateOverride signupBirthdateOverride;
 
     @Autowired
     private SignupMapper signupMapper;
@@ -66,6 +72,15 @@ public class SignupServiceImpl implements SignupService {
 
     @Autowired
     private SignupDraftMapper signupDraftMapper;
+
+    @Autowired
+    private SignupAmendmentMapper signupAmendmentMapper;
+
+    @Autowired
+    private SignupDetailService signupDetailService;
+
+    @Autowired
+    private EventUnitParticipationMapper participationMapper;
 
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
     
@@ -106,9 +121,18 @@ public class SignupServiceImpl implements SignupService {
     private EventDelegationRuleService eventDelegationRuleService;
 
     @Autowired
+    private SignupEntryLimitService signupEntryLimitService;
+
+    @Autowired
     private SignupParticipantMapper signupParticipantMapper;
 
-    @Value("${app.signup.require-approved-intention:true}")
+    @Autowired
+    private SignupConcurrencyMapper signupConcurrencyMapper;
+
+    @Value("${app.signup.intention-enabled:false}")
+    private boolean signupIntentionEnabled;
+
+    @Value("${app.signup.require-approved-intention:false}")
     private boolean requireApprovedIntention;
 
     @Value("${app.signup.draft-max-bytes:1048576}")
@@ -120,7 +144,7 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Signup saveFullSignup(SignupSubmissionRequest request, User currentUser) {
         Signup signup = saveFullSignupInternal(
                 request,
@@ -133,20 +157,21 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public SignupDraftSnapshot saveDraftSignup(SignupSubmissionRequest request, User currentUser) {
-        validateDraftScope(request, currentUser);
-        String payloadJson = serializeDraft(request);
-        if (payloadJson.getBytes(StandardCharsets.UTF_8).length > draftMaxBytes) {
-            throw new IllegalArgumentException("报名草稿内容过大，请删除无效内容后重试");
-        }
+        validateDraftScope(request, currentUser, true);
+        String expectedHash = request.getExpectedDraftHash();
+        request.setExpectedDraftHash(null);
+        String payloadJson = boundedDraftJson(request);
+        String contentHash = sha256(payloadJson);
+        validateDraftHash(request, expectedHash, contentHash);
 
         SignupDraft draft = new SignupDraft();
         draft.setEventId(request.getEventId());
         draft.setUnitId(request.getUnitId());
         draft.setUserId(request.getUserId());
         draft.setPayloadJson(payloadJson);
-        draft.setContentHash(sha256(payloadJson));
+        draft.setContentHash(contentHash);
         boolean changed = signupDraftMapper.upsert(draft) > 0;
         return toDraftSnapshot(
                 signupDraftMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId()),
@@ -154,12 +179,21 @@ public class SignupServiceImpl implements SignupService {
         );
     }
 
+    private void validateDraftHash(SignupSubmissionRequest request, String expectedHash, String submittedHash) {
+        if (expectedHash == null) return;
+        SignupDraft existing = signupDraftMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId());
+        String currentHash = existing == null ? "" : existing.getContentHash();
+        if (!Objects.equals(expectedHash, currentHash) && (submittedHash == null || !Objects.equals(submittedHash, currentHash))) {
+            throw new SignupConflictException("服务器草稿已有新版本，请核对后再继续");
+        }
+    }
+
     @Override
     public SignupDraftSnapshot getDraftSignup(Long eventId, Long unitId, User currentUser) {
         SignupSubmissionRequest scope = new SignupSubmissionRequest();
         scope.setEventId(eventId);
         scope.setUnitId(unitId);
-        validateDraftScope(scope, currentUser);
+        validateDraftScope(scope, currentUser, false);
         return toDraftSnapshot(
                 signupDraftMapper.findByEventIdAndUnitId(scope.getEventId(), scope.getUnitId()),
                 false
@@ -167,28 +201,29 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteDraftSignup(Long eventId, Long unitId, User currentUser) {
         SignupSubmissionRequest scope = new SignupSubmissionRequest();
         scope.setEventId(eventId);
         scope.setUnitId(unitId);
-        validateDraftScope(scope, currentUser);
+        validateDraftScope(scope, currentUser, true);
         signupDraftMapper.deleteByEventIdAndUnitId(scope.getEventId(), scope.getUnitId());
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Signup appendOrCreateFullSignup(SignupSubmissionRequest request, User currentUser) {
         Signup signup = saveFullSignupInternal(request, currentUser, true, false);
         signupDraftMapper.deleteByEventIdAndUnitId(request.getEventId(), request.getUnitId());
         return signup;
     }
 
-    private void validateDraftScope(SignupSubmissionRequest request, User currentUser) {
+    private void validateDraftScope(SignupSubmissionRequest request, User currentUser, boolean writing) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("报名信息不完整");
         }
-        Event event = eventMapper.findById(request.getEventId());
+        Event event = writing ? eventMapper.findByIdForShare(request.getEventId()) : eventMapper.findById(request.getEventId());
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
@@ -196,6 +231,7 @@ public class SignupServiceImpl implements SignupService {
         if (unitMapper.findById(request.getUnitId()) == null) {
             throw new IllegalArgumentException("报名单位不存在");
         }
+        if (writing) signupConcurrencyMapper.lockUnit(request.getEventId(), request.getUnitId());
 
         Signup existingSignup = signupMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId());
         if (existingSignup == null) {
@@ -209,24 +245,178 @@ public class SignupServiceImpl implements SignupService {
         }
     }
 
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SignupAmendment.View getAmendment(Long id, User currentUser) {
+        Signup signup = findUnitSignup(id, currentUser);
+        Event event = eventMapper.findById(signup.getEventId());
+        validateAmendmentEvent(event);
+        requireCurrentSignup(signup);
+        return new SignupAmendment.View(
+                signup,
+                signupDetailService.findBySignupId(id),
+                signupCoachMapper.findBySignupId(id),
+                amendmentSnapshot(signupAmendmentMapper.findLatestDraft(id))
+        );
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public SignupAmendment.Draft saveAmendment(Long id, SignupAmendment.DraftWrite request, User currentUser) {
+        if (request == null || request.baseRevision() == null || request.draftRevision() == null
+                || request.baseRevision() < 1 || request.draftRevision() < 0) {
+            throw new IllegalArgumentException("修改草稿的版本信息不完整");
+        }
+        Signup scope = findUnitSignup(id, currentUser);
+        Event event = eventMapper.findByIdForShare(scope.getEventId());
+        validateAmendmentEvent(event);
+        signupConcurrencyMapper.lockUnit(scope.getEventId(), scope.getUnitId());
+        Signup signup = signupMapper.findByIdForUpdate(id);
+        SignupSubmissionRequest payload = prepareAmendmentPayload(request.payload(), scope, currentUser);
+        validateAmendmentWrite(signup, event, request.baseRevision(), payload, currentUser);
+        String payloadJson = boundedDraftJson(payload);
+        SignupAmendment.StoredDraft existing = signupAmendmentMapper.findDraft(id, request.baseRevision());
+        long draftRevision = existing == null ? 0 : existing.draftRevision();
+        if (existing != null && Objects.equals(payloadJson, existing.payloadJson())) {
+            return amendmentSnapshot(existing);
+        }
+        if (draftRevision != request.draftRevision()) {
+            throw new SignupConflictException("修改草稿已有新版本，请核对后再继续");
+        }
+        if (existing == null) {
+            signupAmendmentMapper.insertDraft(id, request.baseRevision(), payloadJson);
+        } else {
+            signupAmendmentMapper.updateDraft(id, request.baseRevision(), payloadJson);
+        }
+        return amendmentSnapshot(signupAmendmentMapper.findDraft(id, request.baseRevision()));
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Signup resubmitAmendment(Long id, SignupAmendment.Submit request, User currentUser) {
+        if (request == null || request.baseRevision() == null || request.baseRevision() < 1
+                || request.draftRevision() == null || request.draftRevision() < 0
+                || request.requestId() == null || !request.requestId().matches("[A-Za-z0-9_-]{12,128}")) {
+            throw new IllegalArgumentException("重新提交的信息不完整");
+        }
+        Signup scope = findUnitSignup(id, currentUser);
+        // The exclusive event lock serializes claim acquisition and release with new signups and reviews.
+        Event event = eventMapper.findByIdForUpdate(scope.getEventId());
+        validateAmendmentEvent(event);
+        signupConcurrencyMapper.lockUnit(scope.getEventId(), scope.getUnitId());
+        Signup signup = signupMapper.findByIdForUpdate(id);
+        if (signup == null) throw new SignupConflictException("原报名已删除，请刷新报名记录");
+        SignupSubmissionRequest payload = prepareAmendmentPayload(request.payload(), signup, currentUser);
+        String payloadJson = boundedDraftJson(payload);
+        String payloadHash = sha256(payloadJson);
+        SignupAmendment.Receipt receipt = signupAmendmentMapper.findReceipt(id, request.requestId());
+        if (receipt != null) {
+            if (receipt.baseRevision() != request.baseRevision() || !Objects.equals(receipt.payloadHash(), payloadHash)) {
+                throw new SignupConflictException("这次提交的内容已经变化，请重新确认提交");
+            }
+            return signup;
+        }
+
+        validateAmendmentWrite(signup, event, request.baseRevision(), payload, currentUser);
+        SignupAmendment.StoredDraft draft = signupAmendmentMapper.findDraft(id, request.baseRevision());
+        if ((draft == null ? 0 : draft.draftRevision()) != request.draftRevision()) {
+            throw new SignupConflictException("修改草稿已有新版本，请核对后再提交");
+        }
+        List<Athlete> previousAthletes = athleteMapper.findBySignupId(id);
+        Signup result = saveFullSignupInternal(readDraft(payloadJson), currentUser, false, false, id);
+        claimService.releaseIfUnused(signup.getEventId(), signup.getUnitId(), previousAthletes);
+        signupAmendmentMapper.insertReceipt(id, request.requestId(), request.baseRevision(), payloadHash);
+        signupAmendmentMapper.deleteDraft(id, request.baseRevision());
+        signupDraftMapper.deleteByEventIdAndUnitId(signup.getEventId(), signup.getUnitId());
+        return result;
+    }
+
+    @Override
+    public List<SignupAmendment.Summary> getDraftSummaries(Long eventId, User currentUser) {
+        requireAmendmentUnit(currentUser);
+        return signupAmendmentMapper.findSummaries(currentUser.getUnitId(), eventId);
+    }
+
+    private void requireAmendmentUnit(User user) {
+        if (!ResourceAccessPolicy.isUnitAdmin(user)) throw new SecurityException("请使用单位管理员账号操作报名");
+    }
+
+    private Signup findUnitSignup(Long id, User user) {
+        requireAmendmentUnit(user);
+        Signup signup = signupMapper.findById(id);
+        if (signup == null || !Objects.equals(signup.getUnitId(), user.getUnitId())) {
+            throw new SecurityException("无权操作该报名");
+        }
+        return signup;
+    }
+
+    private void requireCurrentSignup(Signup signup) {
+        Signup latest = signupMapper.findByEventIdAndUnitId(signup.getEventId(), signup.getUnitId());
+        if (latest == null || !Objects.equals(signup.getId(), latest.getId())) {
+            throw new SignupConflictException("该报名已有新记录，请查看当前报名");
+        }
+    }
+
+    private void validateAmendmentEvent(Event event) {
+        if (event == null) throw new IllegalArgumentException("赛事不存在");
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
+    }
+
+    private SignupSubmissionRequest prepareAmendmentPayload(SignupSubmissionRequest payload, Signup signup, User user) {
+        if (payload == null || !Objects.equals(payload.getEventId(), signup.getEventId())
+                || !Objects.equals(payload.getUnitId(), signup.getUnitId())) {
+            throw new IllegalArgumentException("修改草稿的赛事或单位不匹配");
+        }
+        payload.setUserId(user.getId());
+        payload.setAppendExisting(false);
+        payload.setExpectedDraftHash(null);
+        return payload;
+    }
+
+    private void validateAmendmentWrite(Signup signup, Event event, long baseRevision,
+                                        SignupSubmissionRequest payload, User user) {
+        if (signup == null || !Objects.equals(signup.getRevision(), baseRevision)
+                || !("pending".equals(signup.getStatus()) || "approved".equals(signup.getStatus()))) {
+            throw new SignupConflictException("原报名状态或名单已更新，请刷新后再修改");
+        }
+        requireCurrentSignup(signup);
+        applySubmissionScope(payload, user, event);
+        if (!"open".equals(event.getStatus())) throw new IllegalArgumentException("当前赛事暂不可报名");
+        EventUnitParticipation participation = participationMapper.findByEventAndUnit(signup.getEventId(), signup.getUnitId());
+        if (participation == null || !"confirmed".equals(participation.getStatus())) {
+            throw new SignupConflictException("请到赛事详情确认参赛后再修改报名");
+        }
+    }
+
+    private SignupAmendment.Draft amendmentSnapshot(SignupAmendment.StoredDraft draft) {
+        if (draft == null) return null;
+        return new SignupAmendment.Draft(readDraft(draft.payloadJson()), draft.baseRevision(), draft.draftRevision(), draft.updatedAt());
+    }
+
+    private String boundedDraftJson(SignupSubmissionRequest request) {
+        String payloadJson = serializeDraft(request);
+        if (payloadJson.getBytes(StandardCharsets.UTF_8).length > draftMaxBytes) {
+            throw new IllegalArgumentException("报名草稿内容过大，请删除无效内容后重试");
+        }
+        return payloadJson;
+    }
+
     private String serializeDraft(SignupSubmissionRequest request) {
         try {
-            return objectMapper.writeValueAsString(request);
+            return objectMapper.writer().with(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).writeValueAsString(request);
         } catch (JsonProcessingException e) {
             throw new IllegalArgumentException("报名草稿格式无效", e);
         }
     }
 
     private SignupDraftSnapshot toDraftSnapshot(SignupDraft draft, boolean changed) {
-        if (draft == null) {
-            return null;
-        }
+        if (draft == null) return null;
+        return new SignupDraftSnapshot(readDraft(draft.getPayloadJson()), draft.getUpdatedAt(), changed, draft.getContentHash());
+    }
+
+    private SignupSubmissionRequest readDraft(String payloadJson) {
         try {
-            SignupSubmissionRequest payload = objectMapper.readValue(
-                    draft.getPayloadJson(),
-                    SignupSubmissionRequest.class
-            );
-            return new SignupDraftSnapshot(payload, draft.getUpdatedAt(), changed);
+            return objectMapper.readValue(payloadJson, SignupSubmissionRequest.class);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("报名草稿无法读取", e);
         }
@@ -243,6 +433,11 @@ public class SignupServiceImpl implements SignupService {
     }
 
     private Signup saveFullSignupInternal(SignupSubmissionRequest request, User currentUser, boolean appendOrCreate, boolean draftMode) {
+        return saveFullSignupInternal(request, currentUser, appendOrCreate, draftMode, null);
+    }
+
+    private Signup saveFullSignupInternal(SignupSubmissionRequest request, User currentUser, boolean appendOrCreate,
+                                          boolean draftMode, Long amendmentId) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("报名信息不完整");
         }
@@ -252,7 +447,7 @@ public class SignupServiceImpl implements SignupService {
 
         Event event = draftMode
                 ? eventMapper.findById(request.getEventId())
-                : eventMapper.findByIdForUpdate(request.getEventId());
+                : eventMapper.findByIdForShare(request.getEventId());
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
@@ -260,6 +455,10 @@ public class SignupServiceImpl implements SignupService {
         if (unitMapper.findById(request.getUnitId()) == null) {
             throw new IllegalArgumentException("报名单位不存在");
         }
+        // Serialize only the same event/unit, including first submissions with no signup row.
+        // READ_COMMITTED ensures reads after waiting see the preceding submitter's commit.
+        signupConcurrencyMapper.lockUnit(request.getEventId(), request.getUnitId());
+        validateDraftHash(request, request.getExpectedDraftHash(), null);
         if (!draftMode) {
             validateUnitAdminIntentionEligibility(request, currentUser);
         }
@@ -275,7 +474,8 @@ public class SignupServiceImpl implements SignupService {
         }
         boolean replacingExistingSubmission = existingSignup != null
                 && !appendOrCreate
-                && (draftMode ? isDraftEditableStatus(existingSignup.getStatus()) : isResubmittableStatus(existingSignup.getStatus()));
+                && ((amendmentId != null && Objects.equals(amendmentId, existingSignup.getId()))
+                    || (draftMode ? isDraftEditableStatus(existingSignup.getStatus()) : isResubmittableStatus(existingSignup.getStatus())));
         if (existingSignup != null && !appendOrCreate && !replacingExistingSubmission) {
             if ("approved".equals(existingSignup.getStatus())) {
                 throw new IllegalArgumentException("该单位报名已通过审核，不能重复提交");
@@ -294,7 +494,7 @@ public class SignupServiceImpl implements SignupService {
                 throw new IllegalArgumentException("原报名包含项目，不能用空草稿覆盖，请刷新后重试");
             }
         }
-        validateDelegationAssignments(event, existingSignup, requestItems, appendOrCreate);
+        validateDelegationAssignments(event, existingSignup, requestItems, appendOrCreate, draftMode);
 
         Signup signup = existingSignup;
         if (signup == null) {
@@ -309,6 +509,21 @@ public class SignupServiceImpl implements SignupService {
         Long signupId = signup.getId();
         List<SignupDetail> replacedDetails = List.of();
         SubmissionLookups submissionLookups = loadSubmissionLookups(request);
+
+        // Lock the entire request's identities in a stable order before writing details.
+        // Per-item locking could deadlock when two units submit overlapping rosters
+        // in opposite project order.
+        if (!draftMode) {
+            List<Athlete> requestedAthletes = new ArrayList<>();
+            for (SignupSubmissionRequest.Item item : requestItems) {
+                if (item != null) {
+                    requestedAthletes.addAll(validateSignupItem(
+                            request.getEventId(), request.getUnitId(), normalizeSignupType(item.getSignupType()),
+                            uniqueIds(item.getAthleteIds()), item, submissionLookups));
+                }
+            }
+            claimService.claim(request.getEventId(), request.getUnitId(), requestedAthletes);
+        }
 
         Set<Long> existingCoachIds = new HashSet<>();
         if (appendOrCreate) {
@@ -340,7 +555,7 @@ public class SignupServiceImpl implements SignupService {
         }
 
         Set<String> submittedProjectKeys = appendOrCreate
-                ? collectExistingProjectKeys(signupId)
+                ? collectExistingProjectKeys(signupId, submissionLookups.contestsById())
                 : new HashSet<>();
         if (!appendOrCreate) {
             replacedDetails = existingDetails;
@@ -364,13 +579,11 @@ public class SignupServiceImpl implements SignupService {
                     item,
                     submissionLookups
             );
-            if (!draftMode) {
-                claimService.claim(request.getEventId(), request.getUnitId(), itemAthletes);
-            }
             ContestGroup contestGroup = submissionLookups.groupsById().get(item.getContestGroupId());
-            String projectKey = buildParticipantProjectKey(signupType, athleteIds, contestGroup.getContestId());
+            String projectKey = buildParticipantProjectKey(signupType, athleteIds,
+                    submissionLookups.contestsById().get(contestGroup.getContestId()), item.getItem());
             if (!submittedProjectKeys.add(projectKey)) {
-                throw new IllegalArgumentException("同一参赛人/队伍不能重复报名同一个项目");
+                throw new IllegalArgumentException("同一参赛人/队伍不能重复报名同一项目或单项");
             }
             String participantName = normalizeParticipantName(item.getParticipantName(), signupType, itemAthletes);
 
@@ -397,13 +610,14 @@ public class SignupServiceImpl implements SignupService {
         if (draftMode) {
             signupMapper.updateStatus(signupId, "draft");
         } else if (replacingExistingSubmission || (appendOrCreate && existingSignup != null)) {
-            signupMapper.updateStatus(signupId, "pending");
+            signupMapper.resetForSubmission(signupId, amendmentId != null);
         }
         if (!appendOrCreate && !replacedDetails.isEmpty()) {
             cleanupParticipantsIfUnused(replacedDetails);
         }
         if (!draftMode) {
-            markApprovedIntentionsConverted(request, signupId);
+            signupEntryLimitService.validate(signup.getEventId(), signup.getUnitId());
+            if (signupIntentionEnabled) markApprovedIntentionsConverted(request, signupId);
         }
 
         return signupMapper.findById(signupId);
@@ -412,7 +626,7 @@ public class SignupServiceImpl implements SignupService {
     private void validateDelegationAssignments(Event event,
                                                Signup existingSignup,
                                                List<SignupSubmissionRequest.Item> requestItems,
-                                               boolean appendOrCreate) {
+                                               boolean appendOrCreate, boolean draftMode) {
         Map<Long, Integer> athleteDelegations = new LinkedHashMap<>();
         Map<Integer, Set<Long>> athletesByDelegation = new LinkedHashMap<>();
 
@@ -481,6 +695,11 @@ public class SignupServiceImpl implements SignupService {
                         + "最多可报" + maxAthletes + "名运动员，当前共" + athleteCount + "名");
             }
         }
+        if (!draftMode) {
+            Map<Integer, Integer> counts = new HashMap<>();
+            athletesByDelegation.forEach((no, athletes) -> counts.put(no, athletes.size()));
+            event.entryPolicy().validateRoster(rules.stream().map(EventDelegationRule::getMaxAthletes).toList(), counts);
+        }
     }
 
     private void registerDelegationAthlete(Long athleteId,
@@ -542,9 +761,9 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Signup startEditSignup(Long id) {
-        Signup signup = signupMapper.findById(id);
+        Signup signup = lockSignupForMutation(id);
         if (signup == null) {
             throw new IllegalArgumentException("报名记录不存在");
         }
@@ -565,34 +784,45 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void updateStatus(Long id, String status) {
-        applyStatus(id, status, null, null, false);
+        updateStatus(id, status, null);
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void updateStatus(Long id, String status, Long expectedRevision) {
+        applyStatus(id, status, null, null, false, expectedRevision);
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void auditStatus(Long id, String status, String rejectReason, Long auditedBy) {
+        auditStatus(id, status, rejectReason, auditedBy, null);
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void auditStatus(Long id, String status, String rejectReason, Long auditedBy, Long expectedRevision) {
         if (!"approved".equals(status) && !"rejected".equals(status)) {
             throw new IllegalArgumentException("审核状态不正确");
         }
-        applyStatus(id, status, normalizeReason(rejectReason), auditedBy, true);
+        applyStatus(id, status, normalizeReason(rejectReason), auditedBy, true, expectedRevision);
     }
 
     private void applyStatus(Long id,
                              String status,
                              String rejectReason,
                              Long auditedBy,
-                             boolean auditOperation) {
-        Signup signup = signupMapper.findById(id);
+                             boolean auditOperation,
+                             Long expectedRevision) {
+        Signup signup = lockSignupForMutation(id);
         if (signup == null) {
             throw new IllegalArgumentException("报名记录不存在");
         }
+        validateAuditVersion(signup, expectedRevision);
         List<Athlete> athletes = athleteMapper.findBySignupId(id);
         if (isEffectiveStatus(status)) {
-            if (eventMapper.findByIdForUpdate(signup.getEventId()) == null) {
-                throw new IllegalArgumentException("赛事不存在");
-            }
             claimService.claim(signup.getEventId(), signup.getUnitId(), athletes);
         }
         if (auditOperation) {
@@ -602,6 +832,7 @@ public class SignupServiceImpl implements SignupService {
         }
         if (isEffectiveStatus(status)) {
             eventDelegationRuleService.validateEffectiveSignups(signup.getEventId());
+            signupEntryLimitService.validate(signup.getEventId(), signup.getUnitId());
         }
         if (!isEffectiveStatus(status)) {
             claimService.releaseIfUnused(signup.getEventId(), signup.getUnitId(), athletes);
@@ -662,9 +893,25 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    public Map<String, Object> findScopedPage(Long eventId, Long unitId, String status, int page, int size, Long organizerId) {
+        if (page < 1 || size < 1 || size > 100 || (long) (page - 1) * size > Integer.MAX_VALUE)
+            throw new IllegalArgumentException("分页参数不正确");
+        int offset = (page - 1) * size;
+        List<Signup> signups = signupMapper.findScopedPage(eventId, unitId, status, organizerId, offset, size);
+        int total = signupMapper.countScoped(eventId, unitId, status, organizerId);
+        Map<String, Object> result = new HashMap<>();
+        result.put("list", signups);
+        result.put("total", total);
+        result.put("page", page);
+        result.put("size", size);
+        result.put("pages", (int) ((total + (long) size - 1) / size));
+        return result;
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void withdrawSignup(Long id) {
-        Signup signup = signupMapper.findById(id);
+        Signup signup = lockSignupForMutation(id);
         if (signup == null) {
             throw new IllegalArgumentException("报名记录不存在");
         }
@@ -677,9 +924,9 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteSignup(Long id) {
-        Signup signup = signupMapper.findById(id);
+        Signup signup = lockSignupForMutation(id);
         List<SignupDetail> details = signup == null ? List.of() : signupDetailMapper.findBySignupId(id);
         List<Athlete> athletes = signup == null ? List.of() : athleteMapper.findBySignupId(id);
 
@@ -695,13 +942,13 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteBatch(List<Long> ids) {
         List<Long> targetIds = uniqueIds(ids);
         if (targetIds.isEmpty()) {
             return;
         }
-        List<Signup> signups = signupMapper.findByIds(targetIds);
+        List<Signup> signups = lockSignupsForMutation(signupMapper.findByIds(targetIds));
         Map<Long, List<SignupDetail>> detailsBySignupId = signupDetailMapper.findBySignupIds(targetIds).stream()
                 .collect(Collectors.groupingBy(SignupDetail::getSignupId));
         Map<Long, List<Athlete>> athletesBySignupId = indexAthletesBySignupIds(targetIds);
@@ -725,9 +972,9 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteByUnitId(Long unitId) {
-        List<Signup> signups = signupMapper.findByUnitId(unitId);
+        List<Signup> signups = lockSignupsForMutation(signupMapper.findByUnitId(unitId));
         List<Long> signupIds = signups.stream().map(Signup::getId).filter(Objects::nonNull).toList();
         Map<Long, List<SignupDetail>> detailsBySignupId = signupIds.isEmpty()
                 ? Map.of()
@@ -752,24 +999,26 @@ public class SignupServiceImpl implements SignupService {
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approveBatch(List<Long> ids, Long auditedBy) {
+        approveBatch(ids, auditedBy, null);
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void approveBatch(List<Long> ids, Long auditedBy, Map<Long, Long> expectedRevisions) {
         List<Long> targetIds = uniqueIds(ids);
         if (targetIds.isEmpty()) {
             return;
         }
-        List<Signup> signups = signupMapper.findByIds(targetIds);
+        List<Signup> signups = lockSignupsForMutation(signupMapper.findByIds(targetIds));
+        validateBatchAuditVersions(targetIds, signups, expectedRevisions);
         List<Long> eventIds = signups.stream()
                 .map(Signup::getEventId)
                 .filter(Objects::nonNull)
                 .distinct()
                 .sorted()
                 .toList();
-        eventIds.forEach(eventId -> {
-            if (eventMapper.findByIdForUpdate(eventId) == null) {
-                throw new IllegalArgumentException("赛事不存在");
-            }
-        });
         Map<Long, List<Athlete>> athletesBySignupId = indexAthletesBySignupIds(targetIds);
         for (Signup signup : signups) {
             claimService.claim(
@@ -780,16 +1029,26 @@ public class SignupServiceImpl implements SignupService {
         }
         signupMapper.updateAuditStatusBatch(targetIds, "approved", null, auditedBy);
         eventIds.forEach(eventDelegationRuleService::validateEffectiveSignups);
+        for (Signup signup : signups) {
+            signupEntryLimitService.validate(signup.getEventId(), signup.getUnitId());
+        }
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void rejectBatch(List<Long> ids, String rejectReason, Long auditedBy) {
+        rejectBatch(ids, rejectReason, auditedBy, null);
+    }
+
+    @Override
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void rejectBatch(List<Long> ids, String rejectReason, Long auditedBy, Map<Long, Long> expectedRevisions) {
         List<Long> targetIds = uniqueIds(ids);
         if (targetIds.isEmpty()) {
             return;
         }
-        List<Signup> signups = signupMapper.findByIds(targetIds);
+        List<Signup> signups = lockSignupsForMutation(signupMapper.findByIds(targetIds));
+        validateBatchAuditVersions(targetIds, signups, expectedRevisions);
         Map<Long, List<Athlete>> athletesBySignupId = indexAthletesBySignupIds(targetIds);
         signupMapper.updateAuditStatusBatch(
                 targetIds,
@@ -802,6 +1061,47 @@ public class SignupServiceImpl implements SignupService {
                 signup.getUnitId(),
                 athletesBySignupId.getOrDefault(signup.getId(), List.of())
         ));
+    }
+
+    private void validateBatchAuditVersions(List<Long> targetIds, List<Signup> signups, Map<Long, Long> expectedRevisions) {
+        if (expectedRevisions != null && (signups.size() != targetIds.size()
+                || targetIds.stream().anyMatch(id -> expectedRevisions.get(id) == null))) {
+            throw new SignupConflictException("报名记录或版本已变化，请刷新后重新选择");
+        }
+        for (Signup signup : signups) {
+            validateAuditVersion(signup, expectedRevisions == null ? null : expectedRevisions.get(signup.getId()));
+        }
+    }
+
+    private void validateAuditVersion(Signup signup, Long expectedRevision) {
+        if (expectedRevision == null ? Boolean.TRUE.equals(signup.getRevisionRequired())
+                : !Objects.equals(expectedRevision, signup.getRevision())) {
+            throw new SignupConflictException("报名名单已更新，请刷新后重新审核");
+        }
+    }
+
+    private Signup lockSignupForMutation(Long id) {
+        Signup scope = signupMapper.findById(id);
+        if (scope == null) {
+            return null;
+        }
+        if (eventMapper.findByIdForUpdate(scope.getEventId()) == null) {
+            throw new IllegalArgumentException("赛事不存在");
+        }
+        // Re-read after waiting: the submitting unit may have just changed its status/roster.
+        return signupMapper.findByIdForUpdate(id);
+    }
+
+    private List<Signup> lockSignupsForMutation(List<Signup> signups) {
+        if (signups.isEmpty()) {
+            return List.of();
+        }
+        for (Long eventId : signups.stream().map(Signup::getEventId).distinct().sorted().toList()) {
+            if (eventMapper.findByIdForUpdate(eventId) == null) {
+                throw new IllegalArgumentException("赛事不存在");
+            }
+        }
+        return signupMapper.findByIdsForUpdate(signups.stream().map(Signup::getId).toList());
     }
 
     private Map<Long, List<Athlete>> indexAthletesBySignupIds(List<Long> signupIds) {
@@ -970,9 +1270,11 @@ public class SignupServiceImpl implements SignupService {
             String participantNumber = firstNonBlank(detail.getParticipantNumber(), detail.getAthleteNumber());
             athleteInfo.setParticipantNumber(participantNumber);
             athleteInfo.setAthleteNumber(participantNumber);
-            athleteInfo.setMembers(membersByParticipantId.getOrDefault(detail.getParticipantId(), List.of()));
+            List<ParticipantMemberInfo> members = detail.getParticipantId() == null
+                    ? List.of() : membersByParticipantId.getOrDefault(detail.getParticipantId(), List.of());
+            athleteInfo.setMembers(members);
 
-            Athlete athlete = athletesById.get(detail.getAthleteId());
+            Athlete athlete = detail.getAthleteId() == null ? null : athletesById.get(detail.getAthleteId());
             if (athlete != null) {
                 athleteInfo.setName(athlete.getName());
                 athleteInfo.setGender(athlete.getGender());
@@ -1109,7 +1411,7 @@ public class SignupServiceImpl implements SignupService {
         if (!isUnitAdmin(currentUser)) {
             return;
         }
-        if (!requireApprovedIntention) {
+        if (!signupIntentionEnabled || !requireApprovedIntention) {
             return;
         }
         Set<Long> athleteIds = new HashSet<>();
@@ -1154,6 +1456,7 @@ public class SignupServiceImpl implements SignupService {
     }
 
     private void applySubmissionScope(SignupSubmissionRequest request, User currentUser, Event event) {
+        com.example.signupbackend.sportsmeet.MeetService.rejectLegacy(event);
         if (currentUser == null || currentUser.getId() == null) {
             throw new IllegalArgumentException("请先登录");
         }
@@ -1161,10 +1464,13 @@ public class SignupServiceImpl implements SignupService {
         String role = currentUser.getRole();
         if ("user".equals(role)) {
             if (!isUnitAdmin(currentUser)) {
-                throw new IllegalArgumentException("运动员不能直接正式报名，请提交报名意向");
+                throw new IllegalArgumentException("请由单位管理员统一提交正式报名");
             }
             if (currentUser.getUnitId() == null) {
                 throw new IllegalArgumentException("当前账号未绑定单位，无法报名");
+            }
+            if (request.getUnitId() != null && !Objects.equals(request.getUnitId(), currentUser.getUnitId())) {
+                throw new SecurityException("当前账号的单位与报名单位不一致，请重新进入报名页");
             }
             validateUserEventOpen(event);
             request.setUnitId(currentUser.getUnitId());
@@ -1201,7 +1507,7 @@ public class SignupServiceImpl implements SignupService {
                 && ("unit_admin".equals(user.getUserType()) || user.getUserType() == null);
     }
 
-    private Set<String> collectExistingProjectKeys(Long signupId) {
+    private Set<String> collectExistingProjectKeys(Long signupId, Map<Long, Contest> contests) {
         Set<String> keys = new HashSet<>();
         List<SignupDetail> details = signupDetailMapper.findBySignupId(signupId);
         Map<Long, ContestGroup> groupsById = indexContestGroups(details.stream()
@@ -1223,7 +1529,10 @@ public class SignupServiceImpl implements SignupService {
             if (athleteIds.isEmpty()) {
                 continue;
             }
-            keys.add(buildParticipantProjectKey(detail.getSignupType(), athleteIds, contestGroup.getContestId()));
+            Contest contest = contests.get(contestGroup.getContestId());
+            if (contest != null) {
+                keys.add(buildParticipantProjectKey(detail.getSignupType(), athleteIds, contest, detail.getItem()));
+            }
         }
         return keys;
     }
@@ -1352,7 +1661,7 @@ public class SignupServiceImpl implements SignupService {
         }
 
         validateContestGroupAgePolicy(contest, contestGroup, athletes, signupType);
-        validateConfiguredItem(
+        SignupItemRules.validateItem(
                 signupType,
                 athletes,
                 contestGroup,
@@ -1366,198 +1675,14 @@ public class SignupServiceImpl implements SignupService {
 
     private void validateContestGroupAgePolicy(Contest contest, ContestGroup contestGroup,
                                                List<Athlete> athletes, String signupType) {
-        if (athletes == null || athletes.isEmpty()) {
-            return;
-        }
-        GroupYearRange range = parseGroupYearRange(contestGroup.getYears());
-        if (range == null && isUnrestrictedGroupYearRange(contestGroup.getYears())) {
-            return;
-        }
-        if (range == null) {
-            throw new IllegalArgumentException("组别年龄范围配置不完整，请联系赛事方：" + contestGroup.getName());
-        }
-        for (Athlete athlete : athletes) {
-            if (athlete.getBirthdate() == null) {
-                throw new IllegalArgumentException("运动员出生日期不完整，无法校验年龄组：" + athlete.getName());
-            }
-        }
-
-        boolean isMultiPerson = "team".equals(signupType) || "mixed".equals(signupType);
-        if (isMultiPerson && AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR.equals(normalizeAgePolicy(contest))) {
-            boolean hasAnchor = false;
-            for (Athlete athlete : athletes) {
-                LocalDate birthdate = athlete.getBirthdate();
-                if (birthdate.isBefore(range.start())) {
-                    throw new IllegalArgumentException("所选运动员年龄超过目标组别，不能下调到低年龄组：" + athlete.getName());
-                }
-                if (!birthdate.isBefore(range.start()) && !birthdate.isAfter(range.end())) {
-                    hasAnchor = true;
-                }
-            }
-            if (!hasAnchor) {
-                throw new IllegalArgumentException("允许低龄上调的项目至少需要 1 名运动员符合所选年龄组");
-            }
-            return;
-        }
-
-        for (Athlete athlete : athletes) {
-            LocalDate birthdate = athlete.getBirthdate();
-            if (birthdate.isBefore(range.start()) || birthdate.isAfter(range.end())) {
-                throw new IllegalArgumentException("所选运动员年龄不符合组别要求：" + athlete.getName());
-            }
-        }
+        SignupItemRules.validateAge(contest, contestGroup, athletes, signupType, signupBirthdateOverride);
     }
 
-    private String normalizeAgePolicy(Contest contest) {
-        if (contest == null || contest.getAgePolicy() == null || contest.getAgePolicy().isBlank()) {
-            return "strict";
-        }
-        return contest.getAgePolicy().trim();
-    }
-
-    private GroupYearRange parseGroupYearRange(String years) {
-        Matcher matcher = GROUP_YEAR_RANGE_PATTERN.matcher(years == null ? "" : years);
-        if (!matcher.matches()) {
-            return null;
-        }
-        try {
-            GroupYearRange range = new GroupYearRange(parseGroupDate(matcher.group(1)), parseGroupDate(matcher.group(2)));
-            return range.start().isAfter(range.end()) ? null : range;
-        } catch (RuntimeException ex) {
-            return null;
-        }
-    }
-
-    private boolean isUnrestrictedGroupYearRange(String years) {
-        return years != null && "-".equals(years.trim());
-    }
-
-    private LocalDate parseGroupDate(String value) {
-        String[] parts = value.split("-");
-        if (parts.length != 3) {
-            throw new IllegalArgumentException("年龄组日期格式不正确");
-        }
-        return LocalDate.of(
-                Integer.parseInt(parts[0]),
-                Integer.parseInt(parts[1]),
-                Integer.parseInt(parts[2])
-        );
-    }
-
-    private record GroupYearRange(LocalDate start, LocalDate end) {
-    }
-
-    private String buildParticipantProjectKey(String signupType, List<Long> athleteIds, Long contestId) {
+    private String buildParticipantProjectKey(String signupType, List<Long> athleteIds, Contest contest, String item) {
         List<Long> sortedAthleteIds = new ArrayList<>(athleteIds);
         Collections.sort(sortedAthleteIds);
-        return normalizeSignupType(signupType) + "|" + contestId + "|" + sortedAthleteIds.stream()
-                .map(String::valueOf)
-                .collect(Collectors.joining(","));
-    }
-
-    private void validateConfiguredItem(
-            String signupType,
-            List<Athlete> athletes,
-            ContestGroup contestGroup,
-            Contest contest,
-            String itemName,
-            List<ContestGroupItem> configuredItems
-    ) {
-        if (configuredItems != null && !configuredItems.isEmpty()) {
-            Set<String> genderScopes = getAllowedGenderScopes(signupType, athletes, contestGroup, contest);
-            List<ContestGroupItem> matchedItems = configuredItems.stream().filter(item ->
-                    signupType.equals(normalizeSignupType(item.getSignupType()))
-                            && containsConfiguredItem(item.getItemName(), itemName)
-                            && genderScopes.contains(normalizeGenderScope(item.getGenderScope()))
-            ).collect(Collectors.toList());
-            if (matchedItems.isEmpty()) {
-                throw new IllegalArgumentException("所选级别不支持当前报名类型或成员性别");
-            }
-            if ("team".equals(signupType) && matchedItems.stream().noneMatch(item -> TeamMemberRules.isSatisfied(item, athletes))) {
-                String ruleText = matchedItems.stream()
-                        .map(TeamMemberRules::describe)
-                        .filter(text -> text != null && !text.isBlank())
-                        .findFirst()
-                        .orElse("请检查团队人数和男女人数");
-                throw new IllegalArgumentException("团队报名人数不符合该级别规则：" + ruleText);
-            }
-            return;
-        }
-
-        if (!"individual".equals(signupType)) {
-            throw new IllegalArgumentException("团队/混双报名需要先导入对应的项目级别配置");
-        }
-
-        Athlete athlete = athletes.get(0);
-        String legacyItems = "女".equals(athlete.getGender()) ? contestGroup.getFemaleItems() : contestGroup.getMaleItems();
-        if (!containsLegacyItem(legacyItems, itemName)) {
-            throw new IllegalArgumentException("所选级别不支持该运动员性别");
-        }
-    }
-
-    private Set<String> getAllowedGenderScopes(
-            String signupType,
-            List<Athlete> athletes,
-            ContestGroup contestGroup,
-            Contest contest
-    ) {
-        Set<String> scopes = new HashSet<>();
-        if ("mixed".equals(signupType)) {
-            scopes.add("all");
-            scopes.add("mixed");
-            return scopes;
-        }
-
-        boolean hasMale = athletes.stream().anyMatch(athlete -> "男".equals(athlete.getGender()));
-        boolean hasFemale = athletes.stream().anyMatch(athlete -> "女".equals(athlete.getGender()));
-        if ("team".equals(signupType) && isPoomsaeTeamGroup(contestGroup, contest)) {
-            if (hasMale && hasFemale) {
-                scopes.add("all");
-            } else if (hasMale) {
-                scopes.add("male");
-            } else if (hasFemale) {
-                scopes.add("female");
-            }
-            return scopes;
-        }
-
-        scopes.add("all");
-        if (hasMale && !hasFemale) {
-            scopes.add("male");
-        } else if (hasFemale && !hasMale) {
-            scopes.add("female");
-        }
-        return scopes;
-    }
-
-    private boolean isPoomsaeTeamGroup(ContestGroup contestGroup, Contest contest) {
-        if (contestGroup == null || contestGroup.getContestId() == null) {
-            return false;
-        }
-        return contest != null && contest.getProjectCode() != null && contest.getProjectCode() == 11;
-    }
-
-    private String normalizeGenderScope(String genderScope) {
-        if (genderScope == null || genderScope.isBlank()) {
-            return "all";
-        }
-        return genderScope.trim();
-    }
-
-    private boolean containsLegacyItem(String items, String itemName) {
-        return containsConfiguredItem(items, itemName);
-    }
-
-    private boolean containsConfiguredItem(String items, String itemName) {
-        if (items == null || items.isBlank()) {
-            return false;
-        }
-        for (String item : items.split("[,，、;；\\n\\r]+")) {
-            if (itemName.equals(item.trim())) {
-                return true;
-            }
-        }
-        return false;
+        String key = normalizeSignupType(signupType) + "|" + contest.getId() + "|" + sortedAthleteIds;
+        return Boolean.TRUE.equals(contest.getAllowMultipleItems()) ? key + "|" + Objects.toString(item, "").trim() : key;
     }
 
     private String normalizeParticipantName(String name, String signupType, List<Athlete> athletes) {
@@ -1576,10 +1701,7 @@ public class SignupServiceImpl implements SignupService {
     }
 
     private String normalizeSignupType(String signupType) {
-        if ("team".equals(signupType) || "mixed".equals(signupType)) {
-            return signupType;
-        }
-        return "individual";
+        return SignupItemRules.normalizeSignupType(signupType);
     }
 
     private String getSignupTypeLabel(String signupType) {

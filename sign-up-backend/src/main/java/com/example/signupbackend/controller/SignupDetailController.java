@@ -4,6 +4,7 @@ import com.example.signupbackend.entity.*;
 import com.example.signupbackend.service.*;
 import com.example.signupbackend.utils.AuthUserResolver;
 import com.example.signupbackend.utils.Response;
+import com.example.signupbackend.utils.ResourceAccessPolicy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
@@ -39,18 +40,23 @@ public class SignupDetailController {
     private AuthUserResolver authUserResolver;
 
     @GetMapping("/list")
-    public Response<List<SignupDetail>> getSignupDetailList(@RequestParam(required = false) Long signupId) {
-        List<SignupDetail> details;
+    public Response<List<SignupDetail>> getSignupDetailList(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam(required = false) Long signupId) {
+        User user = requireReader(token);
         if (signupId != null) {
-            details = signupDetailService.findBySignupId(signupId);
-        } else {
-            details = signupDetailService.findAll();
+            requireReadableSignup(user, signupId);
+            return Response.success(signupDetailService.findBySignupId(signupId));
         }
-        return Response.success(details);
+        if (!ResourceAccessPolicy.isAdmin(user)) throw new SecurityException("请选择具体报名查看明细");
+        return Response.success(signupDetailService.findAll());
     }
 
     @GetMapping("/full-list")
-    public Response<List<SignupDetailVO>> getSignupDetailFullList() {
+    public Response<List<SignupDetailVO>> getSignupDetailFullList(
+            @RequestHeader(value = "Authorization", required = false) String token) {
+        User user = requireReader(token);
+        if (!ResourceAccessPolicy.isAdmin(user)) throw new SecurityException("请按赛事查看报名明细");
         return Response.success(signupDetailService.findFullList());
     }
 
@@ -90,8 +96,7 @@ public class SignupDetailController {
 
         Long organizerId = null;
         if ("organizer".equals(user.getRole())) {
-            boolean ownsEvent = Objects.equals(event.getOrganizerId(), user.getId())
-                    || (event.getOrganizerId() == null && Objects.equals(event.getCreatorId(), user.getId()));
+            boolean ownsEvent = ResourceAccessPolicy.canManageEvent(user, event);
             if (!ownsEvent) {
                 return Response.error(403, "无权查看该赛事");
             }
@@ -136,8 +141,7 @@ public class SignupDetailController {
 
         Long organizerId = null;
         if ("organizer".equals(user.getRole())) {
-            boolean ownsEvent = Objects.equals(event.getOrganizerId(), user.getId())
-                    || (event.getOrganizerId() == null && Objects.equals(event.getCreatorId(), user.getId()));
+            boolean ownsEvent = ResourceAccessPolicy.canManageEvent(user, event);
             if (!ownsEvent) {
                 return Response.error(403, "无权查看该赛事");
             }
@@ -149,8 +153,11 @@ public class SignupDetailController {
     }
 
     @GetMapping("/detail/{id}")
-    public Response<SignupDetail> getSignupDetail(@PathVariable Long id) {
-        SignupDetail detail = signupDetailService.findById(id);
+    public Response<SignupDetail> getSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
+                                                 @PathVariable Long id) {
+        User user = requireReader(token);
+        SignupDetail detail = requireStoredDetail(id);
+        requireReadableSignup(user, detail.getSignupId());
         return Response.success(detail);
     }
 
@@ -162,9 +169,13 @@ public class SignupDetailController {
     @PutMapping("/update")
     public Response<?> updateSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
                                           @RequestBody SignupDetail signupDetail) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
-            return Response.error(403, "无权限");
-        }
+        User user = resolveCurrentUser(token);
+        if (!isBackoffice(user)) return Response.error(403, "无权限");
+        SignupDetail stored = requireStoredDetail(signupDetail == null ? null : signupDetail.getId());
+        requireManageableSignup(user, stored.getSignupId());
+        if (signupDetail.getSignupId() == null) signupDetail.setSignupId(stored.getSignupId());
+        if (!Objects.equals(stored.getSignupId(), signupDetail.getSignupId()))
+            throw new IllegalArgumentException("不能将报名明细移动到其他报名");
         signupDetailService.updateSignupDetail(signupDetail);
         return Response.success("更新成功");
     }
@@ -172,9 +183,9 @@ public class SignupDetailController {
     @DeleteMapping("/delete/{id}")
     public Response<?> deleteSignupDetail(@RequestHeader(value = "Authorization", required = false) String token,
                                           @PathVariable Long id) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
-            return Response.error(403, "无权限");
-        }
+        User user = resolveCurrentUser(token);
+        if (!isBackoffice(user)) return Response.error(403, "无权限");
+        requireManageableSignup(user, requireStoredDetail(id).getSignupId());
         signupDetailService.deleteSignupDetail(id);
         return Response.success("删除成功");
     }
@@ -182,9 +193,10 @@ public class SignupDetailController {
     @DeleteMapping("/delete-batch")
     public Response<?> deleteBatch(@RequestHeader(value = "Authorization", required = false) String token,
                                    @RequestBody List<Long> ids) {
-        if (!isBackoffice(resolveCurrentUser(token))) {
-            return Response.error(403, "无权限");
-        }
+        User user = resolveCurrentUser(token);
+        if (!isBackoffice(user)) return Response.error(403, "无权限");
+        if (ids == null || ids.isEmpty()) return Response.success("无可删除明细");
+        for (Long id : ids) requireManageableSignup(user, requireStoredDetail(id).getSignupId());
         signupDetailService.deleteBatch(ids);
         return Response.success("批量删除成功");
     }
@@ -287,10 +299,31 @@ public class SignupDetailController {
         return authUserResolver.resolve(token);
     }
 
+    private User requireReader(String token) {
+        User user = resolveCurrentUser(token);
+        ResourceAccessPolicy.requireSignupReader(user);
+        return user;
+    }
+
+    private SignupDetail requireStoredDetail(Long id) {
+        SignupDetail detail = id == null ? null : signupDetailService.findById(id);
+        if (detail == null) throw new IllegalArgumentException("报名明细不存在");
+        return detail;
+    }
+
+    private void requireReadableSignup(User user, Long id) {
+        Signup signup = id == null ? null : signupService.getSignupById(id);
+        if (!ResourceAccessPolicy.canReadSignup(user, signup, eventService::findById))
+            throw new SecurityException("无权查看该报名明细");
+    }
+
+    private void requireManageableSignup(User user, Long id) {
+        Signup signup = id == null ? null : signupService.getSignupById(id);
+        if (!ResourceAccessPolicy.canManageSignup(user, signup, eventService::findById))
+            throw new SecurityException("无权修改该报名明细");
+    }
+
     private boolean isBackoffice(User user) {
-        if (user == null || user.getEnabled() == null || user.getEnabled() != 1) {
-            return false;
-        }
-        return "admin".equals(user.getRole()) || "organizer".equals(user.getRole());
+        return ResourceAccessPolicy.isBackoffice(user);
     }
 }

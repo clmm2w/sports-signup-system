@@ -27,6 +27,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final List<String> WHITE_LIST = List.of(
             "/api/user/login",
+            "/api/user/wechat/login",
+            "/api/user/wechat/phone",
+            "/api/user/wechat/register",
+            "/api/user/wechat/bind",
             "/api/user/register",
             "/api/user/register-unit-applicant",
             "/api/user/sms/send-code",
@@ -46,12 +50,20 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final List<String> PUBLIC_GET_PREFIX_PATHS = List.of(
             "/api/event/detail/",
             "/api/contest/detail/",
+            "/api/contest/scoring/",
             "/api/contest-group/detail/",
             "/api/unit/detail/"
     );
 
     private static final List<String> EXTERNAL_TOKEN_PATHS = List.of(
-            "/api/event/organizer/active-approved"
+            "/api/event/organizer/active-approved",
+            "/api/event/organizer/verify",
+            "/api/event/organizer/directory",
+            "/api/event/organizer/linked-events",
+            "/api/integration/sports-meet/claim",
+            "/api/integration/sports-meet/inspect",
+            "/api/integration/sports-meet/confirm",
+            "/api/integration/sports-meet/abort"
     );
 
     private static final List<String> EXTERNAL_TOKEN_PREFIX_PATHS = List.of(
@@ -76,13 +88,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
+        if ("POST".equalsIgnoreCase(request.getMethod()) && "/api/ai/miniapp/public-chat".equals(path)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
         if (isExternalTokenPath(path)) {
             filterChain.doFilter(request, response);
             return;
         }
 
         if ("GET".equalsIgnoreCase(request.getMethod()) && isPublicGetPath(path)) {
-            if (isPublicMetadataPath(path)) {
+            if (path.startsWith("/api/event/") || path.startsWith("/api/contest-group")
+                    || (path.startsWith("/api/contest/") && !path.equals("/api/contest/project-catalog"))) {
+                // Owner and reviewer responses can include an unpublished configuration.
+                response.setHeader("Cache-Control", "no-store");
+            } else if (isPublicMetadataPath(path)) {
                 response.setHeader("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
             }
             filterChain.doFilter(request, response);
@@ -98,24 +119,27 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String token = authHeader.substring(7);
 
+        String username;
         try {
             Claims claims = jwtUtils.parseToken(token);
-            String username = claims.get("username", String.class);
-            User user = userMapper.findByUsernameOrPhone(username);
-
-            if (user == null || user.getEnabled() == null || user.getEnabled() == 0) {
-                response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-                response.setContentType("application/json;charset=UTF-8");
-                response.getWriter().write("{\"code\":403,\"message\":\"账号已被禁用\",\"data\":null}");
-                return;
-            }
-
-            request.setAttribute(AuthUserResolver.AUTHENTICATED_USER_ATTRIBUTE, user);
-            filterChain.doFilter(request, response);
-
-        } catch (Exception e) {
+            username = claims.get("username", String.class);
+        } catch (io.jsonwebtoken.JwtException | IllegalArgumentException e) {
             writeUnauthorized(response);
+            return;
         }
+        if (username == null || username.isBlank()) {
+            writeUnauthorized(response);
+            return;
+        }
+        User user = userMapper.findByUsernameOrPhone(username);
+        if (user == null || user.getEnabled() == null || user.getEnabled() != 1) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"code\":403,\"message\":\"账号已被禁用\",\"data\":null}");
+            return;
+        }
+        request.setAttribute(AuthUserResolver.AUTHENTICATED_USER_ATTRIBUTE, user);
+        filterChain.doFilter(request, response);
     }
 
     private void writeUnauthorized(HttpServletResponse response) throws IOException {
@@ -133,7 +157,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return true;
             }
         }
-        return isPublicOrderBookPath(path);
+        return isPublicOrderBookPath(path)
+                || path.matches("^/api/event/[1-9][0-9]{0,18}/miniprogram-code$")
+                || path.matches("^/api/event/\\d+/sports-meet/public/(schedule|results|standings)$");
     }
 
     private boolean isExternalTokenPath(String path) {
@@ -149,7 +175,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublicOrderBookPath(String path) {
-        return path.matches("^/api/event/\\d+/(order-book|regulation)$");
+        return path.matches("^/api/event/\\d+/(order-book|regulation|delegation-rules)$");
     }
 
     private boolean isPublicMetadataPath(String path) {

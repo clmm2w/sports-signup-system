@@ -6,6 +6,7 @@ const ACTIVE_STATUSES = new Set(['queued', 'running'])
 const POLL_INTERVAL = 2000
 
 const badgeExportTask = ref(null)
+const submitting = ref(false)
 let pollTimer = null
 let restoreStarted = false
 let toastHandler = null
@@ -13,7 +14,7 @@ let consecutivePollErrors = 0
 const downloadedTaskIds = new Set()
 const autoDownloadTaskIds = new Set()
 
-const badgeExporting = computed(() => ACTIVE_STATUSES.has(badgeExportTask.value?.status))
+const badgeExporting = computed(() => submitting.value || ACTIVE_STATUSES.has(badgeExportTask.value?.status))
 
 const STAGE_LABELS = {
   queued: '名牌导出排队中',
@@ -41,11 +42,12 @@ function normalizeEventId(eventId) {
   return Number.isFinite(number) && number > 0 ? number : null
 }
 
-function normalizeRequest({ eventId, signupIds = [], roles = undefined }) {
+function normalizeRequest({ eventId, signupIds = [], roles, eventStaffRoleId }) {
   return {
     eventId: normalizeEventId(eventId),
     signupIds: signupIds.map(Number).filter(Number.isFinite),
-    roles
+    roles,
+    eventStaffRoleId,
   }
 }
 
@@ -139,6 +141,7 @@ export function useBadgeExport() {
   restoreLastTask()
 
   async function exportBadges(request, showToast) {
+    if (submitting.value) return
     toastHandler = showToast
     const payload = normalizeRequest(request)
     if (!payload.eventId) {
@@ -146,6 +149,7 @@ export function useBadgeExport() {
       return
     }
 
+    submitting.value = true
     try {
       const response = await badgeApi.createExport(payload)
       const task = response.data
@@ -160,6 +164,8 @@ export function useBadgeExport() {
     } catch (error) {
       console.error('提交名牌导出失败:', error)
       showToast(error.message || '提交名牌导出失败，请稍后重试', 'error')
+    } finally {
+      submitting.value = false
     }
   }
 

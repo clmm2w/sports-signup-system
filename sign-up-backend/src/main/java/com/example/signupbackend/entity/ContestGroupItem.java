@@ -19,6 +19,7 @@ public class ContestGroupItem {
     private Integer maxMale;
     private Integer minFemale;
     private Integer maxFemale;
+    private Integer maxAthletesPerUnit;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

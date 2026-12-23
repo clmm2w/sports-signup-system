@@ -24,13 +24,16 @@ class EventServiceRegulationCleanupTest {
     @Mock
     private EventRegulationStorageService storageService;
 
+    @Mock
+    private com.example.signupbackend.sportsmeet.MeetIntegrationStore meetIntegrationStore;
+
     @InjectMocks
     private EventServiceImpl eventService;
 
     @Test
     void deletingEventRemovesDatabaseRecordBeforeOssObject() {
         Event event = event(7L, "object-7");
-        when(eventMapper.findById(7L)).thenReturn(event);
+        when(eventMapper.findByIdForUpdate(7L)).thenReturn(event);
 
         eventService.deleteEvent(7L);
 
@@ -41,14 +44,25 @@ class EventServiceRegulationCleanupTest {
 
     @Test
     void batchDeleteCleansEveryStoredRegulation() {
-        when(eventMapper.findById(7L)).thenReturn(event(7L, "object-7"));
-        when(eventMapper.findById(8L)).thenReturn(event(8L, "object-8"));
+        when(eventMapper.findByIdForUpdate(7L)).thenReturn(event(7L, "object-7"));
+        when(eventMapper.findByIdForUpdate(8L)).thenReturn(event(8L, "object-8"));
 
         eventService.deleteBatch(List.of(7L, 8L));
 
         verify(eventMapper).deleteBatch(List.of(7L, 8L));
         verify(storageService).deleteQuietly("object-7");
         verify(storageService).deleteQuietly("object-8");
+    }
+
+    @Test
+    void linkedMeetCannotBeDeletedAndBatchIsNotPartiallyDeleted() {
+        var link = new com.example.signupbackend.sportsmeet.MeetIntegrationStore.Link();
+        when(meetIntegrationStore.link(8L)).thenReturn(link);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> eventService.deleteEvent(8L));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> eventService.deleteBatch(List.of(7L, 8L)));
+        org.mockito.Mockito.verify(eventMapper, org.mockito.Mockito.never()).delete(8L);
+        org.mockito.Mockito.verify(eventMapper, org.mockito.Mockito.never()).deleteBatch(org.mockito.ArgumentMatchers.any());
+        org.mockito.Mockito.verifyNoInteractions(storageService);
     }
 
     private Event event(Long id, String objectKey) {

@@ -16,6 +16,7 @@ import com.example.signupbackend.service.UserService;
 import com.example.signupbackend.service.SmsVerificationService;
 import com.example.signupbackend.utils.IdCardUtils;
 import com.example.signupbackend.utils.IdentityDocumentUtils;
+import com.example.signupbackend.utils.PasswordHashes;
 import com.example.signupbackend.utils.UnitNames;
 import org.springframework.stereotype.Service;
 
@@ -56,7 +57,7 @@ public class UserServiceImpl implements UserService {
             return result;
         }
 
-        if (password == null || !password.equals(user.getPassword())) {
+        if (!PasswordHashes.matches(password, user.getPassword())) {
             result.put("error", "INVALID_CREDENTIALS");
             return result;
         }
@@ -64,6 +65,24 @@ public class UserServiceImpl implements UserService {
         if (user.getEnabled() == null || user.getEnabled() == 0) {
             result.put("error", "ACCOUNT_DISABLED");
             return result;
+        }
+
+        if (!PasswordHashes.isEncoded(user.getPassword())) {
+            String encodedPassword = PasswordHashes.encode(password);
+            if (userMapper.upgradeLegacyPassword(user.getId(), user.getPassword(), encodedPassword) == 1) {
+                user.setPassword(encodedPassword);
+            } else {
+                // Another login may have upgraded this record, or a password reset may have won the race.
+                user = userMapper.findById(user.getId());
+                if (user == null || !PasswordHashes.matches(password, user.getPassword())) {
+                    result.put("error", "INVALID_CREDENTIALS");
+                    return result;
+                }
+                if (user.getEnabled() == null || user.getEnabled() == 0) {
+                    result.put("error", "ACCOUNT_DISABLED");
+                    return result;
+                }
+            }
         }
 
         result.put("user", user);
@@ -183,7 +202,7 @@ public class UserServiceImpl implements UserService {
         User user = new User();
         user.setUsername(normalizedPhone);
         user.setPhone(normalizedPhone);
-        user.setPassword(password);
+        user.setPassword(PasswordHashes.encode(password));
         user.setNickname(blankToDefault(nickname, normalizedName));
         user.setRealName(normalizedName);
         String identityType = IdentityDocumentUtils.inferSupportedType(normalizedIdCard);
@@ -205,10 +224,15 @@ public class UserServiceImpl implements UserService {
     @Override
     @Transactional
     public Map<String, Object> registerUnitApplicant(Map<String, String> request) {
+        return createUnitAccount(request, null);
+    }
+
+    // Only called in the WeChat binding transaction with a server-verified phone.
+    Map<String, Object> createUnitAccount(Map<String, String> request, String verifiedPhone) {
         Map<String, Object> result = new HashMap<>();
 
         String realName = blankToNull(request == null ? null : request.get("realName"));
-        String phone = blankToNull(request == null ? null : request.get("phone"));
+        String phone = verifiedPhone != null ? verifiedPhone : blankToNull(request == null ? null : request.get("phone"));
         String smsCode = blankToNull(request == null ? null : request.get("smsCode"));
         String password = request == null ? null : request.get("password");
         String unitName = UnitNames.normalize(request == null ? null : request.get("unitName"));
@@ -232,7 +256,7 @@ public class UserServiceImpl implements UserService {
             result.put("error", "PHONE_INVALID");
             return result;
         }
-        if (smsCode == null) {
+        if (verifiedPhone == null && smsCode == null) {
             result.put("error", "SMS_CODE_REQUIRED");
             return result;
         }
@@ -261,18 +285,20 @@ public class UserServiceImpl implements UserService {
             return result;
         }
 
-        Long verificationId = smsVerificationService.verifyCode(
-                phone, SmsVerificationService.PURPOSE_REGISTER, smsCode);
-        if (verificationId == null) {
-            result.put("error", "SMS_CODE_INVALID");
-            return result;
+        if (verifiedPhone == null) {
+            Long verificationId = smsVerificationService.verifyCode(
+                    phone, SmsVerificationService.PURPOSE_REGISTER, smsCode);
+            if (verificationId == null) {
+                result.put("error", "SMS_CODE_INVALID");
+                return result;
+            }
+            smsVerificationService.consumeCode(verificationId);
         }
-        smsVerificationService.consumeCode(verificationId);
 
         User user = new User();
         user.setUsername(phone);
         user.setPhone(phone);
-        user.setPassword(password);
+        user.setPassword(PasswordHashes.encode(password));
         user.setNickname(realName);
         user.setRealName(realName);
         user.setRole("user");
@@ -325,7 +351,7 @@ public class UserServiceImpl implements UserService {
         }
 
         smsVerificationService.consumeCode(verificationId);
-        userMapper.updatePassword(user.getId(), newPassword);
+        userMapper.updatePassword(user.getId(), PasswordHashes.encode(newPassword));
     }
 
     private Unit createUnitForApplicant(UnitCreateRequest unitRequest) {
@@ -428,6 +454,7 @@ public class UserServiceImpl implements UserService {
         user.setUserType(null);
         user.setUnitId(null);
         prepareUserForSave(user, false);
+        user.setPassword(PasswordHashes.encode(user.getPassword()));
         userMapper.insert(user);
     }
 
@@ -448,7 +475,8 @@ public class UserServiceImpl implements UserService {
             throw new IllegalArgumentException("证件资料请由本人在个人信息中更正");
         }
         user.setUsername(existing.getUsername());
-        user.setPassword(existing.getPassword());
+        // Profile edits must not restore a stale credential after a concurrent reset or login upgrade.
+        user.setPassword(null);
         user.setIdentityType(existing.getIdentityType());
         user.setIssuingCountry(existing.getIssuingCountry());
         user.setIdCard(existing.getIdCard());
@@ -646,13 +674,13 @@ public class UserServiceImpl implements UserService {
         if (user == null) {
             throw new IllegalArgumentException("用户不存在");
         }
-        if (oldPassword == null || !oldPassword.equals(user.getPassword())) {
+        if (!PasswordHashes.matches(oldPassword, user.getPassword())) {
             throw new IllegalArgumentException("旧密码不正确");
         }
         if (newPassword == null || newPassword.length() < 6) {
             throw new IllegalArgumentException("新密码至少 6 位");
         }
-        userMapper.updatePassword(user.getId(), newPassword);
+        userMapper.updatePassword(user.getId(), PasswordHashes.encode(newPassword));
     }
 
     @Override
@@ -660,7 +688,7 @@ public class UserServiceImpl implements UserService {
         if (newPassword == null || newPassword.length() < 6) {
             throw new IllegalArgumentException("密码长度不能少于6位");
         }
-        userMapper.updatePassword(id, newPassword);
+        userMapper.updatePassword(id, PasswordHashes.encode(newPassword));
     }
 
     @Override

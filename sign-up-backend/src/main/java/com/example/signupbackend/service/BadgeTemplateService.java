@@ -78,9 +78,21 @@ public class BadgeTemplateService {
         String normalizedRole = BadgeLayoutSpec.requireRole(role);
         BadgeTemplateVersion version = templateMapper.findCurrent(eventId, normalizedRole);
         if (version == null) {
-            throw new IllegalArgumentException("请先上传" + BadgeLayoutSpec.roleLabel(normalizedRole) + "名牌模板");
+            throw new IllegalArgumentException("请先配置" + BadgeLayoutSpec.roleLabel(normalizedRole) + "名牌模板");
         }
         return version;
+    }
+
+    @Transactional
+    public void applyDefaults(Long eventId, User currentUser) {
+        Event event = requireManageableEvent(eventId, currentUser);
+        Map<String, BadgeTemplateVersion> current = findCurrentMap(eventId);
+        List<String> roles = BadgeLayoutSpec.supportsEventStaff(event.getRegistrationMode())
+                ? BadgeLayoutSpec.ROLE_ORDER : BadgeLayoutSpec.SIGNUP_ROLES;
+        for (String role : roles) {
+            if (current.containsKey(role)) continue;
+            saveVersion(eventId, role, BadgeTemplateStorageService.defaultTemplate(role), currentUser.getId());
+        }
     }
 
     public BufferedImage read(BadgeTemplateRef ref) {
@@ -94,6 +106,7 @@ public class BadgeTemplateService {
     public BadgeTemplateVersion upload(Long eventId, String role, MultipartFile file, User currentUser) {
         Event event = requireManageableEvent(eventId, currentUser);
         String normalizedRole = BadgeLayoutSpec.requireRole(role);
+        BadgeLayoutSpec.requireRoleAvailable(normalizedRole, event.getRegistrationMode());
         BadgeTemplateStorageService.StoredTemplate stored = storageService.upload(event.getId(), normalizedRole, file);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -145,7 +158,9 @@ public class BadgeTemplateService {
         try {
             taskTemplateMapper.deleteOldReferences();
             for (BadgeTemplateVersion version : templateMapper.findUnusedVersions(100)) {
-                storageService.deleteQuietly(version.getObjectKey());
+                if (!BadgeTemplateStorageService.isDefault(version.getObjectKey())) {
+                    storageService.deleteQuietly(version.getObjectKey());
+                }
                 templateMapper.deleteTaskReferences(version.getId());
                 templateMapper.deleteVersion(version.getId());
             }

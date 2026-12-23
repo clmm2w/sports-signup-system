@@ -10,6 +10,7 @@ public class BadgeTemplateStatusVO {
     private String roleLabel;
     private Integer participantCount;
     private Boolean configured;
+    private boolean defaultTemplate;
     private Long versionId;
     private Integer version;
     private String fileName;

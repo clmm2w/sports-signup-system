@@ -286,18 +286,15 @@ async function deleteGroup(id, name) {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">基础信息管理</p>
-    <h1>组别管理</h1>
-
     <section class="query-block group-query">
       <div class="group-query-grid">
         <label>
           <span>赛事名称</span>
-          <input v-model="groupFilter.eventName" type="text" placeholder="请输入赛事名称" />
+          <input v-model="groupFilter.eventName" type="text" />
         </label>
         <label>
           <span>组别名称</span>
-          <input v-model="groupFilter.groupName" type="text" placeholder="请输入组别名称" />
+          <input v-model="groupFilter.groupName" type="text" />
         </label>
         <div class="query-actions vertical">
           <button class="btn btn-primary" type="button" @click="queryGroups">查询</button>
@@ -363,7 +360,7 @@ async function deleteGroup(id, name) {
     <div class="modal-mask" v-if="showGroupModal" @click.self="closeGroupModal">
       <section class="group-op-modal">
         <header class="group-op-head">
-          <h3>组别管理_操作页</h3>
+          <h3>{{ groupModalMode === 'add' ? '添加组别' : '编辑组别' }}</h3>
           <button type="button" class="modal-close" @click="closeGroupModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -386,7 +383,7 @@ async function deleteGroup(id, name) {
 
           <label>
             <span><i>*</i>组别名称</span>
-            <input v-model="groupForm.groupName" type="text" placeholder="请输入" />
+            <input v-model="groupForm.groupName" type="text" />
           </label>
 
           <label>
@@ -427,8 +424,6 @@ async function deleteGroup(id, name) {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .group-query .group-query-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .group-query .group-query-grid label { display: grid; gap: 0.35rem; }

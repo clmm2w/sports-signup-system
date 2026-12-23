@@ -41,6 +41,28 @@ class BadgeTemplateServiceTest {
     }
 
     @Test
+    void defaultsPreserveUploadsAndRespectEventRoles() {
+        Event event = event();
+        event.setRegistrationMode("SPORTS_MEET");
+        when(eventService.findById(11L)).thenReturn(event);
+        BadgeTemplateVersion custom = new BadgeTemplateVersion();
+        custom.setRole("coach");
+        when(templateMapper.findCurrentByEvent(11L)).thenReturn(java.util.List.of(custom));
+
+        service.applyDefaults(11L, user(8L, "organizer"));
+
+        var versions = org.mockito.ArgumentCaptor.forClass(BadgeTemplateVersion.class);
+        verify(templateMapper, org.mockito.Mockito.times(3)).insertVersion(versions.capture());
+        assertEquals(java.util.List.of("athlete", "leader", "staff"),
+                versions.getAllValues().stream().map(BadgeTemplateVersion::getRole).toList());
+        for (BadgeTemplateVersion version : versions.getAllValues()) {
+            assertEquals(64, version.getContentSha256().length());
+            org.junit.jupiter.api.Assertions.assertTrue(BadgeTemplateStorageService.isDefault(version.getObjectKey()));
+        }
+        org.mockito.Mockito.verifyNoInteractions(storageService);
+    }
+
+    @Test
     void assignedOrganizerCanReplaceTemplate() {
         Event event = event();
         when(eventService.findById(11L)).thenReturn(event);
@@ -67,6 +89,7 @@ class BadgeTemplateServiceTest {
     void unrelatedOrganizerCannotManageTemplates() {
         when(eventService.findById(11L)).thenReturn(event());
 
+        assertThrows(SecurityException.class, () -> service.applyDefaults(11L, user(99L, "organizer")));
         assertThrows(
                 SecurityException.class,
                 () -> service.upload(11L, "athlete", file, user(99L, "organizer"))

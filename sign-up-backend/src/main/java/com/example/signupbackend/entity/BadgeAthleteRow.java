@@ -14,4 +14,8 @@ public class BadgeAthleteRow {
     private String photoUrl;
     private String item;
     private String groupName;
+    private String groupGender;
+    private String signupType;
+    private String contestName;
+    private Integer projectCode;
 }

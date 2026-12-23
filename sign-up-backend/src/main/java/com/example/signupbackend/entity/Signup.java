@@ -11,6 +11,8 @@ public class Signup {
     private Long unitId;
     private Long userId;
     private String status;
+    private Long revision;
+    private Boolean revisionRequired;
     private String rejectReason;
     private Long auditedBy;
     private LocalDateTime auditedAt;

@@ -5,6 +5,7 @@ import { ArrowLeft, Badge, Building2, Check, Phone, UserRound } from '@lucide/vu
 import RegionPicker from '../../components/RegionPicker.vue'
 import { useAuth } from '../../composables/useAuth'
 import { getRegistrationHomePath } from '../../utils/authNavigation'
+import { saveStoredUser, sanitizeUser } from '../../utils/authUserStorage'
 import { useToast } from '../../composables/useToast'
 import { userApi, unitApi, unitBindingApi, unitCreateRequestApi, fileApi } from '../../utils/api'
 import { getIdCardBirthdate, getIdCardError, getIdCardGender } from '../../utils/idCard'
@@ -82,8 +83,8 @@ onMounted(() => {
 })
 
 function saveCurrentUser(nextUser) {
-  currentUser.value = nextUser
-  localStorage.setItem('boyue_auth_user', JSON.stringify(nextUser))
+  currentUser.value = sanitizeUser(nextUser)
+  saveStoredUser(localStorage, currentUser.value)
 }
 
 async function loadUnitState() {
@@ -152,9 +153,9 @@ function getCreateRequestStatusText(status) {
 
 function getCreateRequestStatusHint(request) {
   if (!request) return ''
-  if (request.status === 'approved') return '单位已自动通过审核，请点“刷新状态”读取单位信息。'
+  if (request.status === 'approved') return ''
   if (request.status === 'rejected') return request.rejectReason ? `原因：${request.rejectReason}` : '管理员未通过，可以修改资料后重新提交。'
-  return '申请已提交，系统会自动创建并绑定单位。'
+  return ''
 }
 
 function formatDateTime(value) {
@@ -341,9 +342,12 @@ async function saveUnit() {
     }
 
     if (isEditingUnit.value) {
-      const loginResponse = await userApi.login({ username: user.value.username, password: user.value.password })
-      const { user: refreshedUser, unit } = loginResponse.data
-      saveCurrentUser({ ...refreshedUser, unit })
+      const refreshed = await refreshCurrentUser()
+      if (!refreshed.ok) {
+        showUnitModal.value = false
+        showToast('单位信息已保存，当前资料刷新失败，请稍后刷新页面', 'warning')
+        return
+      }
     } else if (!currentUser.value?.unitId) {
       await loadUnitState()
     }
@@ -449,19 +453,19 @@ async function savePassword() {
 
     <section class="container" v-if="isAuthenticated && user">
       <header class="header-card glass">
-        <h1>个人信息管理</h1>
+        <h1>个人信息</h1>
       </header>
 
       <section class="user-card glass">
-        <div class="avatar-panel">
-          <button class="avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
-            <img v-if="user.avatarUrl" :src="getThumbnailUrl(user.avatarUrl, { width: 320, height: 320 })" alt="用户头像" decoding="async" />
-            <span v-else>头像</span>
-          </button>
-          <button class="avatar-action" type="button" @click="openAvatarUpload">
+        <button class="avatar-panel" type="button" @click="openAvatarUpload">
+          <span class="avatar" aria-hidden="true">
+            <img v-if="user.avatarUrl" :src="getThumbnailUrl(user.avatarUrl, { width: 320, height: 320 })" alt="" decoding="async" />
+            <UserRound v-else :size="32" />
+          </span>
+          <span class="avatar-action">
             {{ user.avatarUrl ? '更换头像' : '上传头像' }}
-          </button>
-        </div>
+          </span>
+        </button>
         <input
           ref="avatarInput"
           class="hidden-file-input"
@@ -486,7 +490,7 @@ async function savePassword() {
           <label>
             <span>证件号</span>
             <input v-model="profileForm.idCard" type="text" @input="handleProfileIdCardInput" />
-            <small v-if="isAthleteAccount && activeUnitBindings.length > 0" class="form-hint">更正证件号会自动解除当前单位关联，历史报名不会变更。</small>
+            <small v-if="isAthleteAccount && activeUnitBindings.length > 0 && profileForm.idCard.trim() !== (user?.idCard || '').trim()" class="form-hint">更改证件号将解除单位关联，历史报名不变。</small>
           </label>
           <label>
             <span>性别</span>
@@ -495,12 +499,10 @@ async function savePassword() {
               <option value="男">男</option>
               <option value="女">女</option>
             </select>
-            <small v-if="profileIdentityAutoDetected" class="form-hint">根据身份证自动识别</small>
           </label>
           <label>
             <span>出生日期</span>
             <input v-model="profileForm.birthdate" type="date" :disabled="profileIdentityAutoDetected" />
-            <small v-if="profileIdentityAutoDetected" class="form-hint">根据身份证自动识别</small>
           </label>
           <label>
             <span>手机号</span>
@@ -522,9 +524,6 @@ async function savePassword() {
       <section class="unit-area glass">
         <div class="unit-title-row">
           <h2>{{ isAthleteAccount ? '我的关联单位' : '单位管理' }}</h2>
-          <p v-if="isAthleteAccount && activeUnitBindings.length" class="unit-title-hint">
-            可同时关联多个单位；当前代表单位用于运动员端操作。
-          </p>
         </div>
 
         <div v-if="isAthleteAccount" class="binding-list">
@@ -558,7 +557,7 @@ async function savePassword() {
           <article class="unit-empty" v-if="activeUnitBindings.length === 0">
             <div class="unit-empty-main">
               <p class="empty-title">当前尚未关联单位</p>
-              <p class="empty-note">请联系单位管理员导入档案，或向单位提交加入申请。</p>
+              <p class="empty-note">请联系单位管理员或提交加入申请。</p>
             </div>
             <button class="btn btn-muted" type="button" :disabled="unitStateLoading" @click="loadUnitState">
               {{ unitStateLoading ? '刷新中' : '刷新状态' }}
@@ -585,10 +584,10 @@ async function savePassword() {
                   </span>
                   <strong>{{ latestUnitCreateRequest.name }}</strong>
                 </div>
-                <p>{{ getCreateRequestStatusHint(latestUnitCreateRequest) }}</p>
+                <p v-if="getCreateRequestStatusHint(latestUnitCreateRequest)">{{ getCreateRequestStatusHint(latestUnitCreateRequest) }}</p>
                 <p class="request-time">提交时间：{{ formatDateTime(latestUnitCreateRequest.createdAt) }}</p>
               </div>
-              <p v-else class="empty-note">还没有提交过单位申请。</p>
+              <p v-else class="empty-note">暂无单位申请</p>
             </div>
             <div class="unit-empty-actions">
               <button class="btn btn-muted" type="button" :disabled="unitStateLoading" @click="loadUnitState">
@@ -657,7 +656,6 @@ async function savePassword() {
           <input v-model="unitForm.name" type="text" />
         </label>
 
-        <p class="modal-note">注：单位类型选择为个人时，单位名称请设置为“张三（个人）”</p>
 
         <label>
           <span>联系人</span>
@@ -688,10 +686,9 @@ async function savePassword() {
           <span>详细地址</span>
           <input v-model="unitForm.address" type="text" />
         </label>
-        <p class="modal-note">注：请设置正确的地址，该地址可作为证书邮寄地址</p>
 
         <div class="modal-actions">
-          <button class="btn btn-primary" type="button" @click="saveUnit">提交数据</button>
+          <button class="btn btn-primary" type="button" @click="saveUnit">{{ isEditingUnit ? '保存' : '提交申请' }}</button>
           <button class="btn btn-muted" type="button" @click="showUnitModal = false">取消</button>
         </div>
       </section>
@@ -713,11 +710,11 @@ async function savePassword() {
 .header-card { padding: 1rem 1.2rem; }
 .header-card h1 { font-size: 1.4rem; font-weight: 700; }
 .user-card { padding: 1.25rem; display: grid; grid-template-columns: 108px 1fr auto; gap: 1.2rem; align-items: center; }
-.avatar-panel { display: grid; justify-items: center; gap: 0.45rem; }
+.avatar-panel { justify-self: center; display: grid; justify-items: center; gap: 0.45rem; padding: 0; border: 0; background: transparent; cursor: pointer; }
 .avatar { width: 84px; height: 84px; border-radius: 14px; border: 1px solid rgba(33, 102, 243, 0.24); background: linear-gradient(145deg, #fff2e8, #fff8f3); color: #c2410c; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
-.avatar-action { border: 1px solid rgba(33, 102, 243, 0.28); background: #fff7ed; color: #c2410c; border-radius: 999px; height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; cursor: pointer; }
-.avatar-action:hover { background: #ffedd5; }
+.avatar-action { display: grid; place-items: center; border: 1px solid rgba(33, 102, 243, 0.28); background: #fff7ed; color: #c2410c; border-radius: 999px; min-height: 28px; padding: 0 0.75rem; font-size: 0.82rem; font-weight: 620; }
+.avatar-panel:hover .avatar-action { background: #ffedd5; }
 .hidden-file-input { display: none; }
 .user-meta p { font-size: 1.06rem; font-weight: 620; color: #1f2937; }
 .user-meta p + p { margin-top: 0.4rem; }

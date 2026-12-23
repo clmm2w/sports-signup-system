@@ -77,7 +77,7 @@ public interface UserMapper {
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(User user);
 
-    @Update("UPDATE user SET username = #{username}, password = #{password}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
+    @Update("UPDATE user SET username = #{username}, nickname = #{nickname}, real_name = #{realName}, phone = #{phone}, " +
             "identity_type = #{identityType}, issuing_country = #{issuingCountry}, id_card = #{idCard}, gender = #{gender}, birthdate = #{birthdate}, avatar_url = COALESCE(#{avatarUrl}, avatar_url), role = #{role}, user_type = #{userType}, unit_id = #{unitId}, updated_at = NOW() WHERE id = #{id}")
     void update(User user);
 
@@ -90,6 +90,13 @@ public interface UserMapper {
 
     @Update("UPDATE user SET password = #{password}, updated_at = NOW() WHERE id = #{id}")
     void updatePassword(@Param("id") Long id, @Param("password") String password);
+
+    // The binary comparison preserves exact legacy credentials under a case-insensitive database collation.
+    // Compare-and-set prevents a successful login from overwriting a concurrent password reset.
+    @Update("UPDATE user SET password = #{password}, updated_at = NOW() WHERE id = #{id} " +
+            "AND CAST(password AS BINARY) = CAST(#{expectedPassword} AS BINARY)")
+    int upgradeLegacyPassword(@Param("id") Long id, @Param("expectedPassword") String expectedPassword,
+                              @Param("password") String password);
 
     @Update("UPDATE user SET role = #{role}, updated_at = NOW() WHERE id = #{id}")
     void updateRole(@Param("id") Long id, @Param("role") String role);

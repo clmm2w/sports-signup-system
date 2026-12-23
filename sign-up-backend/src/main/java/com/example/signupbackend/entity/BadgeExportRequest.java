@@ -9,4 +9,5 @@ public class BadgeExportRequest {
     private Long eventId;
     private List<Long> signupIds;
     private List<String> roles;
+    private Long eventStaffRoleId;
 }

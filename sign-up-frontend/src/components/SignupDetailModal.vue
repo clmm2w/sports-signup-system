@@ -84,10 +84,7 @@ function statusTone(status) {
   <div v-if="visible" class="signup-detail-mask" @click.self="closeModal">
     <section class="signup-detail-modal">
       <header class="signup-detail-head">
-        <div>
-          <p class="detail-kicker">报名详情</p>
-          <h3>{{ signup?.unitName || signup?.eventName || '报名详情' }}</h3>
-        </div>
+        <h3>报名详情</h3>
         <button type="button" class="modal-close" aria-label="关闭报名详情" @click="closeModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
       </header>
 
@@ -228,13 +225,6 @@ function statusTone(status) {
   gap: 1rem;
   padding: 1rem 1.25rem;
   border-bottom: 1px solid #e5e7eb;
-}
-
-.detail-kicker {
-  margin: 0 0 0.18rem;
-  color: #64748b;
-  font-size: 0.78rem;
-  font-weight: 700;
 }
 
 .signup-detail-head h3 {

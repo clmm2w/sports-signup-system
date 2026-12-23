@@ -9,7 +9,7 @@ import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.service.OrderBookService;
 import com.example.signupbackend.service.SignupService;
 import com.example.signupbackend.utils.IdCardUtils;
-import com.example.signupbackend.service.impl.TaekwondoOrderBookRules.ProjectKind;
+import com.example.signupbackend.service.impl.SpecializedOrderBookRules.ProjectKind;
 import com.lowagie.text.Document;
 import com.lowagie.text.DocumentException;
 import com.lowagie.text.Element;
@@ -114,8 +114,14 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
 
         String normalizedFormat = normalizeFormat(format);
-        boolean taekwondo = isTaekwondoEvent(event.getId());
-        OrderBookData data = buildOrderBookData(event, taekwondo);
+        List<ConfiguredProject> configuredProjects = contestMapper.findByEventId(eventId).stream()
+                .filter(Objects::nonNull)
+                .map(contest -> new ConfiguredProject(contest, SpecializedOrderBookRules.resolveProjectKind(
+                        contest.getProjectCode(), contest.getName(), ""
+                )))
+                .toList();
+        boolean specialized = usesSpecializedLayout(configuredProjects);
+        OrderBookData data = buildOrderBookData(event, specialized, configuredProjects);
         if (data.teams.isEmpty()) {
             throw new IllegalArgumentException("该赛事暂无审核通过的报名信息");
         }
@@ -123,7 +129,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         OrderBookCacheKey cacheKey = new OrderBookCacheKey(
                 eventId,
                 normalizedFormat,
-                fingerprint(data)
+                fingerprint(data, specialized)
         );
         ExportFile cached = findCached(cacheKey);
         if (cached != null) {
@@ -137,7 +143,7 @@ public class OrderBookServiceImpl implements OrderBookService {
                 if (cached != null) {
                     return cached;
                 }
-                ExportFile generated = generateExportFile(event, normalizedFormat, taekwondo, data);
+                ExportFile generated = generateExportFile(event, normalizedFormat, specialized, data);
                 cache(cacheKey, generated);
                 return generated;
             }
@@ -149,12 +155,12 @@ public class OrderBookServiceImpl implements OrderBookService {
     private ExportFile generateExportFile(
             Event event,
             String normalizedFormat,
-            boolean taekwondo,
+            boolean specialized,
             OrderBookData data
     ) {
         byte[] content = FORMAT_PDF.equals(normalizedFormat)
-                ? (taekwondo ? generateTaekwondoPdf(data) : generatePdf(data))
-                : (taekwondo ? generateTaekwondoDocx(data) : generateDocx(data));
+                ? (specialized ? generateSpecializedPdf(data) : generatePdf(data))
+                : (specialized ? generateSpecializedDocx(data) : generateDocx(data));
         String extension = FORMAT_PDF.equals(normalizedFormat) ? ".pdf" : ".docx";
         String contentType = FORMAT_PDF.equals(normalizedFormat)
                 ? "application/pdf"
@@ -198,10 +204,11 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private String fingerprint(OrderBookData data) {
+    private String fingerprint(OrderBookData data, boolean specialized) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             updateDigest(digest,
+                    specialized,
                     data.event.getId(),
                     data.event.getName(),
                     data.event.getDate(),
@@ -223,7 +230,7 @@ public class OrderBookServiceImpl implements OrderBookService {
                             athlete.idCard,
                             athlete.phone);
                     athlete.projects.forEach(value -> updateDigest(digest, value));
-                    athlete.taekwondoItems.forEach((kind, values) -> {
+                    athlete.specializedItems.forEach((kind, values) -> {
                         updateDigest(digest, kind);
                         values.forEach(value -> updateDigest(digest, value));
                     });
@@ -260,25 +267,23 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private OrderBookData buildOrderBookData(Event event, boolean taekwondoOnly) {
+    private OrderBookData buildOrderBookData(Event event, boolean specialized, List<ConfiguredProject> configuredProjects) {
         List<SignupFullInfoVO> approvedSignups = signupService.getFullInfosByEventId(event.getId()).stream()
                 .filter(signup -> "approved".equals(signup.getStatus()))
                 .collect(Collectors.toList());
 
         OrderBookData data = new OrderBookData(event);
-        if (taekwondoOnly) {
-            contestMapper.findByEventId(event.getId()).stream()
-                    .map(contest -> TaekwondoOrderBookRules.resolveProjectKind(
-                            contest.getProjectCode(), contest.getName(), ""
-                    ))
+        if (specialized) {
+            configuredProjects.stream()
+                    .map(ConfiguredProject::kind)
                     .filter(Objects::nonNull)
                     .forEach(data.configuredProjectKinds::add);
         }
         for (SignupFullInfoVO signup : approvedSignups) {
             List<SignupFullInfoVO.AthleteInfoVO> eligibleAthletes = safeList(signup.getAthletes()).stream()
-                    .filter(athlete -> !taekwondoOnly || isTaekwondoProject(
+                    .filter(athlete -> !specialized || SpecializedOrderBookRules.resolveProjectKind(
                             athlete.getProjectCode(), athlete.getContestName(), athlete.getSignupType()
-                    ))
+                    ) != null)
                     .collect(Collectors.toList());
             if (eligibleAthletes.isEmpty()) {
                 continue;
@@ -312,10 +317,10 @@ public class OrderBookServiceImpl implements OrderBookService {
                 String signupType = normalizeSignupType(athlete.getSignupType());
                 List<MemberLine> members = normalizeMembers(athlete);
                 String projectText = buildProjectText(signupType, athlete);
-                ProjectKind projectKind = TaekwondoOrderBookRules.resolveProjectKind(
+                ProjectKind projectKind = SpecializedOrderBookRules.resolveProjectKind(
                         athlete.getProjectCode(), athlete.getContestName(), signupType
                 );
-                if (taekwondoOnly && projectKind == null) {
+                if (specialized && projectKind == null) {
                     continue;
                 }
                 if (projectKind != null) {
@@ -327,7 +332,7 @@ public class OrderBookServiceImpl implements OrderBookService {
                             new AthleteLine(member.athleteId, member.name, member.gender, member.birthdate, member.idCard, member.phone));
                     athleteLine.projects.add(projectText);
                     if (projectKind != null) {
-                        athleteLine.addTaekwondoProject(
+                        athleteLine.addSpecializedProject(
                                 projectKind,
                                 signupType,
                                 defaultText(athlete.getGroupName(), ""),
@@ -375,35 +380,35 @@ public class OrderBookServiceImpl implements OrderBookService {
                     .comparing((GroupEntry entry) -> entry.projectKind() == null
                             ? Integer.MAX_VALUE
                             : entry.projectKind().code())
-                    .thenComparing(GroupEntry::groupName, TaekwondoOrderBookRules::naturalCompare)
-                    .thenComparing(GroupEntry::level, TaekwondoOrderBookRules::naturalCompare)
-                    .thenComparing(GroupEntry::displayName, TaekwondoOrderBookRules::naturalCompare));
+                    .thenComparing(GroupEntry::groupName, SpecializedOrderBookRules::naturalCompare)
+                    .thenComparing(GroupEntry::level, SpecializedOrderBookRules::naturalCompare)
+                    .thenComparing(GroupEntry::displayName, SpecializedOrderBookRules::naturalCompare));
             return sorted;
         });
     }
 
-    private byte[] generateTaekwondoDocx(OrderBookData data) {
+    private byte[] generateSpecializedDocx(OrderBookData data) {
         try (XWPFDocument document = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            configureTaekwondoDocxPage(document);
-            addTaekwondoDocxHeaderFooter(document, data);
-            List<TaekwondoRosterColumn> rosterColumns = buildTaekwondoRosterColumns(data);
-            addTaekwondoDocxRepresentativeList(document, data, rosterColumns);
-            addTaekwondoDocxGroupSections(document, buildTaekwondoSections(data));
-            addTaekwondoDocxHeading(document, "各代表队人员统计表");
-            addTaekwondoDocxTeamStats(document, data.teams.values());
+            configureSpecializedDocxPage(document);
+            addSpecializedDocxHeaderFooter(document, data);
+            List<SpecializedRosterColumn> rosterColumns = buildSpecializedRosterColumns(data);
+            addSpecializedDocxRepresentativeList(document, data, rosterColumns);
+            addSpecializedDocxGroupSections(document, buildSpecializedSections(data));
+            addSpecializedDocxHeading(document, "各代表队人员统计表");
+            addSpecializedDocxTeamStats(document, data.teams.values());
             document.write(out);
             return out.toByteArray();
         } catch (IOException e) {
-            throw new IllegalStateException("生成跆拳道Word秩序册失败", e);
+            throw new IllegalStateException("生成Word秩序册失败", e);
         }
     }
 
-    private void addTaekwondoDocxRepresentativeList(
+    private void addSpecializedDocxRepresentativeList(
             XWPFDocument document,
             OrderBookData data,
-            List<TaekwondoRosterColumn> columns
+            List<SpecializedRosterColumn> columns
     ) {
-        addTaekwondoDocxHeading(document, "各代表队名单");
+        addSpecializedDocxHeading(document, "各代表队名单");
         int teamIndex = 1;
         for (TeamData team : data.teams.values()) {
             XWPFTable table = document.createTable(1, columns.size());
@@ -414,31 +419,31 @@ public class OrderBookServiceImpl implements OrderBookService {
             ensureDocxCells(titleRow, columns.size());
             mergeDocxRowCells(titleRow, 0, columns.size() - 1);
             String title = "（" + teamIndex++ + "）" + team.unitName + "（" + team.totalCount() + "人）";
-            setTaekwondoDocxCellText(titleRow.getCell(0), title, true, 8, false);
+            setSpecializedDocxCellText(titleRow.getCell(0), title, true, 8, false);
             titleRow.setRepeatHeader(true);
             setDocxRowCantSplit(titleRow);
 
             XWPFTableRow headerRow = table.createRow();
             ensureDocxCells(headerRow, columns.size());
             for (int i = 0; i < columns.size(); i++) {
-                setTaekwondoDocxCellText(headerRow.getCell(i), columns.get(i).header(), true, 7, true);
+                setSpecializedDocxCellText(headerRow.getCell(i), columns.get(i).header(), true, 7, true);
             }
             headerRow.setRepeatHeader(true);
             setDocxRowCantSplit(headerRow);
 
-            for (String[] values : buildTaekwondoRosterRows(team, columns)) {
-                addTaekwondoDocxRow(table, values, false, 6);
+            for (String[] values : buildSpecializedRosterRows(team, columns)) {
+                addSpecializedDocxRow(table, values, false, 6);
             }
-            addTaekwondoDocxSpacer(document, 2);
+            addSpecializedDocxSpacer(document, 2);
         }
     }
 
-    private void addTaekwondoDocxGroupSections(
+    private void addSpecializedDocxGroupSections(
             XWPFDocument document,
-            List<TaekwondoSectionData> sections
+            List<SpecializedSectionData> sections
     ) {
-        for (TaekwondoSectionData section : sections) {
-            addTaekwondoDocxHeading(document, section.title());
+        for (SpecializedSectionData section : sections) {
+            addSpecializedDocxHeading(document, section.title());
             XWPFTable table = document.createTable(1, 8);
             table.setWidthType(TableWidthType.PCT);
             table.setWidth("100%");
@@ -446,15 +451,15 @@ public class OrderBookServiceImpl implements OrderBookService {
             String countHeader = section.blocks().get(0).kind().teamCount() ? "队数" : "人数";
             String[] headers = {"级别", countHeader, "姓名", "单位", "姓名", "单位", "姓名", "单位"};
             for (int i = 0; i < headers.length; i++) {
-                setTaekwondoDocxCellText(headerRow.getCell(i), headers[i], true, 9, true);
+                setSpecializedDocxCellText(headerRow.getCell(i), headers[i], true, 9, true);
             }
             headerRow.setRepeatHeader(true);
             setDocxRowCantSplit(headerRow);
 
-            for (TaekwondoGroupBlock block : section.blocks()) {
-                List<TaekwondoDisplayRow> displayRows = buildTaekwondoDisplayRows(block.entries());
+            for (SpecializedGroupBlock block : section.blocks()) {
+                List<SpecializedDisplayRow> displayRows = buildSpecializedDisplayRows(block.entries());
                 for (int rowIndex = 0; rowIndex < displayRows.size(); rowIndex++) {
-                    TaekwondoDisplayRow displayRow = displayRows.get(rowIndex);
+                    SpecializedDisplayRow displayRow = displayRows.get(rowIndex);
                     String[] values = new String[8];
                     values[0] = rowIndex == 0 ? block.label() : "";
                     values[1] = rowIndex == 0
@@ -462,24 +467,24 @@ public class OrderBookServiceImpl implements OrderBookService {
                             : "";
                     for (int i = 0; i < displayRow.entries().size(); i++) {
                         GroupEntry entry = displayRow.entries().get(i);
-                        values[2 + i * 2] = entry.taekwondoParticipantDisplay();
+                        values[2 + i * 2] = entry.specializedParticipantDisplay();
                         values[3 + i * 2] = entry.unitName();
                     }
-                    addTaekwondoDocxRow(table, values, false, 8);
+                    addSpecializedDocxRow(table, values, false, 8);
                 }
             }
-            addTaekwondoDocxSpacer(document, 3);
+            addSpecializedDocxSpacer(document, 3);
         }
     }
 
-    private void addTaekwondoDocxTeamStats(XWPFDocument document, Collection<TeamData> teams) {
+    private void addSpecializedDocxTeamStats(XWPFDocument document, Collection<TeamData> teams) {
         XWPFTable table = document.createTable(1, 7);
         table.setWidthType(TableWidthType.PCT);
         table.setWidth("100%");
         String[] headers = {"序", "单位", "领队", "教练", "工作人员", "队员", "总计"};
         XWPFTableRow headerRow = table.getRow(0);
         for (int i = 0; i < headers.length; i++) {
-            setTaekwondoDocxCellText(headerRow.getCell(i), headers[i], true, 9, true);
+            setSpecializedDocxCellText(headerRow.getCell(i), headers[i], true, 9, true);
         }
         headerRow.setRepeatHeader(true);
         setDocxRowCantSplit(headerRow);
@@ -493,7 +498,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             coachTotal += team.coaches.size();
             staffTotal += team.staff.size();
             athleteTotal += team.athletes.size();
-            addTaekwondoDocxRow(table, new String[]{
+            addSpecializedDocxRow(table, new String[]{
                     String.valueOf(index++),
                     team.unitName,
                     blankZero(team.leaders.size()),
@@ -503,38 +508,38 @@ public class OrderBookServiceImpl implements OrderBookService {
                     String.valueOf(team.totalCount())
             }, false, 8);
         }
-        addTaekwondoDocxRow(table, new String[]{
+        addSpecializedDocxRow(table, new String[]{
                 "总计", "", blankZero(leaderTotal), blankZero(coachTotal), blankZero(staffTotal),
                 blankZero(athleteTotal), String.valueOf(leaderTotal + coachTotal + staffTotal + athleteTotal)
         }, true, 8);
     }
 
-    private byte[] generateTaekwondoPdf(OrderBookData data) {
+    private byte[] generateSpecializedPdf(OrderBookData data) {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             Document document = new Document(PageSize.A4, 36, 36, 82, 48);
             PdfWriter writer = PdfWriter.getInstance(document, out);
-            writer.setPageEvent(new TaekwondoPdfPageEvent(data, resolveChineseBaseFont()));
+            writer.setPageEvent(new SpecializedPdfPageEvent(data, resolveChineseBaseFont()));
             document.open();
-            List<TaekwondoRosterColumn> rosterColumns = buildTaekwondoRosterColumns(data);
-            addTaekwondoPdfRepresentativeList(document, data, rosterColumns);
-            addTaekwondoPdfGroupSections(document, writer, buildTaekwondoSections(data));
-            ensureTaekwondoPdfSectionSpace(document, writer);
-            addTaekwondoPdfTitle(document, "各代表队人员统计表");
-            addTaekwondoPdfTeamStats(document, data.teams.values());
+            List<SpecializedRosterColumn> rosterColumns = buildSpecializedRosterColumns(data);
+            addSpecializedPdfRepresentativeList(document, data, rosterColumns);
+            addSpecializedPdfGroupSections(document, writer, buildSpecializedSections(data));
+            ensureSpecializedPdfSectionSpace(document, writer);
+            addSpecializedPdfTitle(document, "各代表队人员统计表");
+            addSpecializedPdfTeamStats(document, data.teams.values());
             document.close();
             return out.toByteArray();
         } catch (DocumentException | IOException e) {
-            throw new IllegalStateException("生成跆拳道PDF秩序册失败", e);
+            throw new IllegalStateException("生成PDF秩序册失败", e);
         }
     }
 
-    private void addTaekwondoPdfRepresentativeList(
+    private void addSpecializedPdfRepresentativeList(
             Document document,
             OrderBookData data,
-            List<TaekwondoRosterColumn> columns
+            List<SpecializedRosterColumn> columns
     ) throws DocumentException, IOException {
-        float[] widths = taekwondoRosterPdfWidths(columns);
-        addTaekwondoPdfTitle(document, "各代表队名单");
+        float[] widths = specializedRosterPdfWidths(columns);
+        addSpecializedPdfTitle(document, "各代表队名单");
         int teamIndex = 1;
         for (TeamData team : data.teams.values()) {
             PdfPTable table = new PdfPTable(widths);
@@ -544,52 +549,52 @@ public class OrderBookServiceImpl implements OrderBookService {
             table.setSpacingAfter(3);
 
             String title = "（" + teamIndex++ + "）" + team.unitName + "（" + team.totalCount() + "人）";
-            PdfPCell section = createTaekwondoPdfCell(title, 8, Font.BOLD);
+            PdfPCell section = createSpecializedPdfCell(title, 8, Font.BOLD);
             section.setColspan(columns.size());
             section.setHorizontalAlignment(Element.ALIGN_LEFT);
             section.setBackgroundColor(new java.awt.Color(242, 242, 242));
             table.addCell(section);
-            for (TaekwondoRosterColumn column : columns) {
-                PdfPCell cell = createTaekwondoPdfCell(column.header(), 7, Font.BOLD);
+            for (SpecializedRosterColumn column : columns) {
+                PdfPCell cell = createSpecializedPdfCell(column.header(), 7, Font.BOLD);
                 cell.setBackgroundColor(new java.awt.Color(230, 230, 230));
                 table.addCell(cell);
             }
             table.setHeaderRows(2);
-            for (String[] row : buildTaekwondoRosterRows(team, columns)) {
+            for (String[] row : buildSpecializedRosterRows(team, columns)) {
                 for (String value : row) {
-                    table.addCell(createTaekwondoPdfCell(value, 6, Font.NORMAL));
+                    table.addCell(createSpecializedPdfCell(value, 6, Font.NORMAL));
                 }
             }
             document.add(table);
         }
     }
 
-    private void addTaekwondoPdfGroupSections(
+    private void addSpecializedPdfGroupSections(
             Document document,
             PdfWriter writer,
-            List<TaekwondoSectionData> sections
+            List<SpecializedSectionData> sections
     ) throws DocumentException, IOException {
-        for (TaekwondoSectionData section : sections) {
-            ensureTaekwondoPdfSectionSpace(document, writer);
-            addTaekwondoPdfTitle(document, section.title());
+        for (SpecializedSectionData section : sections) {
+            ensureSpecializedPdfSectionSpace(document, writer);
+            addSpecializedPdfTitle(document, section.title());
             PdfPTable table = new PdfPTable(new float[]{1.5f, 0.55f, 0.9f, 1.55f, 0.9f, 1.55f, 0.9f, 1.55f});
             table.setWidthPercentage(100);
             table.setSplitRows(false);
             table.setSplitLate(false);
             table.setSpacingAfter(4);
             String countHeader = section.blocks().get(0).kind().teamCount() ? "队数" : "人数";
-            addTaekwondoPdfHeaderRow(
+            addSpecializedPdfHeaderRow(
                     table,
                     new String[]{"级别", countHeader, "姓名", "单位", "姓名", "单位", "姓名", "单位"}
             );
             table.setHeaderRows(1);
 
-            for (TaekwondoGroupBlock block : section.blocks()) {
-                List<TaekwondoDisplayRow> displayRows = buildTaekwondoDisplayRows(block.entries());
+            for (SpecializedGroupBlock block : section.blocks()) {
+                List<SpecializedDisplayRow> displayRows = buildSpecializedDisplayRows(block.entries());
                 for (int rowIndex = 0; rowIndex < displayRows.size(); rowIndex++) {
-                    TaekwondoDisplayRow displayRow = displayRows.get(rowIndex);
-                    addTaekwondoPdfCell(table, rowIndex == 0 ? block.label() : "", 8, Font.NORMAL);
-                    addTaekwondoPdfCell(
+                    SpecializedDisplayRow displayRow = displayRows.get(rowIndex);
+                    addSpecializedPdfCell(table, rowIndex == 0 ? block.label() : "", 8, Font.NORMAL);
+                    addSpecializedPdfCell(
                             table,
                             rowIndex == 0
                                     ? block.entries().size() + (block.kind().teamCount() ? "队" : "人")
@@ -600,11 +605,11 @@ public class OrderBookServiceImpl implements OrderBookService {
                     for (int i = 0; i < 3; i++) {
                         if (i < displayRow.entries().size()) {
                             GroupEntry entry = displayRow.entries().get(i);
-                            addTaekwondoPdfCell(table, entry.taekwondoParticipantDisplay(), 8, Font.NORMAL);
-                            addTaekwondoPdfCell(table, entry.unitName(), 8, Font.NORMAL);
+                            addSpecializedPdfCell(table, entry.specializedParticipantDisplay(), 8, Font.NORMAL);
+                            addSpecializedPdfCell(table, entry.unitName(), 8, Font.NORMAL);
                         } else {
-                            addTaekwondoPdfCell(table, "", 8, Font.NORMAL);
-                            addTaekwondoPdfCell(table, "", 8, Font.NORMAL);
+                            addSpecializedPdfCell(table, "", 8, Font.NORMAL);
+                            addSpecializedPdfCell(table, "", 8, Font.NORMAL);
                         }
                     }
                 }
@@ -613,18 +618,18 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private void ensureTaekwondoPdfSectionSpace(Document document, PdfWriter writer) {
+    private void ensureSpecializedPdfSectionSpace(Document document, PdfWriter writer) {
         float available = writer.getVerticalPosition(true) - document.bottom();
         if (available < 72f) {
             document.newPage();
         }
     }
 
-    private void addTaekwondoPdfTeamStats(Document document, Collection<TeamData> teams) throws DocumentException, IOException {
+    private void addSpecializedPdfTeamStats(Document document, Collection<TeamData> teams) throws DocumentException, IOException {
         PdfPTable table = new PdfPTable(new float[]{0.65f, 3.0f, 0.8f, 0.8f, 1.0f, 1.0f, 0.8f});
         table.setWidthPercentage(100);
         table.setSpacingBefore(4);
-        addTaekwondoPdfHeaderRow(table, new String[]{"序", "单位", "领队", "教练", "工作人员", "队员", "总计"});
+        addSpecializedPdfHeaderRow(table, new String[]{"序", "单位", "领队", "教练", "工作人员", "队员", "总计"});
         table.setHeaderRows(1);
         int index = 1;
         int leaderTotal = 0;
@@ -636,7 +641,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             coachTotal += team.coaches.size();
             staffTotal += team.staff.size();
             athleteTotal += team.athletes.size();
-            addTaekwondoPdfRow(table, new String[]{
+            addSpecializedPdfRow(table, new String[]{
                     String.valueOf(index++),
                     team.unitName,
                     blankZero(team.leaders.size()),
@@ -646,22 +651,22 @@ public class OrderBookServiceImpl implements OrderBookService {
                     String.valueOf(team.totalCount())
             });
         }
-        addTaekwondoPdfRow(table, new String[]{"总计", "", blankZero(leaderTotal), blankZero(coachTotal), blankZero(staffTotal), blankZero(athleteTotal), String.valueOf(leaderTotal + coachTotal + staffTotal + athleteTotal)}, true);
+        addSpecializedPdfRow(table, new String[]{"总计", "", blankZero(leaderTotal), blankZero(coachTotal), blankZero(staffTotal), blankZero(athleteTotal), String.valueOf(leaderTotal + coachTotal + staffTotal + athleteTotal)}, true);
         document.add(table);
     }
 
-    private void addTaekwondoDocxHeaderFooter(XWPFDocument document, OrderBookData data) {
+    private void addSpecializedDocxHeaderFooter(XWPFDocument document, OrderBookData data) {
         XWPFHeader header = document.createHeader(HeaderFooterType.DEFAULT);
         XWPFTable table = header.createTable(2, 2);
         table.setWidthType(TableWidthType.PCT);
         table.setWidth("100%");
         XWPFTableRow eventRow = table.getRow(0);
         mergeDocxRowCells(eventRow, 0, 1);
-        setTaekwondoDocxCellText(eventRow.getCell(0), defaultText(data.event.getName(), ""), false, 8, false);
+        setSpecializedDocxCellText(eventRow.getCell(0), defaultText(data.event.getName(), ""), false, 8, false);
         eventRow.getCell(0).getParagraphs().get(0).setAlignment(ParagraphAlignment.LEFT);
         XWPFTableRow metadataRow = table.getRow(1);
-        setTaekwondoDocxCellText(metadataRow.getCell(0), formatEventDateRange(data.event), false, 8, false);
-        setTaekwondoDocxCellText(metadataRow.getCell(1), defaultText(data.event.getLocation(), ""), false, 8, false);
+        setSpecializedDocxCellText(metadataRow.getCell(0), formatEventDateRange(data.event), false, 8, false);
+        setSpecializedDocxCellText(metadataRow.getCell(1), defaultText(data.event.getLocation(), ""), false, 8, false);
         metadataRow.getCell(0).getParagraphs().get(0).setAlignment(ParagraphAlignment.LEFT);
         metadataRow.getCell(1).getParagraphs().get(0).setAlignment(ParagraphAlignment.RIGHT);
 
@@ -680,17 +685,17 @@ public class OrderBookServiceImpl implements OrderBookService {
         XWPFParagraph paragraph = footer.createParagraph();
         paragraph.setAlignment(ParagraphAlignment.CENTER);
         XWPFRun prefix = paragraph.createRun();
-        setTaekwondoDocxFont(prefix);
+        setSpecializedDocxFont(prefix);
         prefix.setFontSize(10);
         prefix.setText("- ");
         addDocxPageNumberField(paragraph);
         XWPFRun suffix = paragraph.createRun();
-        setTaekwondoDocxFont(suffix);
+        setSpecializedDocxFont(suffix);
         suffix.setFontSize(10);
         suffix.setText(" -");
     }
 
-    private void configureTaekwondoDocxPage(XWPFDocument document) {
+    private void configureSpecializedDocxPage(XWPFDocument document) {
         CTSectPr section = document.getDocument().getBody().isSetSectPr()
                 ? document.getDocument().getBody().getSectPr()
                 : document.getDocument().getBody().addNewSectPr();
@@ -714,7 +719,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         XWPFRun separate = paragraph.createRun();
         separate.getCTR().addNewFldChar().setFldCharType(STFldCharType.SEPARATE);
         XWPFRun current = paragraph.createRun();
-        setTaekwondoDocxFont(current);
+        setSpecializedDocxFont(current);
         current.setFontSize(10);
         current.setText("1");
         XWPFRun end = paragraph.createRun();
@@ -729,16 +734,16 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private void addTaekwondoDocxRow(XWPFTable table, String[] values, boolean bold, int fontSize) {
+    private void addSpecializedDocxRow(XWPFTable table, String[] values, boolean bold, int fontSize) {
         XWPFTableRow row = table.createRow();
         ensureDocxCells(row, values.length);
         for (int i = 0; i < values.length; i++) {
-            setTaekwondoDocxCellText(row.getCell(i), values[i], bold, fontSize, false);
+            setSpecializedDocxCellText(row.getCell(i), values[i], bold, fontSize, false);
         }
         setDocxRowCantSplit(row);
     }
 
-    private void setTaekwondoDocxCellText(
+    private void setSpecializedDocxCellText(
             XWPFTableCell cell,
             String text,
             boolean bold,
@@ -753,7 +758,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         paragraph.setSpacingBefore(0);
         paragraph.setSpacingAfter(0);
         XWPFRun run = paragraph.createRun();
-        setTaekwondoDocxFont(run);
+        setSpecializedDocxFont(run);
         run.setFontSize(fontSize);
         run.setBold(bold);
         String[] lines = defaultText(text, "").split("\\R", -1);
@@ -781,26 +786,26 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private void addTaekwondoDocxSpacer(XWPFDocument document, int points) {
+    private void addSpecializedDocxSpacer(XWPFDocument document, int points) {
         XWPFParagraph paragraph = document.createParagraph();
         paragraph.setSpacingBefore(0);
         paragraph.setSpacingAfter(points);
     }
 
-    private void addTaekwondoDocxHeading(XWPFDocument document, String text) {
+    private void addSpecializedDocxHeading(XWPFDocument document, String text) {
         XWPFParagraph paragraph = document.createParagraph();
         paragraph.setAlignment(ParagraphAlignment.CENTER);
         paragraph.setSpacingBefore(0);
         paragraph.setSpacingAfter(6);
         paragraph.setKeepNext(true);
         XWPFRun run = paragraph.createRun();
-        setTaekwondoDocxFont(run);
+        setSpecializedDocxFont(run);
         run.setFontSize(16);
         run.setBold(true);
         run.setText(text);
     }
 
-    private void setTaekwondoDocxFont(XWPFRun run) {
+    private void setSpecializedDocxFont(XWPFRun run) {
         run.setFontFamily("PingFang SC");
         run.setFontFamily("PingFang SC", XWPFRun.FontCharRange.eastAsia);
     }
@@ -819,27 +824,27 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private void addTaekwondoPdfHeaderRow(PdfPTable table, String[] headers) throws IOException {
+    private void addSpecializedPdfHeaderRow(PdfPTable table, String[] headers) throws IOException {
         for (String header : headers) {
-            addTaekwondoPdfCell(table, header, 9, Font.BOLD);
+            addSpecializedPdfCell(table, header, 9, Font.BOLD);
         }
     }
 
-    private void addTaekwondoPdfRow(PdfPTable table, String[] values) throws IOException {
-        addTaekwondoPdfRow(table, values, false);
+    private void addSpecializedPdfRow(PdfPTable table, String[] values) throws IOException {
+        addSpecializedPdfRow(table, values, false);
     }
 
-    private void addTaekwondoPdfRow(PdfPTable table, String[] values, boolean bold) throws IOException {
+    private void addSpecializedPdfRow(PdfPTable table, String[] values, boolean bold) throws IOException {
         for (String value : values) {
-            addTaekwondoPdfCell(table, value, 9, bold ? Font.BOLD : Font.NORMAL);
+            addSpecializedPdfCell(table, value, 9, bold ? Font.BOLD : Font.NORMAL);
         }
     }
 
-    private void addTaekwondoPdfCell(PdfPTable table, String value, float size, int style) throws IOException {
-        table.addCell(createTaekwondoPdfCell(value, size, style));
+    private void addSpecializedPdfCell(PdfPTable table, String value, float size, int style) throws IOException {
+        table.addCell(createSpecializedPdfCell(value, size, style));
     }
 
-    private PdfPCell createTaekwondoPdfCell(String value, float size, int style) throws IOException {
+    private PdfPCell createSpecializedPdfCell(String value, float size, int style) throws IOException {
         Font font = pdfFont(size, style);
         PdfPCell cell = new PdfPCell(new Phrase(defaultText(value, ""), font));
         cell.setHorizontalAlignment(Element.ALIGN_CENTER);
@@ -849,7 +854,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         return cell;
     }
 
-    private void addTaekwondoPdfTitle(Document document, String title) throws DocumentException, IOException {
+    private void addSpecializedPdfTitle(Document document, String title) throws DocumentException, IOException {
         Paragraph paragraph = new Paragraph(title, pdfFont(17, Font.BOLD));
         paragraph.setAlignment(Element.ALIGN_CENTER);
         paragraph.setSpacingBefore(6);
@@ -857,62 +862,68 @@ public class OrderBookServiceImpl implements OrderBookService {
         document.add(paragraph);
     }
 
-    private List<TaekwondoRosterColumn> buildTaekwondoRosterColumns(OrderBookData data) {
+    private List<SpecializedRosterColumn> buildSpecializedRosterColumns(OrderBookData data) {
         Set<ProjectKind> kinds = data.configuredProjectKinds;
-        List<TaekwondoRosterColumn> columns = new ArrayList<>(List.of(
-                TaekwondoRosterColumn.INDEX,
-                TaekwondoRosterColumn.ROLE,
-                TaekwondoRosterColumn.NAME,
-                TaekwondoRosterColumn.GENDER,
-                TaekwondoRosterColumn.BIRTH_MONTH
+        List<SpecializedRosterColumn> columns = new ArrayList<>(List.of(
+                SpecializedRosterColumn.INDEX,
+                SpecializedRosterColumn.ROLE,
+                SpecializedRosterColumn.NAME,
+                SpecializedRosterColumn.GENDER,
+                SpecializedRosterColumn.BIRTH_MONTH
         ));
         if (kinds.contains(ProjectKind.INDIVIDUAL_KYORUGI) || kinds.contains(ProjectKind.TEAM_KYORUGI)) {
-            columns.add(TaekwondoRosterColumn.KYORUGI_CLASS);
-            columns.add(TaekwondoRosterColumn.KYORUGI_GROUP);
+            columns.add(SpecializedRosterColumn.KYORUGI_CLASS);
+            columns.add(SpecializedRosterColumn.KYORUGI_GROUP);
         }
         if (kinds.contains(ProjectKind.POOMSAE_PK) || kinds.contains(ProjectKind.INDIVIDUAL_POOMSAE)) {
-            columns.add(TaekwondoRosterColumn.POOMSAE_GROUP);
+            columns.add(SpecializedRosterColumn.POOMSAE_GROUP);
         }
         if (kinds.contains(ProjectKind.INDIVIDUAL_KYORUGI) || kinds.contains(ProjectKind.TEAM_KYORUGI)) {
-            columns.add(TaekwondoRosterColumn.KYORUGI_LEVEL);
+            columns.add(SpecializedRosterColumn.KYORUGI_LEVEL);
         }
         if (kinds.contains(ProjectKind.POOMSAE_PK) || kinds.contains(ProjectKind.INDIVIDUAL_POOMSAE)) {
-            columns.add(TaekwondoRosterColumn.POOMSAE_LEVEL);
+            columns.add(SpecializedRosterColumn.POOMSAE_LEVEL);
         }
         if (kinds.contains(ProjectKind.MIXED_POOMSAE)) {
-            columns.add(TaekwondoRosterColumn.MIXED);
+            columns.add(SpecializedRosterColumn.MIXED);
         }
         if (kinds.contains(ProjectKind.TEAM_POOMSAE)) {
-            columns.add(TaekwondoRosterColumn.TEAM_POOMSAE);
+            columns.add(SpecializedRosterColumn.TEAM_POOMSAE);
         }
         if (kinds.contains(ProjectKind.BREAKING)) {
-            columns.add(TaekwondoRosterColumn.BREAKING);
+            columns.add(SpecializedRosterColumn.BREAKING);
         }
         if (kinds.contains(ProjectKind.FITNESS)) {
-            columns.add(TaekwondoRosterColumn.FITNESS);
+            columns.add(SpecializedRosterColumn.FITNESS);
         }
         if (kinds.contains(ProjectKind.DANCE)) {
-            columns.add(TaekwondoRosterColumn.DANCE);
+            columns.add(SpecializedRosterColumn.DANCE);
         }
         if (kinds.contains(ProjectKind.ELECTRONIC_SPEED)) {
-            columns.add(TaekwondoRosterColumn.ELECTRONIC_SPEED);
+            columns.add(SpecializedRosterColumn.ELECTRONIC_SPEED);
+        }
+        if (kinds.contains(ProjectKind.INDIVIDUAL_BINGDAO)) {
+            columns.add(SpecializedRosterColumn.BINGDAO_INDIVIDUAL);
+        }
+        if (kinds.contains(ProjectKind.TEAM_BINGDAO)) {
+            columns.add(SpecializedRosterColumn.BINGDAO_TEAM);
         }
         return columns;
     }
 
-    private List<String[]> buildTaekwondoRosterRows(
+    private List<String[]> buildSpecializedRosterRows(
             TeamData team,
-            List<TaekwondoRosterColumn> columns
+            List<SpecializedRosterColumn> columns
     ) {
         List<String[]> rows = new ArrayList<>();
         int index = 1;
-        index = addTaekwondoRosterPeople(rows, columns, index, "领队", team.leaders.values());
-        index = addTaekwondoRosterPeople(rows, columns, index, "教练", team.coaches.values());
-        index = addTaekwondoRosterPeople(rows, columns, index, "工作人员", team.staff.values());
+        index = addSpecializedRosterPeople(rows, columns, index, "领队", team.leaders.values());
+        index = addSpecializedRosterPeople(rows, columns, index, "教练", team.coaches.values());
+        index = addSpecializedRosterPeople(rows, columns, index, "工作人员", team.staff.values());
         for (AthleteLine athlete : team.athletes.values()) {
             String[] values = new String[columns.size()];
             for (int i = 0; i < columns.size(); i++) {
-                values[i] = taekwondoRosterCell(columns.get(i), index, "运动员", null, athlete);
+                values[i] = specializedRosterCell(columns.get(i), index, "运动员", null, athlete);
             }
             rows.add(values);
             index++;
@@ -920,9 +931,9 @@ public class OrderBookServiceImpl implements OrderBookService {
         return rows;
     }
 
-    private int addTaekwondoRosterPeople(
+    private int addSpecializedRosterPeople(
             List<String[]> rows,
-            List<TaekwondoRosterColumn> columns,
+            List<SpecializedRosterColumn> columns,
             int index,
             String role,
             Collection<PersonLine> people
@@ -930,7 +941,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         for (PersonLine person : people) {
             String[] values = new String[columns.size()];
             for (int i = 0; i < columns.size(); i++) {
-                values[i] = taekwondoRosterCell(columns.get(i), index, role, person, null);
+                values[i] = specializedRosterCell(columns.get(i), index, role, person, null);
             }
             rows.add(values);
             index++;
@@ -938,8 +949,8 @@ public class OrderBookServiceImpl implements OrderBookService {
         return index;
     }
 
-    private String taekwondoRosterCell(
-            TaekwondoRosterColumn column,
+    private String specializedRosterCell(
+            SpecializedRosterColumn column,
             int index,
             String role,
             PersonLine person,
@@ -974,10 +985,12 @@ public class OrderBookServiceImpl implements OrderBookService {
             case FITNESS -> athlete == null ? "" : athlete.combinedItems(ProjectKind.FITNESS);
             case DANCE -> athlete == null ? "" : athlete.combinedItems(ProjectKind.DANCE);
             case ELECTRONIC_SPEED -> athlete == null ? "" : athlete.combinedItems(ProjectKind.ELECTRONIC_SPEED);
+            case BINGDAO_INDIVIDUAL -> athlete == null ? "" : athlete.combinedItems(ProjectKind.INDIVIDUAL_BINGDAO);
+            case BINGDAO_TEAM -> athlete == null ? "" : athlete.combinedItems(ProjectKind.TEAM_BINGDAO);
         };
     }
 
-    private float[] taekwondoRosterPdfWidths(List<TaekwondoRosterColumn> columns) {
+    private float[] specializedRosterPdfWidths(List<SpecializedRosterColumn> columns) {
         float[] widths = new float[columns.size()];
         for (int i = 0; i < columns.size(); i++) {
             widths[i] = columns.get(i).width();
@@ -985,72 +998,71 @@ public class OrderBookServiceImpl implements OrderBookService {
         return widths;
     }
 
-    private List<TaekwondoSectionData> buildTaekwondoSections(OrderBookData data) {
+    private List<SpecializedSectionData> buildSpecializedSections(OrderBookData data) {
         List<GroupEntry> allEntries = data.groupEntries.values().stream()
                 .flatMap(Collection::stream)
                 .filter(entry -> entry.projectKind() != null)
                 .collect(Collectors.toList());
-        List<TaekwondoSectionData> result = new ArrayList<>();
-        for (TaekwondoSectionDefinition definition : taekwondoSectionDefinitions()) {
-            List<TaekwondoGroupBlock> blocks = new ArrayList<>();
-            for (ProjectKind kind : definition.kinds()) {
+        List<SpecializedSectionData> result = new ArrayList<>();
+        for (List<ProjectKind> kinds : specializedSectionKinds()) {
+            List<SpecializedGroupBlock> blocks = new ArrayList<>();
+            for (ProjectKind kind : kinds) {
                 Map<String, List<GroupEntry>> grouped = new LinkedHashMap<>();
                 for (GroupEntry entry : allEntries) {
                     if (entry.projectKind() != kind) {
                         continue;
                     }
                     String gender = firstMemberGender(entry);
-                    String group = TaekwondoOrderBookRules.normalizeGroup(entry.groupName());
-                    String level = TaekwondoOrderBookRules.normalizeLevel(kind, entry.level());
-                    String key = kind + "|" + TaekwondoOrderBookRules.normalizeGender(gender)
+                    String group = SpecializedOrderBookRules.normalizeGroup(entry.groupName());
+                    String level = SpecializedOrderBookRules.normalizeLevel(kind, entry.level());
+                    String key = kind + "|" + SpecializedOrderBookRules.normalizeGender(gender)
                             + "|" + group + "|" + level;
                     grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(entry);
                 }
-                List<TaekwondoGroupBlock> kindBlocks = new ArrayList<>();
+                List<SpecializedGroupBlock> kindBlocks = new ArrayList<>();
                 for (List<GroupEntry> entries : grouped.values()) {
                     entries.sort(Comparator
-                            .comparing(GroupEntry::unitName, TaekwondoOrderBookRules::naturalCompare)
-                            .thenComparing(GroupEntry::taekwondoParticipantDisplay, TaekwondoOrderBookRules::naturalCompare));
+                            .comparing(GroupEntry::unitName, SpecializedOrderBookRules::naturalCompare)
+                            .thenComparing(GroupEntry::specializedParticipantDisplay, SpecializedOrderBookRules::naturalCompare));
                     GroupEntry first = entries.get(0);
                     String gender = firstMemberGender(first);
-                    String label = TaekwondoOrderBookRules.buildGroupLabel(
+                    String label = SpecializedOrderBookRules.buildGroupLabel(
                             kind, gender, first.groupName(), first.level()
                     );
-                    kindBlocks.add(new TaekwondoGroupBlock(kind, label, List.copyOf(entries)));
+                    kindBlocks.add(new SpecializedGroupBlock(kind, label, List.copyOf(entries)));
                 }
-                kindBlocks.sort((left, right) -> TaekwondoOrderBookRules.groupComparator(kind).compare(
+                kindBlocks.sort((left, right) -> SpecializedOrderBookRules.groupComparator(kind).compare(
                         left.sortValue(), right.sortValue()
                 ));
                 blocks.addAll(kindBlocks);
             }
             if (!blocks.isEmpty()) {
-                result.add(new TaekwondoSectionData(definition.title(), List.copyOf(blocks)));
+                result.add(new SpecializedSectionData(kinds.get(0).sectionTitle(), List.copyOf(blocks)));
             }
         }
         return result;
     }
 
-    private List<TaekwondoSectionDefinition> taekwondoSectionDefinitions() {
+    private List<List<ProjectKind>> specializedSectionKinds() {
         return List.of(
-                new TaekwondoSectionDefinition("竞技分组表", List.of(ProjectKind.INDIVIDUAL_KYORUGI)),
-                new TaekwondoSectionDefinition("团体竞技分组表", List.of(ProjectKind.TEAM_KYORUGI)),
-                new TaekwondoSectionDefinition("品势PK分组表", List.of(ProjectKind.POOMSAE_PK)),
-                new TaekwondoSectionDefinition("个品分组表", List.of(ProjectKind.INDIVIDUAL_POOMSAE)),
-                new TaekwondoSectionDefinition(
-                        "混双、团品分组表",
-                        List.of(ProjectKind.MIXED_POOMSAE, ProjectKind.TEAM_POOMSAE)
-                ),
-                new TaekwondoSectionDefinition("击破分组表", List.of(ProjectKind.BREAKING)),
-                new TaekwondoSectionDefinition("电子竞速分组表", List.of(ProjectKind.ELECTRONIC_SPEED)),
-                new TaekwondoSectionDefinition("幼儿体适能分组表", List.of(ProjectKind.FITNESS)),
-                new TaekwondoSectionDefinition("跆拳道舞分组表", List.of(ProjectKind.DANCE))
+                List.of(ProjectKind.INDIVIDUAL_KYORUGI),
+                List.of(ProjectKind.TEAM_KYORUGI),
+                List.of(ProjectKind.POOMSAE_PK),
+                List.of(ProjectKind.INDIVIDUAL_POOMSAE),
+                List.of(ProjectKind.MIXED_POOMSAE, ProjectKind.TEAM_POOMSAE),
+                List.of(ProjectKind.BREAKING),
+                List.of(ProjectKind.ELECTRONIC_SPEED),
+                List.of(ProjectKind.FITNESS),
+                List.of(ProjectKind.DANCE),
+                List.of(ProjectKind.INDIVIDUAL_BINGDAO),
+                List.of(ProjectKind.TEAM_BINGDAO)
         );
     }
 
-    private List<TaekwondoDisplayRow> buildTaekwondoDisplayRows(List<GroupEntry> entries) {
-        List<TaekwondoDisplayRow> rows = new ArrayList<>();
+    private List<SpecializedDisplayRow> buildSpecializedDisplayRows(List<GroupEntry> entries) {
+        List<SpecializedDisplayRow> rows = new ArrayList<>();
         for (int i = 0; i < entries.size(); i += 3) {
-            rows.add(new TaekwondoDisplayRow(List.copyOf(
+            rows.add(new SpecializedDisplayRow(List.copyOf(
                     entries.subList(i, Math.min(entries.size(), i + 3))
             )));
         }
@@ -1074,17 +1086,17 @@ public class OrderBookServiceImpl implements OrderBookService {
         return value == 0 ? "" : String.valueOf(value);
     }
 
-    private boolean isTaekwondoEvent(Long eventId) {
-        return contestMapper.findByEventId(eventId).stream()
-                .anyMatch(contest -> isTaekwondoContest(contest));
-    }
-
-    private boolean isTaekwondoContest(Contest contest) {
-        return contest != null && isTaekwondoProject(contest.getProjectCode(), contest.getName(), "");
-    }
-
-    private boolean isTaekwondoProject(Integer projectCode, String contestName, String signupType) {
-        return TaekwondoOrderBookRules.isSupported(projectCode, contestName, signupType);
+    private boolean usesSpecializedLayout(List<ConfiguredProject> projects) {
+        List<ProjectKind> knownKinds = projects.stream()
+                .map(ConfiguredProject::kind)
+                .filter(Objects::nonNull)
+                .toList();
+        if (knownKinds.stream().anyMatch(ProjectKind::isBingdao)) {
+            // The specialized template has one set of columns and groups per project kind.
+            return projects.stream().allMatch(ConfiguredProject::isExplicitlySupported)
+                    && knownKinds.stream().distinct().count() == projects.size();
+        }
+        return !knownKinds.isEmpty();
     }
 
     private String formatEventDateRange(Event event) {
@@ -1604,13 +1616,13 @@ public class OrderBookServiceImpl implements OrderBookService {
         return list == null ? List.of() : list;
     }
 
-    private class TaekwondoPdfPageEvent extends PdfPageEventHelper {
+    private class SpecializedPdfPageEvent extends PdfPageEventHelper {
         private final String eventName;
         private final String dateRange;
         private final String location;
         private final BaseFont baseFont;
 
-        private TaekwondoPdfPageEvent(OrderBookData data, BaseFont baseFont) {
+        private SpecializedPdfPageEvent(OrderBookData data, BaseFont baseFont) {
             this.eventName = defaultText(data.event.getName(), "");
             this.dateRange = formatEventDateRange(data.event);
             this.location = defaultText(data.event.getLocation(), "");
@@ -1656,6 +1668,14 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
+    private record ConfiguredProject(Contest contest, ProjectKind kind) {
+        private boolean isExplicitlySupported() {
+            return kind != null && (kind.isBingdao()
+                    || Objects.equals(contest.getProjectCode(), kind.code())
+                    || Objects.toString(contest.getName(), "").contains("跆拳道"));
+        }
+    }
+
     private static class OrderBookData {
         private final Event event;
         private final Map<String, TeamData> teams = new LinkedHashMap<>();
@@ -1694,7 +1714,7 @@ public class OrderBookServiceImpl implements OrderBookService {
         private final String idCard;
         private final String phone;
         private final Set<String> projects = new LinkedHashSet<>();
-        private final Map<ProjectKind, Set<TaekwondoRosterItem>> taekwondoItems = new LinkedHashMap<>();
+        private final Map<ProjectKind, Set<SpecializedRosterItem>> specializedItems = new LinkedHashMap<>();
 
         private AthleteLine(Long athleteId, String name, String gender, LocalDate birthdate, String idCard, String phone) {
             this.athleteId = athleteId;
@@ -1705,22 +1725,22 @@ public class OrderBookServiceImpl implements OrderBookService {
             this.phone = phone;
         }
 
-        private void addTaekwondoProject(
+        private void addSpecializedProject(
                 ProjectKind kind,
                 String signupType,
                 String groupName,
                 String level
         ) {
-            taekwondoItems.computeIfAbsent(kind, ignored -> new LinkedHashSet<>())
-                    .add(new TaekwondoRosterItem(kind, signupType, groupName, level));
+            specializedItems.computeIfAbsent(kind, ignored -> new LinkedHashSet<>())
+                    .add(new SpecializedRosterItem(kind, signupType, groupName, level));
         }
 
         private String kyorugiClassifications() {
             List<String> values = new ArrayList<>();
-            if (taekwondoItems.containsKey(ProjectKind.INDIVIDUAL_KYORUGI)) {
+            if (specializedItems.containsKey(ProjectKind.INDIVIDUAL_KYORUGI)) {
                 values.add("个人竞技");
             }
-            if (taekwondoItems.containsKey(ProjectKind.TEAM_KYORUGI)) {
+            if (specializedItems.containsKey(ProjectKind.TEAM_KYORUGI)) {
                 values.add("团体竞技");
             }
             return joinRosterValues(values);
@@ -1729,8 +1749,8 @@ public class OrderBookServiceImpl implements OrderBookService {
         private String groupItems(ProjectKind... kinds) {
             List<String> values = new ArrayList<>();
             for (ProjectKind kind : kinds) {
-                for (TaekwondoRosterItem item : taekwondoItems.getOrDefault(kind, Set.of())) {
-                    values.add(TaekwondoOrderBookRules.normalizeGroup(item.groupName()));
+                for (SpecializedRosterItem item : specializedItems.getOrDefault(kind, Set.of())) {
+                    values.add(SpecializedOrderBookRules.normalizeGroup(item.groupName()));
                 }
             }
             return joinRosterValues(values);
@@ -1739,8 +1759,8 @@ public class OrderBookServiceImpl implements OrderBookService {
         private String levelItems(ProjectKind... kinds) {
             List<String> values = new ArrayList<>();
             for (ProjectKind kind : kinds) {
-                for (TaekwondoRosterItem item : taekwondoItems.getOrDefault(kind, Set.of())) {
-                    values.add(TaekwondoOrderBookRules.normalizeLevel(kind, item.level()));
+                for (SpecializedRosterItem item : specializedItems.getOrDefault(kind, Set.of())) {
+                    values.add(SpecializedOrderBookRules.normalizeLevel(kind, item.level()));
                 }
             }
             return joinRosterValues(values);
@@ -1748,10 +1768,10 @@ public class OrderBookServiceImpl implements OrderBookService {
 
         private String combinedItems(ProjectKind kind) {
             List<String> values = new ArrayList<>();
-            for (TaekwondoRosterItem item : taekwondoItems.getOrDefault(kind, Set.of())) {
+            for (SpecializedRosterItem item : specializedItems.getOrDefault(kind, Set.of())) {
                 values.add(
-                        TaekwondoOrderBookRules.normalizeGroup(item.groupName())
-                                + TaekwondoOrderBookRules.normalizeLevel(kind, item.level())
+                        SpecializedOrderBookRules.normalizeGroup(item.groupName())
+                                + SpecializedOrderBookRules.normalizeLevel(kind, item.level())
                 );
             }
             return joinRosterValues(values);
@@ -1761,12 +1781,12 @@ public class OrderBookServiceImpl implements OrderBookService {
             return values.stream()
                     .filter(value -> value != null && !value.isBlank())
                     .distinct()
-                    .sorted(TaekwondoOrderBookRules::naturalCompare)
+                    .sorted(SpecializedOrderBookRules::naturalCompare)
                     .collect(Collectors.joining("、"));
         }
     }
 
-    private record TaekwondoRosterItem(
+    private record SpecializedRosterItem(
             ProjectKind kind,
             String signupType,
             String groupName,
@@ -1800,7 +1820,7 @@ public class OrderBookServiceImpl implements OrderBookService {
             return membersText.isBlank() ? displayName() : membersText;
         }
 
-        private String taekwondoParticipantDisplay() {
+        private String specializedParticipantDisplay() {
             String membersText = memberNames();
             if (projectKind == null || !projectKind.teamCount()) {
                 return membersText.isBlank() ? displayName() : membersText;
@@ -1827,7 +1847,7 @@ public class OrderBookServiceImpl implements OrderBookService {
     private record GroupedEntries(String contestName, String groupName, String level, List<GroupEntry> entries) {
     }
 
-    private enum TaekwondoRosterColumn {
+    private enum SpecializedRosterColumn {
         INDEX("序", 0.45f),
         ROLE("职务", 0.75f),
         NAME("姓名", 0.95f),
@@ -1843,12 +1863,14 @@ public class OrderBookServiceImpl implements OrderBookService {
         BREAKING("击破", 0.8f),
         FITNESS("体适能", 0.8f),
         DANCE("跆舞", 0.8f),
-        ELECTRONIC_SPEED("电子竞速", 0.9f);
+        ELECTRONIC_SPEED("电子竞速", 0.9f),
+        BINGDAO_INDIVIDUAL("兵道个人赛", 1.15f),
+        BINGDAO_TEAM("兵道团体赛", 1.15f);
 
         private final String header;
         private final float width;
 
-        TaekwondoRosterColumn(String header, float width) {
+        SpecializedRosterColumn(String header, float width) {
             this.header = header;
             this.width = width;
         }
@@ -1862,27 +1884,24 @@ public class OrderBookServiceImpl implements OrderBookService {
         }
     }
 
-    private record TaekwondoSectionDefinition(String title, List<ProjectKind> kinds) {
-    }
-
-    private record TaekwondoSectionData(
+    private record SpecializedSectionData(
             String title,
-            List<TaekwondoGroupBlock> blocks
+            List<SpecializedGroupBlock> blocks
     ) {
     }
 
-    private record TaekwondoDisplayRow(List<GroupEntry> entries) {
+    private record SpecializedDisplayRow(List<GroupEntry> entries) {
     }
 
-    private record TaekwondoGroupBlock(ProjectKind kind, String label, List<GroupEntry> entries) {
-        private TaekwondoOrderBookRules.GroupSortValue sortValue() {
+    private record SpecializedGroupBlock(ProjectKind kind, String label, List<GroupEntry> entries) {
+        private SpecializedOrderBookRules.GroupSortValue sortValue() {
             GroupEntry first = entries.get(0);
             String gender = first.members().stream()
                     .map(MemberLine::gender)
                     .filter(value -> value != null && !value.isBlank())
                     .findFirst()
                     .orElse("");
-            return new TaekwondoOrderBookRules.GroupSortValue(
+            return new SpecializedOrderBookRules.GroupSortValue(
                     gender,
                     first.groupName(),
                     first.level(),

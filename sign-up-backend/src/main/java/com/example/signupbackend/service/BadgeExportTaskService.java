@@ -28,6 +28,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.BufferedOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -40,6 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 @Service
 public class BadgeExportTaskService {
@@ -156,6 +159,24 @@ public class BadgeExportTaskService {
     }
 
     public BadgeDownloadVO createDownload(String taskId, User currentUser) {
+        BadgeExportTask task = requireDownloadableTask(taskId, currentUser);
+        BadgeExportStorageService.SignedDownload signed = storageService.createDownloadUrl(
+                task.getObjectKey(), DOWNLOAD_VALIDITY);
+        return new BadgeDownloadVO(signed.url(), signed.expiresAt());
+    }
+
+    public void streamDownload(String taskId, User currentUser, OutputStream output) throws IOException {
+        streamDownload(taskId, currentUser, output, ignored -> { });
+    }
+
+    public void streamDownload(String taskId, User currentUser, OutputStream output,
+                               Consumer<String> setFileName) throws IOException {
+        BadgeExportTask task = requireDownloadableTask(taskId, currentUser);
+        setFileName.accept(firstNonBlank(task.getFileName(), "badges.zip"));
+        storageService.writeDownload(task.getObjectKey(), output);
+    }
+
+    private BadgeExportTask requireDownloadableTask(String taskId, User currentUser) {
         BadgeExportTask task = requireAccessibleTask(taskId, currentUser);
         if (!"succeeded".equals(task.getStatus()) || task.getObjectKey() == null) {
             throw new IllegalStateException("名牌文件尚未生成完成");
@@ -165,9 +186,16 @@ public class BadgeExportTaskService {
             taskMapper.markExpired(task.getId());
             throw new IllegalStateException("名牌文件已过期，请重新导出");
         }
-        BadgeExportStorageService.SignedDownload signed = storageService.createDownloadUrl(
-                task.getObjectKey(), DOWNLOAD_VALIDITY);
-        return new BadgeDownloadVO(signed.url(), signed.expiresAt());
+        if (task.getSnapshotJson() != null) {
+            try {
+                BadgeExportSnapshot snapshot = objectMapper.readValue(task.getSnapshotJson(), BadgeExportSnapshot.class);
+                badgeExportService.requireCurrentEventStaffRoster(snapshot, currentUser);
+                badgeExportService.requireCurrentSignupRevisions(snapshot);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException invalidSnapshot) {
+                throw new IllegalStateException("无法确认名牌名单版本，请重新导出");
+            }
+        }
+        return task;
     }
 
     @EventListener(ApplicationReadyEvent.class)

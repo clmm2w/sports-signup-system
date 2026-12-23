@@ -22,7 +22,9 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import jakarta.servlet.http.HttpServletResponse;
 
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -114,6 +116,28 @@ public class BadgeExportController {
             return Response.error(404, e.getMessage());
         } catch (Exception e) {
             return Response.error(409, e.getMessage());
+        }
+    }
+
+    @GetMapping("/exports/{taskId}/file")
+    public void streamExport(@RequestHeader(value = "Authorization", required = false) String token,
+                             @PathVariable String taskId,
+                             HttpServletResponse response) throws IOException {
+        try {
+            User currentUser = authUserResolver.resolve(token);
+            response.setContentType("application/zip");
+            response.setHeader(HttpHeaders.CACHE_CONTROL, "private, no-store");
+            badgeExportTaskService.streamDownload(taskId, currentUser, response.getOutputStream(), fileName -> {
+                String encodedFileName = URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20");
+                response.setHeader(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=badges.zip; filename*=UTF-8''" + encodedFileName);
+            });
+        } catch (SecurityException denied) {
+            response.sendError(HttpStatus.FORBIDDEN.value(), denied.getMessage());
+        } catch (IllegalArgumentException missing) {
+            response.sendError(HttpStatus.NOT_FOUND.value(), missing.getMessage());
+        } catch (IllegalStateException unavailable) {
+            response.sendError(HttpStatus.CONFLICT.value(), unavailable.getMessage());
         }
     }
 

@@ -1,6 +1,8 @@
 <script setup>
+import { Image as ImageIcon, Sparkles } from '@lucide/vue'
 import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { setBackofficeSelectedEvent } from '../../../composables/useBackofficeEventContext'
 import { useToast } from '../../../composables/useToast'
 import { useAuth } from '../../../composables/useAuth'
 import { useSignupExport } from '../../../composables/useSignupExport'
@@ -8,6 +10,8 @@ import { useOrderBook } from '../../../composables/useOrderBook'
 import { eventApi, signupDetailApi, signupApi, eventUnitParticipationApi, fileApi } from '../../../utils/api'
 import { useEventRegulation } from '../../../composables/useEventRegulation'
 import EventRegulationPanel from '../../../components/EventRegulationPanel.vue'
+import { aiEventBuilderEnabled, aiEventBuilderV2Enabled } from '../../../utils/eventBuilder'
+import BuilderManualChecks from '../builder/BuilderManualChecks.vue'
 import { getThumbnailUrl } from '../../../utils/imageUrl'
 
 const { showToast } = useToast()
@@ -29,6 +33,15 @@ const participationUnits = ref([])
 const showOrderBookFormatModal = ref(false)
 const orderBookEventId = ref(null)
 
+function openWorkspace(item) {
+  if (item.auditStatus !== 'approved' && item.registrationMode !== 'SPORTS_MEET') {
+    openEditEventModal(item)
+    return
+  }
+  const eventId = Number(item.id.replace('em-', ''))
+  setBackofficeSelectedEvent({ ...item, id: eventId }, currentUser.value)
+  router.push(item.registrationMode === 'SPORTS_MEET' ? `/admin/sports-meet/${eventId}` : isOrganizer.value ? '/admin/org-event-home' : '/admin/event-home')
+}
 const isAdmin = computed(() => currentUser.value?.role === 'admin')
 const isOrganizer = computed(() => currentUser.value?.role === 'organizer')
 
@@ -44,6 +57,7 @@ async function loadEvents() {
     events.value = response.data.map(event => ({
       id: `em-${event.id}`,
       name: event.name,
+      registrationMode: event.registrationMode || 'STANDARD',
       date: event.date,
       // 从 gameStart 和 gameEnd 提取日期部分
       gameStart: event.gameStart,
@@ -78,6 +92,7 @@ async function loadEvents() {
 }
 
 const eventFilter = reactive({
+  registrationMode: '',
   name: '',
   auditStatus: '',
   stage: '',
@@ -90,6 +105,7 @@ const checkedEventIds = ref([])
 const showEventModal = ref(false)
 const eventModalMode = ref('add')
 const eventForm = reactive({
+  registrationMode: 'STANDARD',
   id: '',
   name: '',
   eventStartDate: '',
@@ -113,10 +129,14 @@ const eventForm = reactive({
 })
 
 const organizerList = ref([])
+const policyReady = ref(false)
+const savingEvent = ref(false)
+const entryPolicy = ref({})
+let policyRequest = 0
 
 onMounted(async () => {
   await loadEvents()
-  await loadOrganizers()
+  if (isAdmin.value) await loadOrganizers()
   applyRouteFilters()
 })
 
@@ -148,7 +168,7 @@ const filteredEvents = computed(() => {
     const nameMatched = !name || item.name.toLowerCase().includes(name)
     const auditMatched = !auditStatus || item.auditStatus === auditStatus
     const stageMatched = !stage || eventMatchesStage(item, stage)
-    return nameMatched && auditMatched && stageMatched
+    return nameMatched && auditMatched && stageMatched && (!eventFilter.registrationMode || item.registrationMode === eventFilter.registrationMode)
   })
 })
 
@@ -195,23 +215,16 @@ function applyRouteFilters() {
   if (eventId) {
     const event = events.value.find((item) => Number(normalizeEventId(item.id)) === Number(eventId))
     if (event) eventFilter.name = event.name
+    if (route.query.fromBuilder === '1') {
+      if (event) openEditEventModal(event)
+      else showToast('该赛事已删除或当前账号没有管理权限', 'warning')
+    }
   }
 
   queryEvents()
 }
 
 function resetEvents() {
-  eventFilter.name = ''
-  eventFilter.auditStatus = ''
-  eventFilter.stage = ''
-  eventCurrentPage.value = 1
-  checkedEventIds.value = []
-  if (route.query.auditStatus !== undefined || route.query.stage !== undefined || route.query.eventId !== undefined) {
-    router.replace({ path: route.path })
-  }
-}
-
-function showAllEvents() {
   eventFilter.name = ''
   eventFilter.auditStatus = ''
   eventFilter.stage = ''
@@ -249,13 +262,22 @@ function onEventPageSizeChange() {
 }
 
 function openNewEventModal() {
+  const now = new Date()
+  const month = String(now.getMonth() + 1).padStart(2, '0')
+  const day = String(now.getDate()).padStart(2, '0')
+  const today = `${now.getFullYear()}-${month}-${day}`
+  const startOfDay = `${today}T00:00`
+  const endOfDay = `${today}T23:59`
+
   eventModalMode.value = 'add'
+  eventForm.registrationMode = 'STANDARD'
+  eventForm.auditStatus = 'pending'
   eventForm.id = ''
   eventForm.name = ''
-  eventForm.eventStartDate = ''
-  eventForm.eventEndDate = ''
-  eventForm.signupStartAt = ''
-  eventForm.signupEndAt = ''
+  eventForm.eventStartDate = startOfDay
+  eventForm.eventEndDate = endOfDay
+  eventForm.signupStartAt = startOfDay
+  eventForm.signupEndAt = endOfDay
   eventForm.venue = ''
   if (isOrganizer.value && currentUser.value?.id) {
     eventForm.schedulerId = currentUser.value.id
@@ -274,6 +296,9 @@ function openNewEventModal() {
   eventForm.regulationUploadedAt = null
   eventForm.delegationRulesEnabled = false
   eventForm.delegationRules = []
+  policyRequest++
+  entryPolicy.value = {}
+  policyReady.value = true
   pendingRegulationFile.value = null
   showEventModal.value = true
 }
@@ -290,6 +315,7 @@ function formatDateTimeForSubmit(dateTime) {
 
 async function openEditEventModal(event) {
   eventModalMode.value = 'edit'
+  eventForm.registrationMode = event.registrationMode || 'STANDARD'
   eventForm.id = event.id
   eventForm.name = event.name || ''
   eventForm.eventStartDate = formatDateTimeForInput(event.gameStart || event.eventStartDate || '')
@@ -312,19 +338,28 @@ async function openEditEventModal(event) {
   eventForm.delegationRules = []
   pendingRegulationFile.value = null
   showEventModal.value = true
+  const request = ++policyRequest
+  entryPolicy.value = {}
+  policyReady.value = eventForm.registrationMode === 'SPORTS_MEET'
+  if (policyReady.value) return
   try {
     const response = await eventApi.getDelegationRules(normalizeEventId(event.id))
+    if (request !== policyRequest) return
+    entryPolicy.value = response.data?.policy || {}
     eventForm.delegationRulesEnabled = Boolean(response.data?.enabled)
     eventForm.delegationRules = (response.data?.rules || []).map(rule => ({
       delegationNo: Number(rule.delegationNo),
       maxAthletes: rule.maxAthletes ?? ''
     }))
+    policyReady.value = true
   } catch (error) {
+    if (request !== policyRequest) return
     showToast('队伍人数规则加载失败，请关闭弹窗后重试', 'error')
   }
 }
 
 function closeEventModal() {
+  policyRequest++
   showEventModal.value = false
 }
 
@@ -367,7 +402,19 @@ function buildDelegationRulesPayload() {
   }))
 }
 
+function buildEntryPolicyPayload() {
+  const policy = entryPolicy.value
+  const multi = eventForm.delegationRulesEnabled
+  const limit = value => value == null || value === '' ? null : Number(value)
+  return {
+    maxAthletesPerUnit: limit(policy.maxAthletesPerUnit),
+    maxDelegations: multi ? limit(policy.maxDelegations) : null,
+    requirePreviousFull: multi && Boolean(policy.requirePreviousFull)
+  }
+}
+
 function handleSaveEvent() {
+  if (!policyReady.value || savingEvent.value) return
   if (!canEditEvent.value) {
     showToast('赛事已通过审核，不可编辑', 'error')
     return
@@ -417,32 +464,44 @@ async function saveEvent() {
     return
   }
 
-  let eventInfoPersisted = false
+  const policy = buildEntryPolicyPayload()
+  const rules = buildDelegationRulesPayload()
+  if (eventForm.registrationMode !== 'SPORTS_MEET') {
+    const { maxAthletesPerUnit, maxDelegations, requirePreviousFull } = policy
+    if (maxAthletesPerUnit != null && (!Number.isInteger(maxAthletesPerUnit) || maxAthletesPerUnit < 1))
+      return showToast('每单位全场运动员上限须为正整数', 'error')
+    if (maxDelegations != null && (!Number.isInteger(maxDelegations) || maxDelegations < Math.max(2, rules.length)))
+      return showToast('最多队数不能小于 2 或少于已配置的队数', 'error')
+    if (requirePreviousFull && rules.some(r => r.maxAthletes == null && r.delegationNo !== maxDelegations))
+      return showToast('要求前队报满时，除最后允许的一队外都要设置人数上限', 'error')
+  }
+
+  savingEvent.value = true
   try {
+    const eventData = {
+      name: eventForm.name.trim(),
+      registrationMode: eventForm.registrationMode,
+      date: eventForm.eventStartDate.slice(0, 10),
+      location: eventForm.venue,
+      organizerId: eventForm.schedulerId,
+      host: eventForm.organizer,
+      contact: eventForm.organizerContact,
+      coverUrl: eventForm.coverUrl,
+      signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
+      signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
+      gameStart: formatDateTimeForSubmit(eventForm.eventStartDate),
+      gameEnd: formatDateTimeForSubmit(eventForm.eventEndDate),
+      status: 'open',
+      auditStatus: 'pending',
+      entryRules: eventForm.registrationMode === 'SPORTS_MEET' ? undefined : { rules, policy }
+    }
     if (eventModalMode.value === 'add') {
-      const eventData = {
-        name: eventForm.name.trim(),
-        date: eventForm.eventStartDate.slice(0, 10),
-        location: eventForm.venue,
-        organizerId: eventForm.schedulerId,
-        host: eventForm.organizer,
-        contact: eventForm.organizerContact,
-        coverUrl: eventForm.coverUrl,
-        signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
-        signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
-        gameStart: formatDateTimeForSubmit(eventForm.eventStartDate),
-        gameEnd: formatDateTimeForSubmit(eventForm.eventEndDate),
-        status: 'open',
-        auditStatus: eventForm.auditStatus || 'pending',
-      }
       const createResponse = await eventApi.create(eventData)
       const createdId = createResponse.data?.id
       if (!createdId) throw new Error('赛事创建成功但未返回赛事ID')
 
       eventForm.id = `em-${createdId}`
       eventForm.auditStatus = 'pending'
-      eventInfoPersisted = true
-      await eventApi.updateDelegationRules(createdId, buildDelegationRulesPayload())
       if (pendingRegulationFile.value) {
         try {
           const updated = await uploadRegulation(createdId, pendingRegulationFile.value)
@@ -456,27 +515,9 @@ async function saveEvent() {
       }
       showToast(pendingRegulationFile.value ? '赛事及规程添加成功' : '赛事添加成功', 'success')
     } else {
-      const eventData = {
-        id: parseInt(eventForm.id.replace('em-', '')),
-        name: eventForm.name.trim(),
-        date: eventForm.eventStartDate.slice(0, 10),
-        location: eventForm.venue,
-        organizerId: eventForm.schedulerId,
-        host: eventForm.organizer,
-        contact: eventForm.organizerContact,
-        coverUrl: eventForm.coverUrl,
-        signupStart: formatDateTimeForSubmit(eventForm.signupStartAt),
-        signupEnd: formatDateTimeForSubmit(eventForm.signupEndAt),
-        gameStart: formatDateTimeForSubmit(eventForm.eventStartDate),
-        gameEnd: formatDateTimeForSubmit(eventForm.eventEndDate),
-        status: 'open',
-        auditStatus: 'pending',
-      }
-      await eventApi.update(eventData)
-      eventInfoPersisted = true
-      await eventApi.updateDelegationRules(eventData.id, buildDelegationRulesPayload())
+      await eventApi.update({ ...eventData, id: normalizeEventId(eventForm.id) })
       showToast(
-        eventForm.auditStatus === 'rejected'
+        ['approved', 'rejected'].includes(eventForm.auditStatus)
           ? '赛事已重新提交，等待审核'
           : '赛事信息更新成功',
         'success'
@@ -487,13 +528,9 @@ async function saveEvent() {
     loadEvents()
   } catch (error) {
     console.error('保存赛事失败:', error)
-    if (eventInfoPersisted) {
-      eventModalMode.value = 'edit'
-      await loadEvents()
-      showToast(`赛事基本信息已保存，但队伍人数规则保存失败：${error.message || '请重试'}`, 'warning')
-      return
-    }
     showToast('保存失败：' + (error.message || '未知错误'), 'error')
+  } finally {
+    savingEvent.value = false
   }
 }
 
@@ -561,6 +598,9 @@ function newEvent() {
 }
 
 function handleExportOrderBook() {
+  if (events.value.some(e => checkedEventIds.value.includes(e.id) && e.registrationMode === 'SPORTS_MEET')) {
+    showToast('运动会请进入专用报名页面导出编排名单', 'warning'); return
+  }
   if (checkedEventIds.value.length === 0) {
     showToast('请先选择一个赛事', 'error')
     return
@@ -583,6 +623,9 @@ async function confirmExportOrderBook(format) {
 }
 
 async function exportSignupInfo() {
+  if (events.value.some(e => checkedEventIds.value.includes(e.id) && e.registrationMode === 'SPORTS_MEET')) {
+    showToast('运动会请进入专用报名页面导出编排名单', 'warning'); return
+  }
   const selectedEventIds = checkedEventIds.value.map(id => parseInt(id.replace('em-', '')))
   await exportMultipleEvents(
     selectedEventIds,
@@ -667,14 +710,11 @@ function closeParticipationModal() {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>赛事管理</h1>
-
     <section class="query-block event-query">
       <div class="event-query-grid">
         <label>
           <span>赛事名称</span>
-          <input v-model="eventFilter.name" type="text" placeholder="请输入赛事名称" />
+          <input v-model="eventFilter.name" type="text" />
         </label>
         <label>
           <span>审核状态</span>
@@ -706,8 +746,13 @@ function closeParticipationModal() {
     <section class="table-shell">
       <div class="table-head-actions split event-actions-row">
         <div class="event-actions-left">
-          <button class="btn btn-primary" type="button" @click="showAllEvents">显示全部赛事</button>
-          <button class="btn btn-primary" type="button" @click="newEvent">新增</button>
+          <button class="btn btn-primary" type="button" @click="newEvent">新增赛事</button>
+          <button v-if="aiEventBuilderEnabled" class="btn btn-outline builder-entry" type="button" @click="router.push({ name: 'event-builder' })">
+            <Sparkles :size="16" aria-hidden="true" /> AI 创建赛事
+          </button>
+          <button v-if="aiEventBuilderV2Enabled" class="btn btn-outline builder-entry" type="button" @click="router.push({ name: 'event-builder-v2' })">
+            <Sparkles :size="16" aria-hidden="true" /> AI 建赛 V2
+          </button>
         </div>
         <div class="event-actions-right">
           <button class="btn btn-green" type="button" :disabled="orderBookExporting" @click="handleExportOrderBook">
@@ -719,10 +764,12 @@ function closeParticipationModal() {
         </div>
       </div>
 
+      <label>赛事类型 <select v-model="eventFilter.registrationMode"><option value="">全部</option><option value="STANDARD">其他赛事</option><option value="SPORTS_MEET">运动会</option></select></label>
       <div class="table-wrap">
         <table class="data-table event-table">
           <thead>
             <tr>
+              <th class="event-id-col">赛事ID</th>
               <th class="check-col"><input type="checkbox" :checked="allEventsChecked" @change="toggleCheckAllEvents" /></th>
               <th>赛事名称</th>              <th>比赛开始日期</th>
               <th>比赛结束日期</th>
@@ -736,8 +783,9 @@ function closeParticipationModal() {
           </thead>
           <tbody>
             <tr v-for="item in pagedEvents" :key="item.id">
+              <td class="event-id-col">{{ normalizeEventId(item.id) }}</td>
               <td class="check-col"><input type="checkbox" :checked="checkedEventIds.includes(item.id)" @change="toggleCheckOneEvent(item.id)" /></td>
-              <td>{{ item.name }}</td>
+              <td>{{ item.name }} <small v-if="item.registrationMode === 'SPORTS_MEET'">运动会</small></td>
               <td>{{ item.eventStartDate }}</td>
               <td>{{ item.eventEndDate }}</td>
               <td>{{ item.signupStartAt }}</td>
@@ -750,12 +798,14 @@ function closeParticipationModal() {
                 'reject': item.auditStatus === 'rejected' 
               }">{{ auditStatusLabel(item.auditStatus) }}</span></td>
               <td class="op-col">
-                <button class="text-op" type="button" @click="openParticipationModal(item)">确认单位</button>
+                <button v-if="item.registrationMode === 'SPORTS_MEET'" class="text-op" type="button" @click="router.push(`/admin/sports-meet/${item.id.replace('em-','')}`)">运动会报名</button>
+                <button v-if="item.registrationMode !== 'SPORTS_MEET'" class="text-op" @click="openWorkspace(item)">赛事主页</button>
+                <button v-if="item.registrationMode !== 'SPORTS_MEET'" class="text-op" type="button" @click="openParticipationModal(item)">确认单位</button>
                 <button class="text-op" type="button" @click="editEvent(item)">编辑</button>
                 <button class="text-op danger" type="button" @click="deleteEvent(item.id, item.name)">删除</button>
               </td>
             </tr>
-            <tr v-if="pagedEvents.length === 0"><td colspan="10" class="empty-cell">暂无匹配赛事</td></tr>
+            <tr v-if="pagedEvents.length === 0"><td colspan="11" class="empty-cell">暂无匹配赛事</td></tr>
           </tbody>
         </table>
       </div>
@@ -796,7 +846,7 @@ function closeParticipationModal() {
     <div class="modal-mask" v-if="showEventModal" @click.self="closeEventModal">
       <section class="event-modal">
         <header class="event-modal-head">
-          <h3>赛事操作</h3>
+          <h3>{{ eventModalMode === 'add' ? '新增赛事' : canEditEvent ? '编辑赛事' : '赛事详情' }}</h3>
           <button type="button" class="modal-close" @click="closeEventModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -809,6 +859,7 @@ function closeParticipationModal() {
           <div class="event-form-grid">
             <label>
               <span class="required">赛事名称:</span>
+              <select v-model="eventForm.registrationMode" aria-label="赛事类型" :disabled="eventModalMode !== 'add'"><option value="STANDARD">其他赛事（跆拳道、拳击等）</option><option value="SPORTS_MEET">运动会 · 大学田径模板</option></select>
               <input v-model="eventForm.name" type="text" :disabled="!canEditEvent" />
             </label>
           </div>
@@ -816,7 +867,7 @@ function closeParticipationModal() {
           <section class="image-upload-section">
             <div class="image-preview-box">
               <img v-if="eventForm.coverUrl" :src="getThumbnailUrl(eventForm.coverUrl, { width: 960, height: 540, quality: 86 })" alt="赛事图" decoding="async" />
-              <span v-else>赛事图</span>
+              <ImageIcon v-else :size="32" aria-hidden="true" />
             </div>
             <div class="image-upload-actions">
               <button class="btn btn-primary" type="button" :disabled="!canEditEvent" @click="openEventCoverUpload">上传赛事图</button>
@@ -834,7 +885,7 @@ function closeParticipationModal() {
             <div>
               <h4>赛事规程（选填）</h4>
               <p v-if="pendingRegulationFile">{{ pendingRegulationFile.name }}</p>
-              <p v-else>可选择一份不超过50MB的PDF或Word文件，赛事创建成功后自动上传。</p>
+              <p v-else>PDF / Word ≤ 50 MB</p>
             </div>
             <div class="pending-regulation-actions">
               <input ref="eventRegulationInput" class="hidden-file-input" type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" @change="handlePendingRegulationChange" />
@@ -849,6 +900,7 @@ function closeParticipationModal() {
             title="赛事规程"
             @updated="applyRegulationUpdate"
           />
+          <BuilderManualChecks v-if="eventModalMode !== 'add' && eventForm.id" :event-id="normalizeEventId(eventForm.id)" />
 
           <div class="event-form-grid two-col">
             <label>
@@ -861,17 +913,27 @@ function closeParticipationModal() {
             </label>
           </div>
 
-          <section class="delegation-rule-section">
+          <section v-if="eventForm.registrationMode !== 'SPORTS_MEET'" class="delegation-rule-section">
+            <div class="delegation-rule-list">
+              <label>
+                <span>每单位全场运动员上限</span>
+                <input v-model="entryPolicy.maxAthletesPerUnit" type="number" min="1" step="1" placeholder="不限" :disabled="!canEditEvent || !policyReady" />
+              </label>
+              <label v-if="eventForm.delegationRulesEnabled">
+                <span>每单位最多队数</span>
+                <input v-model="entryPolicy.maxDelegations" type="number" min="2" step="1" placeholder="不限" :disabled="!canEditEvent" />
+              </label>
+            </div>
+            <p>兼项只计一次，带队成员不计入运动员人数。</p>
             <label class="delegation-rule-toggle">
               <input
                 v-model="eventForm.delegationRulesEnabled"
                 type="checkbox"
-                :disabled="!canEditEvent"
+                :disabled="!canEditEvent || !policyReady"
                 @change="toggleDelegationRules"
               />
               <span>启用多队报名</span>
             </label>
-            <p>运动员按一队、二队等分队；教练、领队和工作人员由单位共享，不计入每队人数。</p>
             <template v-if="eventForm.delegationRulesEnabled">
               <div class="delegation-rule-list">
                 <label v-for="rule in eventForm.delegationRules" :key="rule.delegationNo">
@@ -895,7 +957,11 @@ function closeParticipationModal() {
                   @click="removeDelegationRule"
                 >移除最后一条</button>
               </div>
-              <p>未单独配置的后续队伍，自动沿用最后一条人数规则。</p>
+              <p>后续队伍沿用最后一条人数规则。</p>
+              <label class="delegation-rule-toggle">
+                <input v-model="entryPolicy.requirePreviousFull" type="checkbox" :disabled="!canEditEvent" />
+                前一队报满才可开下一队
+              </label>
             </template>
           </section>
 
@@ -941,13 +1007,13 @@ function closeParticipationModal() {
         </div>
 
         <div class="modal-actions roomy-actions">
-          <button 
-            class="btn btn-primary" 
-            :class="{ disabled: !canEditEvent }" 
-            :disabled="!canEditEvent"
-            type="button" 
+          <span v-if="canEditEvent && eventForm.auditStatus === 'approved'" class="audit-reminder">重新审核期间将暂停报名</span>
+          <button
+            class="btn btn-primary"
+            :disabled="!canEditEvent || !policyReady || savingEvent"
+            type="button"
             @click="handleSaveEvent"
-          >{{ eventModalMode === 'add' ? '保存' : '保存' }}</button>
+          >{{ savingEvent ? '保存中…' : eventForm.auditStatus === 'approved' ? '保存并重新提交审核' : '保存' }}</button>
           <button class="btn btn-outline" type="button" @click="closeEventModal">取消</button>
         </div>
       </section>
@@ -995,8 +1061,6 @@ function closeParticipationModal() {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .event-query .event-query-grid { display: grid; grid-template-columns: minmax(220px, 1.3fr) minmax(160px, 0.8fr) minmax(180px, 0.9fr) auto; gap: 0.85rem; align-items: end; }
 .event-query .event-query-grid label { max-width: 430px; display: grid; gap: 0.35rem; }
@@ -1007,12 +1071,14 @@ function closeParticipationModal() {
 .query-actions.vertical .btn { min-width: 104px; }
 .event-actions-row { justify-content: space-between; gap: 0.8rem; }
 .event-actions-left, .event-actions-right { display: inline-flex; gap: 0.55rem; flex-wrap: wrap; }
+.builder-entry { display: inline-flex; align-items: center; gap: 6px; }
 .table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
 .table-head-actions.split { justify-content: flex-start; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
 .event-table { min-width: 1320px; }
+.event-id-col { min-width: 72px; white-space: nowrap; }
 .data-table th, .data-table td { border-bottom: 1px solid #e5e7eb; padding: 0.62rem 0.55rem; text-align: center; }
 .data-table th { background: #f1f5f9; color: #334155; font-weight: 620; white-space: nowrap; }
 .data-table td { color: #1f2937; }
@@ -1087,12 +1153,13 @@ function closeParticipationModal() {
 .pending-regulation-section h4 { margin: 0; color: #0f172a; font-size: 1rem; }
 .pending-regulation-section p { margin: 0.35rem 0 0; overflow-wrap: anywhere; color: #64748b; font-size: 0.88rem; }
 .pending-regulation-actions { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; }
+.audit-reminder { color: #92400e; font-size: 0.86rem; }
 .delegation-rule-section { margin-bottom: 1rem; padding: 1rem; border: 1px solid #dbeafe; border-radius: 10px; background: #f8fbff; }
 .delegation-rule-section p { margin: 0.45rem 0; color: #64748b; font-size: 0.86rem; }
 .delegation-rule-toggle { display: inline-flex; align-items: center; gap: 0.55rem; color: #0f172a; font-weight: 650; }
 .delegation-rule-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; margin-top: 0.85rem; }
 .delegation-rule-list label { display: grid; gap: 0.35rem; color: #334155; font-size: 0.9rem; }
-.delegation-rule-list input { height: 40px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 0 0.7rem; }
+.delegation-rule-list input { min-width: 0; width: 100%; box-sizing: border-box; height: 40px; border: 1px solid #cbd5e1; border-radius: 7px; padding: 0 0.7rem; }
 .delegation-rule-actions { display: flex; gap: 0.55rem; margin-top: 0.8rem; }
 .hidden-file-input { display: none; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.6rem; }

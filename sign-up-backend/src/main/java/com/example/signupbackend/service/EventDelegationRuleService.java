@@ -1,5 +1,6 @@
 package com.example.signupbackend.service;
 
+import com.example.signupbackend.entity.EventEntryPolicy;
 import com.example.signupbackend.entity.EventDelegationRule;
 import com.example.signupbackend.entity.EventDelegationRulesVO;
 
@@ -15,4 +16,6 @@ public interface EventDelegationRuleService {
     boolean isDelegationAllowed(List<EventDelegationRule> rules, int delegationNo);
 
     Integer resolveMaxAthletes(List<EventDelegationRule> rules, int delegationNo);
+
+    EventDelegationRulesVO replaceRules(Long eventId, List<EventDelegationRule> rules, EventEntryPolicy policy);
 }

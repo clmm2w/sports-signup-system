@@ -1,3 +1,5 @@
+import { aiEventBuilderEnabled, aiEventBuilderV2Enabled } from '../utils/eventBuilder'
+import { getBackofficeSelectedEvent } from '../composables/useBackofficeEventContext'
 import { createRouter, createWebHistory } from 'vue-router'
 
 import { useAuth } from '../composables/useAuth'
@@ -26,12 +28,16 @@ const router = createRouter({
     { path: '/events/:eventId', name: 'event-detail', component: EventDetailView },
     { path: '/badge-verify', name: 'badge-verify', component: BadgeVerifyView },
     { path: '/profile', name: 'profile', component: ProfileView, meta: { requiresAuth: true } },
+    ...(aiEventBuilderV2Enabled ? [{ path: '/admin/event-builder-v2', name: 'event-builder-v2', component: () => import('../views/admin/builder/EventBuilderV2.vue'), meta: { requiresAuth: true, requiresBackoffice: true } }] : []),
+    ...(aiEventBuilderEnabled ? [{ path: '/admin/event-builder', name: 'event-builder', component: () => import('../views/admin/builder/EventBuilder.vue'), meta: { requiresAuth: true, requiresBackoffice: true } }] : []),
+    { path: '/events/:eventId/sports-meet', name: 'unit-sports-meet', component: () => import('../views/admin/sports/SportsMeet.vue'), meta: { requiresAuth: true, requiresUnitAdmin: true } },
     { path: '/unit-detail', name: 'unit-detail', component: UnitDetailView, meta: { requiresAuth: true, requiresUnitAdmin: true } },
     {
       path: '/admin',
       component: AdminConsoleView,
       meta: { requiresAuth: true, requiresBackoffice: true },
       children: [
+        { path: 'sports-meet/:eventId', name: 'sports-meet', component: () => import('../views/admin/sports/SportsMeet.vue') },
         { path: '', redirect: '/admin/dashboard' },
         { path: 'dashboard', name: 'admin-dashboard', component: () => import('../views/admin/modules/AdminDashboard.vue') },
         { path: 'user', name: 'admin-user', component: () => import('../views/admin/modules/UserManagement.vue') },
@@ -39,6 +45,7 @@ const router = createRouter({
         { path: 'audit-event', name: 'admin-audit-event', component: () => import('../views/admin/modules/AuditEvent.vue') },
         { path: 'event', name: 'admin-event', component: () => import('../views/admin/modules/EventManagement.vue') },
         { path: 'event-home', name: 'admin-event-home', component: () => import('../views/admin/modules/EventHome.vue') },
+        { path: 'arrangement', name: 'admin-arrangement', component: () => import('../views/admin/modules/EventArrangement.vue') },
         { path: 'group', name: 'admin-group', component: () => import('../views/admin/modules/GroupManagement.vue') },
         { path: 'level', name: 'admin-level', component: () => import('../views/admin/modules/LevelManagement.vue') },
         { path: 'project-catalog', name: 'admin-project-catalog', component: () => import('../views/admin/modules/ProjectCatalogManagement.vue') },
@@ -50,6 +57,7 @@ const router = createRouter({
         { path: 'org-dashboard', name: 'organizer-dashboard', component: () => import('../views/admin/organizer/OrganizerDashboard.vue'), meta: { role: 'organizer' } },
         { path: 'org-event', name: 'organizer-event', component: () => import('../views/admin/modules/EventManagement.vue'), meta: { role: 'organizer' } },
         { path: 'org-event-home', name: 'organizer-event-home', component: () => import('../views/admin/organizer/OrganizerEventHome.vue'), meta: { role: 'organizer' } },
+        { path: 'org-arrangement', name: 'organizer-arrangement', component: () => import('../views/admin/modules/EventArrangement.vue'), meta: { role: 'organizer' } },
         { path: 'org-signup', name: 'organizer-signup', component: () => import('../views/admin/organizer/OrganizerSignupManagement.vue'), meta: { role: 'organizer' } },
         { path: 'org-single-signup', name: 'organizer-single-signup', component: () => import('../views/admin/organizer/OrganizerSingleSignup.vue'), meta: { role: 'organizer' } },
         { path: 'org-config', name: 'organizer-config', component: () => import('../views/admin/organizer/OrganizerEventConfig.vue'), meta: { role: 'organizer' } },
@@ -182,6 +190,10 @@ router.beforeEach(async (to) => {
     }
   }
 
+  const meet = getBackofficeSelectedEvent(user)
+  if (meet?.registrationMode === 'SPORTS_MEET' && ['admin-signup','org-single-signup','admin-group','admin-level','org-group','org-level','org-config'].includes(to.name)) {
+    return { name: 'sports-meet', params: { eventId: meet.id }, replace: true }
+  }
   return true
 })
 

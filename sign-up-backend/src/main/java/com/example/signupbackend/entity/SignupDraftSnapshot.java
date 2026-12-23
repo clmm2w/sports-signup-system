@@ -11,4 +11,5 @@ public class SignupDraftSnapshot {
     private SignupSubmissionRequest payload;
     private LocalDateTime updatedAt;
     private boolean changed;
+    private String contentHash;
 }

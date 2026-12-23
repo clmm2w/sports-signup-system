@@ -7,6 +7,7 @@ import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.mapper.SignupParticipantMapper;
 import com.example.signupbackend.mapper.SignupParticipantMemberMapper;
 import com.example.signupbackend.service.SignupParticipantService;
+import com.example.signupbackend.service.SignupParticipantNumberService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
@@ -27,6 +28,9 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
 
     @Autowired
     private SignupDetailMapper signupDetailMapper;
+
+    @Autowired
+    private SignupParticipantNumberService participantNumberService;
 
     @Override
     @Transactional
@@ -127,9 +131,7 @@ public class SignupParticipantServiceImpl implements SignupParticipantService {
     }
 
     private String generateNextNumber(Long eventId) {
-        Integer maxNumber = signupParticipantMapper.findMaxNumberByEventId(eventId);
-        int nextNumber = (maxNumber == null) ? 1 : maxNumber + 1;
-        return String.format("%03d", nextNumber);
+        return participantNumberService.nextNumber(eventId);
     }
 
     private List<Long> normalizeAthleteIds(List<Long> athleteIds) {

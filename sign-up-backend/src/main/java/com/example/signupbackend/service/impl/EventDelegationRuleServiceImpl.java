@@ -3,6 +3,7 @@ package com.example.signupbackend.service.impl;
 import com.example.signupbackend.entity.DelegationAthleteCount;
 import com.example.signupbackend.entity.DelegationAthleteAssignment;
 import com.example.signupbackend.entity.Event;
+import com.example.signupbackend.entity.EventEntryPolicy;
 import com.example.signupbackend.entity.EventDelegationRule;
 import com.example.signupbackend.entity.EventDelegationRulesVO;
 import com.example.signupbackend.mapper.EventDelegationRuleMapper;
@@ -35,28 +36,41 @@ public class EventDelegationRuleServiceImpl implements EventDelegationRuleServic
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
-        return toVO(ruleMapper.findByEventId(eventId));
+        return toVO(ruleMapper.findByEventId(eventId), event.entryPolicy());
     }
 
     @Override
-    @Transactional
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public EventDelegationRulesVO replaceRules(Long eventId, List<EventDelegationRule> requestedRules) {
+        return replaceRules(eventId, requestedRules, null);
+    }
+
+    @Override
+    @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public EventDelegationRulesVO replaceRules(Long eventId, List<EventDelegationRule> requestedRules,
+                                                EventEntryPolicy requestedPolicy) {
         Event event = eventMapper.findByIdForUpdate(eventId);
         if (event == null) {
             throw new IllegalArgumentException("赛事不存在");
         }
         List<EventDelegationRule> rules = normalize(eventId, requestedRules);
-        validateEffectiveSignups(eventId, rules);
+        // Older clients only send rules. Do not silently remove an existing policy.
+        EventEntryPolicy policy = requestedPolicy == null ? event.entryPolicy() : requestedPolicy;
+        policy.validateDefinition(rules.stream().map(EventDelegationRule::getMaxAthletes).toList());
+        validateEffectiveSignups(eventId, rules, policy);
+        if (!policy.equals(event.entryPolicy())) ruleMapper.savePolicy(eventId, policy);
         ruleMapper.deleteByEventId(eventId);
         for (EventDelegationRule rule : rules) {
             ruleMapper.insert(rule);
         }
-        return toVO(ruleMapper.findByEventId(eventId));
+        return toVO(ruleMapper.findByEventId(eventId), policy);
     }
 
     @Override
     public void validateEffectiveSignups(Long eventId) {
-        validateEffectiveSignups(eventId, ruleMapper.findByEventId(eventId));
+        Event event = eventMapper.findById(eventId);
+        validateEffectiveSignups(eventId, ruleMapper.findByEventId(eventId),
+                event == null ? EventEntryPolicy.DEFAULT : event.entryPolicy());
     }
 
     @Override
@@ -112,7 +126,7 @@ public class EventDelegationRuleServiceImpl implements EventDelegationRuleServic
         return sorted;
     }
 
-    private void validateEffectiveSignups(Long eventId, List<EventDelegationRule> rules) {
+    private void validateEffectiveSignups(Long eventId, List<EventDelegationRule> rules, EventEntryPolicy policy) {
         Map<Long, Map<Long, Integer>> athleteDelegationsBySignup = new HashMap<>();
         Map<Long, Set<Integer>> usedDelegationsBySignup = new HashMap<>();
         for (DelegationAthleteAssignment assignment : ruleMapper.findEffectiveAthleteAssignments(eventId)) {
@@ -139,12 +153,15 @@ public class EventDelegationRuleServiceImpl implements EventDelegationRuleServic
             }
         }
 
+        Map<Long, Map<Integer, Integer>> counts = new HashMap<>();
         for (DelegationAthleteCount count : ruleMapper.findEffectiveAthleteCounts(eventId)) {
             int delegationNo = count.getDelegationNo() == null ? 1 : count.getDelegationNo();
             if (!isDelegationAllowed(rules, delegationNo)) {
                 throw new IllegalArgumentException("已有待审核或已通过报名正在使用"
                         + formatDelegationName(delegationNo) + "，不能停用该队伍");
             }
+            counts.computeIfAbsent(count.getSignupId(), ignored -> new HashMap<>())
+                    .put(delegationNo, count.getAthleteCount());
             Integer max = resolveMaxAthletes(rules, delegationNo);
             if (max != null && count.getAthleteCount() != null && count.getAthleteCount() > max) {
                 throw new IllegalArgumentException("已有待审核或已通过报名的"
@@ -152,11 +169,14 @@ public class EventDelegationRuleServiceImpl implements EventDelegationRuleServic
                         + count.getAthleteCount() + "名运动员，不能将上限调整为" + max + "人");
             }
         }
+        var limits = rules.stream().map(EventDelegationRule::getMaxAthletes).toList();
+        counts.values().forEach(roster -> policy.validateRoster(limits, roster));
     }
 
-    private EventDelegationRulesVO toVO(List<EventDelegationRule> rules) {
+    private EventDelegationRulesVO toVO(List<EventDelegationRule> rules, EventEntryPolicy policy) {
         EventDelegationRulesVO vo = new EventDelegationRulesVO();
         vo.setRules(rules == null ? List.of() : rules);
+        vo.setPolicy(policy);
         vo.setEnabled(rules != null && !rules.isEmpty());
         return vo;
     }

@@ -1,4 +1,5 @@
 <script setup>
+import SportsMeetSignupList from '../../../components/SportsMeetSignupList.vue'
 import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
@@ -84,7 +85,7 @@ async function loadEvents() {
     const res = isOrganizer.value
       ? await eventApi.getMyEvents()
       : await eventApi.getList()
-    eventList.value = res.data || []
+    eventList.value = (res.data || []).filter(e => e.registrationMode !== 'SPORTS_MEET')
   } catch (error) {
     console.error('加载赛事列表失败:', error)
   }
@@ -111,6 +112,7 @@ function formatSignupRow(signup) {
     unitName: unit?.name || '未知单位',
     userId: signup.userId,
     status: signup.status || 'pending',
+    revision: signup.revision,
     createdAt: signup.createdAt ? new Date(signup.createdAt).toLocaleString('zh-CN') : ''
   }
 }
@@ -383,6 +385,18 @@ function closeAuditModal() {
   auditComment.value = ''
 }
 
+async function reportAuditError(error, fallback) {
+  const code = Number(error?.code || error?.original?.response?.status)
+  if (code === 409) {
+    closeAuditModal()
+    checkedSignupIds.value = []
+    await Promise.all([loadSignups(), loadParticipationRows()])
+    showToast(error.message || '报名已更新，请重新查看名单后审核', 'warning')
+    return
+  }
+  showToast(error.message || fallback, 'error')
+}
+
 async function approveSignup() {
   if (!currentSignup.value) return
 
@@ -394,23 +408,18 @@ async function approveSignup() {
       s.unitId === currentSignup.value.unitId && 
       s.status === 'approved'
     )
-    
     if (hasApprovedSignup) {
       showToast('该单位已有报名通过此赛事，无法再次通过', 'error')
       loading.value = false
       return
     }
 
-    await signupApi.audit(parseInt(currentSignup.value.id), 'approved')
-    const index = signups.value.findIndex(item => item.id === currentSignup.value.id)
-    if (index > -1) {
-      signups.value[index].status = 'approved'
-    }
-    await loadParticipationRows()
+    await signupApi.audit(Number(currentSignup.value.id), 'approved', '', currentSignup.value.revision)
+    await Promise.all([loadSignups(), loadParticipationRows()])
     showToast('审核通过', 'success')
     closeAuditModal()
   } catch (error) {
-    showToast(error.message || '审核失败', 'error')
+    await reportAuditError(error, '审核失败')
   } finally {
     loading.value = false
   }
@@ -421,14 +430,12 @@ async function rejectSignup() {
 
   loading.value = true
   try {
-    await signupApi.audit(parseInt(currentSignup.value.id), 'rejected', auditComment.value)
-    const index = signups.value.findIndex(item => item.id === currentSignup.value.id)
-    if (index > -1) {
-      signups.value[index].status = 'rejected'
-    }
-    await loadParticipationRows()
+    await signupApi.audit(Number(currentSignup.value.id), 'rejected', auditComment.value, currentSignup.value.revision)
+    await Promise.all([loadSignups(), loadParticipationRows()])
     showToast('已驳回', 'success')
     closeAuditModal()
+  } catch (error) {
+    await reportAuditError(error, '驳回失败')
   } finally {
     loading.value = false
   }
@@ -443,12 +450,16 @@ async function batchApprove() {
   loading.value = true
   try {
     const checkedSignups = signups.value.filter(s => checkedSignupIds.value.includes(s.id))
+    if (checkedSignups.length !== checkedSignupIds.value.length) {
+      checkedSignupIds.value = []
+      showToast('名单已更新，请重新选择要审核的报名', 'warning')
+      return
+    }
     if (checkedSignups.some(item => !canAuditSignup(item))) {
       showToast('尚未提交或已撤回的报名需等待单位重新提交后再审核', 'warning')
       loading.value = false
       return
     }
-    
     for (const signup of checkedSignups) {
       const existingSignups = await signupApi.getByEventId(signup.eventId)
       const hasApprovedSignup = existingSignups.data?.some(s => 
@@ -456,7 +467,6 @@ async function batchApprove() {
         s.unitId === signup.unitId && 
         s.status === 'approved'
       )
-      
       if (hasApprovedSignup) {
         showToast(`单位「${signup.unitName}」已有报名通过此赛事`, 'error')
         loading.value = false
@@ -466,18 +476,13 @@ async function batchApprove() {
 
     if (!window.confirm(`确认通过已选的 ${checkedSignupIds.value.length} 个单位报名吗？`)) return
 
-    await signupApi.approveBatch(checkedSignupIds.value.map(id => parseInt(id)))
-    signups.value.forEach(item => {
-      if (checkedSignupIds.value.includes(item.id)) {
-        item.status = 'approved'
-      }
-    })
-    await loadParticipationRows()
+    await signupApi.approveBatch(checkedSignups)
+    await Promise.all([loadSignups(), loadParticipationRows()])
     checkedSignupIds.value = []
     signupCurrentPage.value = 1
     showToast('批量审核通过成功', 'success')
   } catch (error) {
-    showToast(error.message || '批量审核失败', 'error')
+    await reportAuditError(error, '批量审核失败')
   } finally {
     loading.value = false
   }
@@ -492,6 +497,11 @@ async function batchReject() {
   loading.value = true
   try {
     const checkedSignups = signups.value.filter(s => checkedSignupIds.value.includes(s.id))
+    if (checkedSignups.length !== checkedSignupIds.value.length) {
+      checkedSignupIds.value = []
+      showToast('名单已更新，请重新选择要审核的报名', 'warning')
+      return
+    }
     if (checkedSignups.some(item => !canAuditSignup(item))) {
       showToast('尚未提交或已撤回的报名需等待单位重新提交后再审核', 'warning')
       loading.value = false
@@ -503,18 +513,13 @@ async function batchReject() {
       loading.value = false
       return
     }
-    await signupApi.rejectBatch(checkedSignupIds.value.map(id => parseInt(id)), reason)
-    signups.value.forEach(item => {
-      if (checkedSignupIds.value.includes(item.id)) {
-        item.status = 'rejected'
-      }
-    })
-    await loadParticipationRows()
+    await signupApi.rejectBatch(checkedSignups, reason)
+    await Promise.all([loadSignups(), loadParticipationRows()])
     checkedSignupIds.value = []
     signupCurrentPage.value = 1
     showToast('批量驳回成功', 'success')
   } catch (error) {
-    showToast(error.message || '批量驳回失败', 'error')
+    await reportAuditError(error, '批量驳回失败')
   } finally {
     loading.value = false
   }
@@ -605,10 +610,12 @@ async function exportCurrentSignupRoster() {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">编排方报名审核</p>
-    <h1>报名审核</h1>
-    <p class="role-note">这里只处理你负责赛事的正式报名；运动员参赛资格先由单位侧审核。</p>
-
+    <nav class="signup-type-nav" aria-label="报名类型">
+      <button type="button" class="btn btn-outline" :aria-pressed="activeSignupTab === 'audit'" @click="activeSignupTab = 'audit'">其他赛事</button>
+      <button type="button" class="btn btn-outline" :aria-pressed="activeSignupTab === 'sports'" @click="activeSignupTab = 'sports'">运动会</button>
+    </nav>
+    <SportsMeetSignupList v-if="activeSignupTab==='sports'" />
+    <template v-else>
     <section class="query-block signup-audit-query">
       <div class="participation-summary">
         <div class="summary-card"><span>已确认单位</span><strong>{{ participationStats.total }}</strong></div>
@@ -647,8 +654,8 @@ async function exportCurrentSignupRoster() {
     </section>
 
     <section class="table-shell">
-      <div class="table-head-actions split signup-audit-actions">
-        <p class="table-hint">{{ selectedParticipationEvent?.name || '请选择赛事' }}：共 {{ filteredParticipationRows.length }} 个已确认单位</p>
+      <div class="table-head-actions signup-audit-actions">
+        <p v-if="!participationLoading && filteredParticipationRows.length !== participationStats.total" class="table-hint">筛选结果 {{ filteredParticipationRows.length }} 个单位</p>
         <div class="table-action-group">
           <span v-if="selectedSignupCount" class="selection-count">已选 {{ selectedSignupCount }} 项</span>
           <button class="btn btn-green" type="button" :disabled="selectedSignupCount === 0 || loading" @click="batchApprove">批量通过</button>
@@ -716,13 +723,11 @@ async function exportCurrentSignupRoster() {
                 <template v-if="item.signupRow">
                   <button class="text-op" type="button" @click="viewFullDetail(item.signupRow)">查看详情</button>
                   <button v-if="canAuditSignup(item.signupRow)" class="text-op" type="button" @click="viewSignupDetail(item.signupRow)">审核</button>
-                  <span v-else class="muted-op">等待单位重新提交</span>
                 </template>
-                <span v-else class="muted-op">等待单位提交</span>
                 <button class="text-op danger" type="button" @click="cancelUnitParticipation(item)">取消参赛</button>
               </td>
             </tr>
-            <tr v-if="!participationLoading && filteredParticipationRows.length === 0"><td colspan="10" class="empty-cell">暂无匹配数据</td></tr>
+            <tr v-if="!participationLoading && filteredParticipationRows.length === 0"><td colspan="10" class="empty-cell">{{ selectedParticipationEvent ? '暂无匹配数据' : '请选择赛事' }}</td></tr>
             <tr v-if="participationLoading"><td colspan="10" class="empty-cell">加载中...</td></tr>
           </tbody>
         </table>
@@ -793,13 +798,14 @@ async function exportCurrentSignupRoster() {
       @export-badges="exportCurrentSignupBadges"
       @export-roster="exportCurrentSignupRoster"
     />
+    </template>
   </div>
 </template>
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
+.signup-type-nav { display: flex; gap: 0.55rem; flex-wrap: wrap; }
+.signup-type-nav [aria-pressed='true'] { background: #eff6ff; border-color: #2563eb; }
 .role-note { margin-top: 0.45rem; color: #64748b; font-size: 0.92rem; line-height: 1.55; }
 .signup-tabs { display: flex; gap: 0.5rem; margin-top: 1rem; border-bottom: 1px solid #e5e7eb; }
 .tab-btn { border: none; background: transparent; color: #64748b; padding: 0.65rem 0.9rem; cursor: pointer; font-weight: 700; border-bottom: 2px solid transparent; }
@@ -823,11 +829,10 @@ async function exportCurrentSignupRoster() {
 .query-actions.vertical .btn { min-width: 104px; }
 .table-shell { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 12px; background: #fff; padding: 0.9rem; }
 .table-head-actions { display: flex; justify-content: flex-end; margin-bottom: 0.7rem; }
-.table-head-actions.split { justify-content: space-between; align-items: center; }
-.signup-audit-actions { gap: 0.55rem; flex-wrap: wrap; }
+.signup-audit-actions { gap: 0.55rem; align-items: center; flex-wrap: wrap; }
 .table-action-group { display: flex; align-items: center; justify-content: flex-end; gap: 0.55rem; flex-wrap: wrap; }
 .selection-count { color: #1d4ed8; font-size: 0.88rem; font-weight: 700; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 999px; padding: 0.38rem 0.7rem; }
-.table-hint { margin: 0; color: #475569; font-weight: 700; }
+.table-hint { margin: 0 auto 0 0; color: #475569; font-weight: 700; }
 .table-wrap { overflow: auto; border: 1px solid #e5e7eb; border-radius: 10px; }
 .data-table { width: 100%; border-collapse: collapse; min-width: 1120px; }
 .signup-audit-table { min-width: 1000px; }
@@ -843,7 +848,6 @@ async function exportCurrentSignupRoster() {
 .text-op { border: none; background: transparent; color: #2563eb; cursor: pointer; margin-right: 0.5rem; }
 .text-op:last-child { margin-right: 0; }
 .text-op.danger { color: #dc2626; }
-.muted-op { color: #94a3b8; font-weight: 700; }
 .empty-cell { padding: 1.3rem 0.8rem; color: #64748b; }
 .participation-summary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.75rem; }
 .summary-card { border: 1px solid #e5e7eb; background: #fff; border-radius: 8px; padding: 0.75rem; display: grid; gap: 0.3rem; }

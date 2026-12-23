@@ -11,10 +11,16 @@ import com.example.signupbackend.entity.BadgeTemplateStatusVO;
 import com.example.signupbackend.entity.BadgeTemplateVersion;
 import com.example.signupbackend.entity.BadgeVerifyVO;
 import com.example.signupbackend.entity.Event;
+import com.example.signupbackend.entity.EventStaffMember;
+import com.example.signupbackend.entity.EventStaffRole;
+import com.example.signupbackend.entity.Signup;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.BadgeExportDataMapper;
+import com.example.signupbackend.mapper.EventStaffMapper;
+import com.example.signupbackend.mapper.SignupMapper;
 import com.example.signupbackend.service.BadgeExportService;
 import com.example.signupbackend.service.BadgeTemplateService;
+import com.example.signupbackend.service.BadgeTemplateStorageService;
 import com.example.signupbackend.service.EventService;
 import com.example.signupbackend.utils.BadgeLayoutSpec;
 import com.example.signupbackend.utils.DelegationNames;
@@ -30,6 +36,8 @@ import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -71,6 +79,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -82,12 +91,19 @@ import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import static com.example.signupbackend.utils.BadgeLayoutSpec.EVENT_STAFF;
+
 @Service
 public class BadgeExportServiceImpl implements BadgeExportService {
     private static final int WIDTH = BadgeLayoutSpec.WIDTH;
     private static final int HEIGHT = BadgeLayoutSpec.HEIGHT;
     private static final int QR_SIZE = BadgeLayoutSpec.QR_SIZE;
     private static final String BADGE_RENDER_VERSION = "event-template-layout-v3-adaptive-background";
+    private static final String EVENT_STAFF_RENDER_VERSION = "event-staff-layout-v2";
+    private static final long HUZHOU_BINGDAO_EVENT_ID = 49L;
+    private static final String HUZHOU_BINGDAO_BADGE_TITLE = "2026年湖州市青少年武术（兵道）比赛";
+    private static final String HUZHOU_BINGDAO_STAFF_RENDER_VERSION = "huzhou-bingdao-staff-layout-v2";
+    private static final String HOST_UNIT_LABEL = "主办单位";
     private static final String BADGE_FONT_RESOURCE = "/fonts/NotoSansSC-Regular.otf";
     private static final Color LIGHT_TEXT = Color.WHITE;
     private static final Color DARK_TEXT = new Color(15, 23, 42);
@@ -96,13 +112,14 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                     + "跆拳道公开赛杭州浙江壹贰叁ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     private static final Font BADGE_FONT = loadBadgeFont();
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("yyyy.MM.dd");
-    private static final Set<String> DEFAULT_ROLES = BadgeLayoutSpec.ROLE_SET;
+    private static final Set<String> DEFAULT_ROLES = Set.copyOf(BadgeLayoutSpec.SIGNUP_ROLES);
 
     private static final Map<String, RoleStyle> ROLE_STYLES = Map.of(
             "athlete", new RoleStyle("运动员", new Color(43, 122, 219), new Color(50, 151, 232)),
             "coach", new RoleStyle("教练员", new Color(89, 67, 177), new Color(116, 88, 210)),
             "leader", new RoleStyle("领队", new Color(26, 143, 105), new Color(36, 168, 128)),
-            "staff", new RoleStyle("工作人员", new Color(218, 123, 36), new Color(235, 147, 58))
+            "staff", new RoleStyle("工作人员", new Color(177, 76, 15), new Color(235, 147, 58)),
+            EVENT_STAFF, new RoleStyle("主办方人员", new Color(168, 35, 74), new Color(226, 69, 98))
     );
 
     @Autowired
@@ -110,6 +127,12 @@ public class BadgeExportServiceImpl implements BadgeExportService {
 
     @Autowired
     private BadgeExportDataMapper badgeExportDataMapper;
+
+    @Autowired
+    private EventStaffMapper eventStaffMapper;
+
+    @Autowired
+    private SignupMapper signupMapper;
 
     @Autowired
     private BadgeTemplateService badgeTemplateService;
@@ -155,6 +178,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         }
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public BadgeExportSnapshot prepareSnapshot(BadgeExportRequest request, User currentUser) {
         if (request == null || request.getEventId() == null) {
             throw new IllegalArgumentException("赛事ID不能为空");
@@ -167,13 +191,98 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         }
         Long unitScope = resolveUnitScope(event, currentUser);
         List<Long> signupIds = normalizeSignupIds(request.getSignupIds());
+        boolean signupScoped = request.getSignupIds() != null && !request.getSignupIds().isEmpty();
+        boolean roleScoped = request.getRoles() != null && !request.getRoles().isEmpty();
+        Long eventStaffRoleId = request.getEventStaffRoleId();
         Set<String> roles = normalizeRoles(request.getRoles());
-        List<BadgePerson> people = buildPeople(event, unitScope, signupIds, roles);
+        boolean eventStaffRequested = roles.contains(EVENT_STAFF);
+        if (eventStaffRequested || eventStaffRoleId != null) {
+            if (unitScope != null) {
+                throw new SecurityException("无权导出主办方人员名牌");
+            }
+            BadgeLayoutSpec.requireRoleAvailable(EVENT_STAFF, event.getRegistrationMode());
+        }
+        EventStaffRole selectedEventStaffRole = null;
+        if (eventStaffRoleId != null) {
+            if (signupScoped || roleScoped || eventStaffRoleId <= 0) {
+                throw new IllegalArgumentException("请选择一个有效的主办方岗位单独导出");
+            }
+            selectedEventStaffRole = eventStaffMapper.findRole(event.getId(), eventStaffRoleId);
+            if (selectedEventStaffRole == null) {
+                throw new IllegalArgumentException("该赛事没有这个主办方岗位");
+            }
+        } else if (eventStaffRequested && signupScoped) {
+            throw new IllegalArgumentException("按报名单导出时不能选择主办方人员");
+        }
+        List<BadgePerson> people = buildPeople(event, unitScope, signupIds,
+                selectedEventStaffRole == null ? roles : Set.of());
+        String rosterHash = null;
+        boolean includeStaffInFullExport = unitScope == null && !signupScoped && !roleScoped
+                && BadgeLayoutSpec.supportsEventStaff(event.getRegistrationMode());
+        if (eventStaffRequested || selectedEventStaffRole != null || includeStaffInFullExport) {
+            List<EventStaffMember> staff = eventStaffMapper.findMembers(event.getId(), eventStaffRoleId);
+            people.addAll(buildEventStaff(event, staff));
+            rosterHash = eventStaffRosterHash(event, staff);
+        }
         if (people.isEmpty()) {
             throw new IllegalArgumentException("该赛事暂无可导出的名牌");
         }
         Map<String, BadgeTemplateRef> templates = resolveRequiredTemplates(event.getId(), people);
-        return new BadgeExportSnapshot(event, people, templates, contentHash(event, people, templates));
+        Map<Long, Long> revisions = new TreeMap<>();
+        for (Signup signup : approvedSignupsForBadges(people)) {
+            revisions.put(signup.getId(), signup.getRevision());
+        }
+        String exportRoleLabel = null;
+        if (selectedEventStaffRole != null) {
+            exportRoleLabel = selectedEventStaffRole.getName();
+        } else if (roleScoped && roles.size() == 1) {
+            exportRoleLabel = BadgeLayoutSpec.roleLabel(roles.iterator().next());
+        }
+        BadgeExportSnapshot snapshot = new BadgeExportSnapshot(event, people, templates, null);
+        snapshot.setSignupRevisions(revisions);
+        snapshot.setEventStaffRoleId(eventStaffRoleId);
+        snapshot.setEventStaffRosterHash(rosterHash);
+        snapshot.setExportRoleLabel(exportRoleLabel);
+        snapshot.setContentHash(contentHash(snapshot));
+        return snapshot;
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public void requireCurrentEventStaffRoster(BadgeExportSnapshot snapshot, User currentUser) {
+        if (snapshot.getEventStaffRosterHash() == null) {
+            return;
+        }
+        requireEnabledUser(currentUser);
+        Event event = eventService.findById(snapshot.getEvent().getId());
+        if (event == null || resolveUnitScope(event, currentUser) != null) {
+            throw new SecurityException("无权下载主办方人员名牌");
+        }
+        if (!BadgeLayoutSpec.supportsEventStaff(event.getRegistrationMode())
+                || !Objects.equals(snapshot.getEventStaffRosterHash(), eventStaffRosterHash(
+                        event, eventStaffMapper.findMembers(event.getId(), snapshot.getEventStaffRoleId())))) {
+            throw new IllegalStateException("主办方人员名单已更新，请重新生成名牌");
+        }
+    }
+
+    public void requireCurrentSignupRevisions(BadgeExportSnapshot snapshot) {
+        Map<Long, Long> revisions = snapshot.getSignupRevisions() == null ? Map.of() : snapshot.getSignupRevisions();
+        for (Signup signup : approvedSignupsForBadges(snapshot.getPeople())) {
+            Long expectedRevision = revisions.get(signup.getId());
+            if (expectedRevision == null ? Boolean.TRUE.equals(signup.getRevisionRequired())
+                    : !Objects.equals(expectedRevision, signup.getRevision())) {
+                throw new IllegalStateException("报名名单已更新，请重新导出名牌");
+            }
+        }
+    }
+
+    private List<Signup> approvedSignupsForBadges(List<BadgePerson> people) {
+        List<Long> ids = people.stream().map(BadgePerson::signupId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return List.of();
+        List<Signup> signups = signupMapper.findByIds(ids);
+        if (signups.size() != ids.size() || signups.stream().anyMatch(signup -> !"approved".equals(signup.getStatus()))) {
+            throw new IllegalStateException("报名名单已更新，请重新导出名牌");
+        }
+        return signups;
     }
 
     public List<BadgeTemplateStatusVO> templateStatuses(Long eventId, User currentUser) {
@@ -188,9 +297,13 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 BadgePerson::role,
                 Collectors.counting()
         ));
+        boolean supportsEventStaff = BadgeLayoutSpec.supportsEventStaff(event.getRegistrationMode());
+        if (supportsEventStaff) {
+            counts.put(EVENT_STAFF, (long) eventStaffMapper.findMembers(eventId, null).size());
+        }
         Map<String, BadgeTemplateVersion> versions = badgeTemplateService.findCurrentMap(eventId);
         List<BadgeTemplateStatusVO> result = new ArrayList<>();
-        for (String role : BadgeLayoutSpec.ROLE_ORDER) {
+        for (String role : supportsEventStaff ? BadgeLayoutSpec.ROLE_ORDER : BadgeLayoutSpec.SIGNUP_ROLES) {
             BadgeTemplateVersion version = versions.get(role);
             BadgeTemplateStatusVO status = new BadgeTemplateStatusVO();
             status.setRole(role);
@@ -198,6 +311,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             status.setParticipantCount(Math.toIntExact(counts.getOrDefault(role, 0L)));
             status.setConfigured(version != null);
             if (version != null) {
+                status.setDefaultTemplate(BadgeTemplateStorageService.isDefault(version.getObjectKey()));
                 status.setVersionId(version.getId());
                 status.setVersion(version.getVersion());
                 status.setFileName(version.getOriginalFileName());
@@ -220,21 +334,23 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                                                            User currentUser) {
         Event event = badgeTemplateService.requireManageableEvent(eventId, currentUser);
         String normalizedRole = BadgeLayoutSpec.requireRole(role);
+        BadgeLayoutSpec.requireRoleAvailable(normalizedRole, event.getRegistrationMode());
         String normalizedKeyword = keyword == null ? "" : keyword.trim().toLowerCase(Locale.ROOT);
         int safePage = Math.max(1, page);
         int safePageSize = Math.max(1, Math.min(pageSize, 50));
         int offset = (safePage - 1) * safePageSize;
-        return buildPeople(event, null, List.of(), Set.of(normalizedRole)).stream()
+        return previewPeople(event, normalizedRole).stream()
                 .filter(person -> normalizedKeyword.isEmpty()
                         || firstNonBlank(person.name(), "").toLowerCase(Locale.ROOT).contains(normalizedKeyword)
-                        || firstNonBlank(person.unitName(), "").toLowerCase(Locale.ROOT).contains(normalizedKeyword))
+                        || firstNonBlank(person.unitName(), "").toLowerCase(Locale.ROOT).contains(normalizedKeyword)
+                        || firstNonBlank(person.customRoleLabel(), "").toLowerCase(Locale.ROOT).contains(normalizedKeyword))
                 .skip(offset)
                 .limit(safePageSize)
                 .map(person -> new BadgePreviewCandidateVO(
                         person.personKey(),
                         person.name(),
                         person.unitName(),
-                        joinNonBlank(person.name(), person.unitName())
+                        joinNonBlank(person.name(), firstNonBlank(person.customRoleLabel(), person.unitName()))
                 ))
                 .toList();
     }
@@ -242,8 +358,9 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     public byte[] previewBadge(Long eventId, String role, String personKey, User currentUser) {
         Event event = badgeTemplateService.requireManageableEvent(eventId, currentUser);
         String normalizedRole = BadgeLayoutSpec.requireRole(role);
+        BadgeLayoutSpec.requireRoleAvailable(normalizedRole, event.getRegistrationMode());
         BadgeTemplateVersion version = badgeTemplateService.requireCurrent(eventId, normalizedRole);
-        List<BadgePerson> people = buildPeople(event, null, List.of(), Set.of(normalizedRole));
+        List<BadgePerson> people = previewPeople(event, normalizedRole);
         BadgePerson person = people.stream()
                 .filter(item -> personKey != null && personKey.equals(item.personKey()))
                 .findFirst()
@@ -255,13 +372,12 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 version.getObjectKey(),
                 version.getContentSha256()
         );
-        BufferedImage background = badgeTemplateService.read(ref);
         BufferedImage template = null;
         BufferedImage photo = null;
         BufferedImage image = null;
         Path photoDirectory = null;
         try {
-            template = renderTemplate(background);
+            template = loadTemplate(event, ref);
             photoDirectory = Files.createTempDirectory("badge-preview-photo-");
             Map<String, CompletableFuture<Path>> downloads = startPhotoDownloads(
                     List.of(person),
@@ -281,7 +397,6 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             }
             throw new IllegalStateException("生成名牌预览失败：" + e.getMessage(), e);
         } finally {
-            background.flush();
             if (template != null) template.flush();
             if (photo != null) photo.flush();
             if (image != null) image.flush();
@@ -289,7 +404,18 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         }
     }
 
+    private List<BadgePerson> previewPeople(Event event, String role) {
+        if (EVENT_STAFF.equals(role)) {
+            return buildEventStaff(event, eventStaffMapper.findMembers(event.getId(), null));
+        }
+        return buildPeople(event, null, List.of(), Set.of(role));
+    }
+
     private BadgePerson demoPerson(Event event, String role) {
+        if (EVENT_STAFF.equals(role)) {
+            return new BadgePerson(role, "欧阳示例", event.getHost(), "", "", null, null, "preview-" + role,
+                    buildVerifyUrl(event, null, "preview", null), "裁判长");
+        }
         String roleLabel = BadgeLayoutSpec.roleLabel(role);
         String groupText = "athlete".equals(role) ? "男子甲组、个人竞技78KG级" : roleLabel;
         return new BadgePerson(
@@ -385,7 +511,9 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     }
 
     public String fileName(BadgeExportSnapshot snapshot) {
-        return safeFileName(snapshot.getEvent().getName()) + "_名牌.zip";
+        String eventName = safeFileName(snapshot.getEvent().getName());
+        String roleLabel = snapshot.getExportRoleLabel();
+        return eventName + (roleLabel == null ? "" : "_" + safeFileName(roleLabel)) + "_名牌.zip";
     }
 
     @PreDestroy
@@ -418,8 +546,10 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             Long signupId = longValue(payload.get("signupId"));
             Long personId = longValue(payload.get("personId"));
             String personType = stringValue(payload.get("personType"));
-            if (eventId == null || signupId == null || personId == null
-                    || (!"athlete".equals(personType) && !"coach".equals(personType))) {
+            boolean isEventStaff = EVENT_STAFF.equals(personType);
+            boolean isRegisteredPerson = "athlete".equals(personType) || "coach".equals(personType);
+            if (eventId == null || personId == null
+                    || (!isEventStaff && (!isRegisteredPerson || signupId == null))) {
                 return invalid;
             }
             Event event = eventService.findById(eventId);
@@ -429,7 +559,19 @@ public class BadgeExportServiceImpl implements BadgeExportService {
 
             BadgeVerifyVO vo = new BadgeVerifyVO();
             vo.setEventName(event.getName());
-            if ("athlete".equals(personType)) {
+            if (isEventStaff) {
+                if (!BadgeLayoutSpec.supportsEventStaff(event.getRegistrationMode())) {
+                    return invalid;
+                }
+                EventStaffMember member = eventStaffMapper.findMember(eventId, personId);
+                if (member == null) {
+                    return invalid;
+                }
+                vo.setUnitName(event.getHost());
+                vo.setName(member.getName());
+                vo.setRole(member.getRoleName());
+                vo.setProjects(List.of());
+            } else if ("athlete".equals(personType)) {
                 List<BadgeAthleteRow> rows = badgeExportDataMapper
                         .findAthletes(eventId, null, List.of(signupId))
                         .stream()
@@ -446,7 +588,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 vo.setName(row.getName());
                 vo.setRole(ROLE_STYLES.get("athlete").label());
                 vo.setProjects(rows.stream()
-                        .map(value -> compactGroupText(firstNonBlank(value.getItem(), value.getGroupName())))
+                        .map(this::badgeGroupText)
                         .filter(value -> !value.isBlank())
                         .distinct()
                         .toList());
@@ -479,7 +621,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
     }
 
     private void requireEnabledUser(User user) {
-        if (user == null || user.getEnabled() == null || user.getEnabled() != 1) {
+        if (user == null || user.getId() == null || user.getEnabled() == null || user.getEnabled() != 1) {
             throw new SecurityException("请先登录");
         }
     }
@@ -529,6 +671,16 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         return people;
     }
 
+    private List<BadgePerson> buildEventStaff(Event event, List<EventStaffMember> staff) {
+        return staff.stream()
+                .map(member -> new BadgePerson(
+                        EVENT_STAFF, member.getName(), event.getHost(), "", "", member.getPhotoUrl(), null,
+                        personKey(EVENT_STAFF, member.getId(), null, member.getName()),
+                        buildVerifyUrl(event, null, EVENT_STAFF, member.getId()), member.getRoleName()
+                ))
+                .toList();
+    }
+
     private List<BadgePerson> buildAthletes(Event event, List<BadgeAthleteRow> rows) {
         Map<Long, PersonAccumulator> people = new LinkedHashMap<>();
         for (BadgeAthleteRow row : safeList(rows)) {
@@ -543,7 +695,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                             : "",
                     firstNonBlank(row.getName(), "未知"),
                     row.getPhotoUrl()));
-            String groupText = compactGroupText(firstNonBlank(row.getItem(), row.getGroupName()));
+            String groupText = badgeGroupText(row);
             if (!groupText.isBlank()) {
                 person.groups.add(groupText);
             }
@@ -604,14 +756,20 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                     if (ref == null) {
                         throw new IllegalArgumentException("名牌快照缺少" + BadgeLayoutSpec.roleLabel(role) + "模板");
                     }
-                    BufferedImage background = badgeTemplateService.read(ref);
-                    try {
-                        return renderTemplate(background);
-                    } finally {
-                        background.flush();
-                    }
+                    return loadTemplate(snapshot.getEvent(), ref);
                 }
         ));
+    }
+
+    private BufferedImage loadTemplate(Event event, BadgeTemplateRef ref) {
+        BufferedImage background = BadgeTemplateStorageService.isDefault(ref.objectKey())
+                ? defaultBackground(event, ROLE_STYLES.get(ref.role()))
+                : badgeTemplateService.read(ref);
+        try {
+            return renderTemplate(background);
+        } finally {
+            background.flush();
+        }
     }
 
     private BufferedImage renderTemplate(BufferedImage background) {
@@ -647,7 +805,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         try {
             configureGraphics(g);
             g.drawImage(template, 0, 0, null);
-            paintBody(g, person, template, photo);
+            paintBody(g, event, person, template, photo);
             paintQr(g, person);
         } finally {
             g.dispose();
@@ -706,36 +864,38 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
     }
 
-    private void paintBackground(Graphics2D g, RoleStyle style) {
-        g.setColor(style.primary());
-        g.fillRect(0, 0, WIDTH, HEIGHT);
-        g.setColor(style.accent());
-        g.fillPolygon(new int[]{0, 420, 0}, new int[]{0, 0, 300}, 3);
-        g.setColor(new Color(95, 204, 159, 145));
-        g.fillPolygon(new int[]{0, 1063, 1063, 0}, new int[]{145, 0, 58, 240}, 4);
-        g.setColor(new Color(243, 183, 64, 160));
-        g.fillPolygon(new int[]{775, 1063, 1063}, new int[]{1265, 1070, 1210}, 3);
-        g.setColor(new Color(226, 57, 73, 170));
-        g.fillPolygon(new int[]{865, 1063, 1063}, new int[]{1390, 1240, 1375}, 3);
+    private BufferedImage defaultBackground(Event event, RoleStyle style) {
+        BufferedImage image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            configureGraphics(g);
+            g.setPaint(new java.awt.GradientPaint(0, 0, style.primary().darker(), WIDTH, HEIGHT, style.primary()));
+            g.fillRect(0, 0, WIDTH, HEIGHT);
+            // Running track curves stay behind the white participant panel.
+            g.setStroke(new BasicStroke(6));
+            g.setColor(withAlpha(Color.WHITE, 65));
+            for (int i = 0; i < 7; i++) {
+                g.drawOval(610 + i * 36, -810 + i * 36, 1190 - i * 72, 1190 - i * 72);
+                g.drawOval(-760 + i * 36, 1260 + i * 36, 1280 - i * 72, 1280 - i * 72);
+            }
+            g.setColor(Color.WHITE);
+            g.setFont(font(Font.BOLD, 36));
+            g.drawString("赛事证件", 72, 136);
+            g.setFont(font(Font.PLAIN, 26));
+            g.drawString("EVENT PASS", 246, 134);
+            drawCenteredFittedWrapped(g, event.getName(), 70, 190, WIDTH - 140, 230, 3, 66, 34);
+            roundRect(g, 46, 470, 970, 736, 32, Color.WHITE, null);
+            roundRect(g, 86, 515, 112, 12, 12, style.accent(), null);
+            g.setColor(Color.WHITE);
+            drawCenteredFittedWrapped(g, formatEventTime(event), 70, 1240, WIDTH - 140, 74, 1, 38, 26);
+            drawCenteredFittedWrapped(g, firstNonBlank(event.getLocation(), ""), 70, 1330, WIDTH - 140, 112, 2, 36, 26);
+        } finally {
+            g.dispose();
+        }
+        return image;
     }
 
-    private void paintHeader(Graphics2D g, Event event, RoleStyle style) {
-        g.setColor(new Color(255, 255, 255, 218));
-        g.setStroke(new BasicStroke(4));
-        g.drawOval(212, 88, 96, 96);
-        g.setFont(font(Font.BOLD, 64));
-        g.drawString("F", 237, 159);
-        g.setFont(font(Font.BOLD, 44));
-        g.drawString("中国学生体育联合会", 335, 122);
-        g.setFont(font(Font.BOLD, 72));
-        g.drawString("FOCUSS", 335, 194);
-
-        roundRect(g, 46, 304, 970, 148, 28, new Color(242, 248, 255), null);
-        g.setColor(new Color(31, 41, 55));
-        drawCenteredFittedWrapped(g, event.getName(), 100, 320, 862, 116, 2, 48, 32);
-    }
-
-    private void paintBody(Graphics2D g, BadgePerson person, BufferedImage template, BufferedImage photo) {
+    private void paintBody(Graphics2D g, Event event, BadgePerson person, BufferedImage template, BufferedImage photo) {
         Color photoContrast = contrastTextColor(
                 template,
                 BadgeLayoutSpec.PHOTO_X,
@@ -778,12 +938,20 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             drawCentered(g, "暂无照片", BadgeLayoutSpec.PHOTO_X, 785, BadgeLayoutSpec.PHOTO_WIDTH);
         }
 
+        boolean eventStaff = EVENT_STAFF.equals(person.role());
+        if (eventStaff && isHuzhouBingdaoEvent(event)) {
+            paintHuzhouBingdaoStaffDetails(g, person, template);
+            return;
+        }
+
         int labelX = 440;
         int textX = 580;
         int textWidth = 390;
         drawField(g, "姓名", person.name(), labelX, textX, 615, textWidth,
                 contrastTextColor(template, labelX, 555, 530, 105));
-        drawField(g, "单位", firstNonBlank(person.unitName(), "未知单位"), labelX, textX, 760, textWidth,
+        int unitTextX = eventStaff ? 625 : textX;
+        drawField(g, eventStaff ? HOST_UNIT_LABEL : "单位", firstNonBlank(person.unitName(), "未知单位"),
+                labelX, unitTextX, 760, textX + textWidth - unitTextX,
                 contrastTextColor(template, labelX, 690, 530, 115));
         if ("athlete".equals(person.role())) {
             if (person.delegationName() != null && !person.delegationName().isBlank()) {
@@ -804,23 +972,78 @@ public class BadgeExportServiceImpl implements BadgeExportService {
                 BadgeLayoutSpec.ROLE_WIDTH,
                 80
         ));
+        String roleLabel = printedRole(person);
+        if (eventStaff) {
+            drawEventStaffRole(g, roleLabel);
+            return;
+        }
         g.setFont(font(Font.BOLD, "staff".equals(person.role()) ? 54 : 68));
         drawCentered(
                 g,
-                ROLE_STYLES.get(person.role()).label(),
+                roleLabel,
                 BadgeLayoutSpec.ROLE_X,
                 BadgeLayoutSpec.ROLE_BASELINE_Y,
                 BadgeLayoutSpec.ROLE_WIDTH
         );
     }
 
-    private void paintFooterBase(Graphics2D g, Event event) {
-        g.setColor(new Color(255, 255, 255, 222));
-        g.setFont(font(Font.BOLD, 30));
-        drawFooterLine(g, "赛事地点", firstNonBlank(event.getLocation(), "-"), 1210);
-        drawFooterLine(g, "赛事时间", formatEventTime(event), 1292);
-        drawFooterLine(g, "主办单位", firstNonBlank(event.getHost(), "-"), 1374);
-        roundRect(g, 775, 1198, 210, 210, 18, new Color(245, 248, 252), null);
+    private boolean isHuzhouBingdaoEvent(Event event) {
+        return Objects.equals(event.getId(), HUZHOU_BINGDAO_EVENT_ID) && event.getName() != null
+                && HUZHOU_BINGDAO_BADGE_TITLE.equals(event.getName().replaceAll("\\s+", ""));
+    }
+
+    private void paintHuzhouBingdaoStaffDetails(Graphics2D g, BadgePerson person, BufferedImage template) {
+        int labelX = BadgeLayoutSpec.PHOTO_X + BadgeLayoutSpec.PHOTO_WIDTH + 24;
+        int rightEdge = WIDTH - BadgeLayoutSpec.SAFE_MARGIN;
+        g.setColor(contrastTextColor(template, labelX, 555, rightEdge - labelX, 105));
+        g.setFont(fittedLineFont(g, HUZHOU_BINGDAO_BADGE_TITLE, rightEdge - labelX, Font.BOLD, 38));
+        g.drawString(HUZHOU_BINGDAO_BADGE_TITLE, labelX, 615);
+
+        int nameBaseline = 760;
+        int nameTextX = labelX + 135;
+        g.setColor(contrastTextColor(template, labelX, 705, rightEdge - labelX, 75));
+        g.setFont(font(Font.BOLD, 38));
+        g.drawString("姓名：", labelX, nameBaseline);
+        String name = firstNonBlank(person.name(), "");
+        g.setFont(fittedLineFont(g, name, rightEdge - nameTextX, Font.PLAIN, 40));
+        g.drawString(name, nameTextX, nameBaseline);
+
+        int roleX = BadgeLayoutSpec.SAFE_MARGIN * 2;
+        int roleWidth = WIDTH - 2 * roleX;
+        int roleBaseline = 1172;
+        int roleTop = BadgeLayoutSpec.QR_PANEL_Y + BadgeLayoutSpec.QR_PANEL_SIZE;
+        String roleLabel = printedRole(person);
+        g.setColor(contrastTextColor(template, roleX, roleTop, roleWidth, roleBaseline - roleTop + 10));
+        g.setFont(fittedLineFont(g, roleLabel, roleWidth, Font.BOLD, 100));
+        drawCentered(g, roleLabel, roleX, roleBaseline, roleWidth);
+    }
+
+    private Font fittedLineFont(Graphics2D g, String text, int width, int style, int preferredSize) {
+        Font preferred = font(style, preferredSize);
+        int textWidth = g.getFontMetrics(preferred).stringWidth(text);
+        int fittedWidth = width - 8;
+        return textWidth <= fittedWidth ? preferred : preferred.deriveFont(preferredSize * (float) fittedWidth / textWidth);
+    }
+
+    private void drawEventStaffRole(Graphics2D g, String label) {
+        int width = BadgeLayoutSpec.ROLE_WIDTH;
+        int x = BadgeLayoutSpec.ROLE_X;
+        int baseline = BadgeLayoutSpec.ROLE_BASELINE_Y;
+        g.setFont(fittedFont(g, label, width, 1, Font.BOLD, 66, 40));
+        if (g.getFontMetrics().stringWidth(label) <= width) {
+            drawCentered(g, label, x, baseline, width);
+            return;
+        }
+        int middle = label.offsetByCodePoints(0, label.codePointCount(0, label.length()) / 2);
+        String firstLine = label.substring(0, middle).stripTrailing();
+        String secondLine = label.substring(middle).stripLeading();
+        g.setFont(font(Font.BOLD, 34));
+        int widestLine = Math.max(g.getFontMetrics().stringWidth(firstLine), g.getFontMetrics().stringWidth(secondLine));
+        if (widestLine > width) {
+            g.setFont(g.getFont().deriveFont(34f * width / widestLine));
+        }
+        drawCentered(g, firstLine, x, baseline - 38, width);
+        drawCentered(g, secondLine, x, baseline, width);
     }
 
     private void paintQr(Graphics2D g, BadgePerson person) throws Exception {
@@ -877,17 +1100,33 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         return new Color(color.getRed(), color.getGreen(), color.getBlue(), alpha);
     }
 
-    private void drawFooterLine(Graphics2D g, String label, String value, int y) {
-        g.setFont(font(Font.BOLD, 28));
-        g.drawString(label + "：", 58, y);
-        g.setFont(fittedFont(g, value, 500, 1, Font.PLAIN, 30, 24));
-        drawWrapped(g, value, 220, y - 36, 500, 38, 1);
-    }
-
     private BufferedImage renderQr(String value) throws Exception {
         Map<EncodeHintType, Object> hints = Map.of(EncodeHintType.CHARACTER_SET, "UTF-8", EncodeHintType.MARGIN, 1);
         BitMatrix matrix = new QRCodeWriter().encode(value, BarcodeFormat.QR_CODE, QR_SIZE, QR_SIZE, hints);
         return MatrixToImageWriter.toBufferedImage(matrix, new MatrixToImageConfig(0xFF111827, 0xFFFFFFFF));
+    }
+
+    private String badgeGroupText(BadgeAthleteRow row) {
+        SpecializedOrderBookRules.ProjectKind kind = SpecializedOrderBookRules.resolveProjectKind(
+                row.getProjectCode(), row.getContestName(), row.getSignupType()
+        );
+        if (kind == null || !kind.isBingdao()) {
+            return compactGroupText(firstNonBlank(row.getItem(), row.getGroupName()));
+        }
+
+        String group = SpecializedOrderBookRules.normalizeGroup(row.getGroupName());
+        boolean team = kind == SpecializedOrderBookRules.ProjectKind.TEAM_BINGDAO;
+        String gender = switch (team && "mixed".equals(row.getSignupType()) ? "混合" : firstNonBlank(row.getGroupGender())) {
+            case "男", "男子" -> "男子";
+            case "女", "女子" -> "女子";
+            case "混合" -> "混合";
+            default -> "";
+        };
+        String item = compactGroupText(row.getItem());
+        if (team && (item.isBlank() || "兵道团体赛".equals(item))) {
+            item = "团体赛";
+        }
+        return group + (item.startsWith(gender) ? "" : gender) + item;
     }
 
     private String compactGroupText(String value) {
@@ -1029,7 +1268,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
 
     private void drawCentered(Graphics2D g, String text, int x, int baselineY, int width) {
         FontMetrics metrics = g.getFontMetrics();
-        String safe = firstNonBlank(text, "");
+        String safe = text == null ? "" : text.strip();
         g.drawString(safe, x + Math.max(0, (width - metrics.stringWidth(safe)) / 2), baselineY);
     }
 
@@ -1249,26 +1488,49 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         return refs;
     }
 
-    private String contentHash(Event event,
-                               List<BadgePerson> people,
-                               Map<String, BadgeTemplateRef> templates) {
+    private String contentHash(BadgeExportSnapshot snapshot) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            Event event = snapshot.getEvent();
             updateDigest(digest, BADGE_RENDER_VERSION, event.getId(), event.getName(), event.getLocation(), event.getHost(),
                     event.getDate(), event.getGameStart(), event.getGameEnd());
+            if (snapshot.getTemplates().containsKey(EVENT_STAFF)) {
+                updateDigest(digest, EVENT_STAFF_RENDER_VERSION);
+                if (isHuzhouBingdaoEvent(event)) {
+                    updateDigest(digest, HUZHOU_BINGDAO_STAFF_RENDER_VERSION);
+                }
+            }
             for (String role : BadgeLayoutSpec.ROLE_ORDER) {
-                BadgeTemplateRef template = templates.get(role);
+                BadgeTemplateRef template = snapshot.getTemplates().get(role);
                 if (template != null) {
                     updateDigest(digest, role, template.versionId(), template.contentSha256());
                 }
             }
-            for (BadgePerson person : people) {
+            for (BadgePerson person : snapshot.getPeople()) {
                 updateDigest(digest, person.role(), person.personKey(), person.name(), person.unitName(),
                         person.delegationName(), person.groupText(), person.photoUrl(), person.verifyUrl());
+            }
+            snapshot.getSignupRevisions().forEach((id, revision) -> updateDigest(digest, id, revision));
+            if (snapshot.getEventStaffRosterHash() != null || snapshot.getExportRoleLabel() != null) {
+                updateDigest(digest, "export-scope", snapshot.getExportRoleLabel(), snapshot.getEventStaffRoleId(),
+                        snapshot.getEventStaffRosterHash());
             }
             return java.util.HexFormat.of().formatHex(digest.digest());
         } catch (Exception e) {
             throw new IllegalStateException("计算名牌内容版本失败", e);
+        }
+    }
+
+    private String eventStaffRosterHash(Event event, List<EventStaffMember> staff) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, event.getHost());
+            staff.stream().sorted(Comparator.comparing(EventStaffMember::getId)).forEach(member ->
+                    updateDigest(digest, member.getId(), member.getName(), member.getRoleId(), member.getRoleName(),
+                            member.getPhotoUrl()));
+            return java.util.HexFormat.of().formatHex(digest.digest());
+        } catch (Exception e) {
+            throw new IllegalStateException("计算主办方人员名单版本失败", e);
         }
     }
 
@@ -1307,7 +1569,8 @@ public class BadgeExportServiceImpl implements BadgeExportService {
             if ("教练".equals(role) || "教练员".equals(role)) value = "coach";
             if ("领队".equals(role)) value = "leader";
             if ("工作人员".equals(role)) value = "staff";
-            if (ROLE_STYLES.containsKey(value)) {
+            if ("主办方人员".equals(role)) value = EVENT_STAFF;
+            if (BadgeLayoutSpec.ROLE_SET.contains(value)) {
                 normalized.add(value);
             }
         }
@@ -1340,7 +1603,7 @@ public class BadgeExportServiceImpl implements BadgeExportService {
 
     private String uniqueEntryName(BadgePerson person, String folder, Map<String, Integer> usedNames) {
         String base = safeFileName(joinNonBlank(
-                ROLE_STYLES.get(person.role()).label(),
+                printedRole(person),
                 person.name(),
                 person.delegationName()
         ));
@@ -1348,6 +1611,10 @@ public class BadgeExportServiceImpl implements BadgeExportService {
         int count = usedNames.getOrDefault(relativeBase, 0) + 1;
         usedNames.put(relativeBase, count);
         return count == 1 ? relativeBase + ".png" : relativeBase + "_" + count + ".png";
+    }
+
+    private String printedRole(BadgePerson person) {
+        return Objects.requireNonNullElseGet(person.customRoleLabel(), () -> BadgeLayoutSpec.roleLabel(person.role()));
     }
 
     private String formatEventTime(Event event) {

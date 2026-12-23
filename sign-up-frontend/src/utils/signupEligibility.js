@@ -3,8 +3,7 @@ import { normalizeTeamMemberRules } from './projectCatalog.js'
 
 export const ELIGIBILITY_STATUS = Object.freeze({
   ELIGIBLE: 'eligible',
-  BLOCKED: 'blocked',
-  REVIEW: 'review'
+  BLOCKED: 'blocked'
 })
 
 const AGE_POLICY_ALLOW_YOUNGER_WITH_ANCHOR = 'allow_younger_with_anchor'
@@ -44,7 +43,6 @@ export function evaluateSignupProject({
   if (!isContestRelatedToSignupType(groups, projectItems, signupType)) return null
 
   const baseReasons = evaluateMemberSelection(signupType, members)
-  const basePassedChecks = getMemberSelectionPassedChecks(signupType, members, baseReasons)
   const groupEvaluations = groups.map(group => evaluateSignupGroup({
     contest,
     group,
@@ -55,32 +53,25 @@ export function evaluateSignupProject({
   }))
   const eligibleGroups = groupEvaluations.filter(result => result.eligible)
   const ineligibleGroups = groupEvaluations.filter(result => !result.eligible)
-  const manualNotes = uniqueStrings(eligibleGroups.flatMap(result => result.manualNotes))
 
   if (duplicate) {
     return makeProjectResult(contest, ELIGIBILITY_STATUS.BLOCKED, {
       reasons: [reason(
         'duplicate',
-        '这个组合已经报过该项目',
+        contest.deduplicateByMember ? '已有队员报过该项目' : '这个组合已经报过该项目',
         '如需调整组别或级别，请先从报名清单中删除原项目。',
         1
       )],
-      suggestion: '先到“已添加项目”中删除原报名项，再重新选择。',
-      passedChecks: basePassedChecks,
       eligibleGroups,
-      ineligibleGroups,
-      manualNotes: []
+      ineligibleGroups
     })
   }
 
   if (baseReasons.length > 0) {
     return makeProjectResult(contest, ELIGIBILITY_STATUS.BLOCKED, {
       reasons: baseReasons,
-      suggestion: getSuggestion(baseReasons),
-      passedChecks: basePassedChecks,
       eligibleGroups: [],
-      ineligibleGroups,
-      manualNotes: []
+      ineligibleGroups
     })
   }
 
@@ -94,41 +85,15 @@ export function evaluateSignupProject({
       : [reason('no-config', '没有匹配的组别或级别', '当前赛事没有为这组成员配置可报名的组别或级别。', 8)]
     return makeProjectResult(contest, ELIGIBILITY_STATUS.BLOCKED, {
       reasons: fallbackReasons,
-      suggestion: getSuggestion(fallbackReasons),
-      passedChecks: uniqueStrings([
-        ...basePassedChecks,
-        ...bestGroups.flatMap(result => result.passedChecks || [])
-      ]),
       eligibleGroups: [],
-      ineligibleGroups,
-      manualNotes: []
-    })
-  }
-
-  if (manualNotes.length > 0) {
-    return makeProjectResult(contest, ELIGIBILITY_STATUS.REVIEW, {
-      reasons: [],
-      suggestion: '系统已核对年龄、人数和性别；请按赛事规程确认以下人工核验事项。',
-      passedChecks: uniqueStrings([
-        ...basePassedChecks,
-        ...eligibleGroups.flatMap(result => result.passedChecks || [])
-      ]),
-      eligibleGroups,
-      ineligibleGroups,
-      manualNotes
+      ineligibleGroups
     })
   }
 
   return makeProjectResult(contest, ELIGIBILITY_STATUS.ELIGIBLE, {
     reasons: [],
-    suggestion: '',
-    passedChecks: uniqueStrings([
-      ...basePassedChecks,
-      ...eligibleGroups.flatMap(result => result.passedChecks || [])
-    ]),
     eligibleGroups,
-    ineligibleGroups,
-    manualNotes: []
+    ineligibleGroups
   })
 }
 
@@ -156,7 +121,6 @@ function isUnrestrictedGroupYearRange(value) {
 function evaluateSignupGroup({ contest, group, items, signupType, members, skipEligibility }) {
   const configuredItems = items.filter(item => normalizeSignupType(item.signupType) === signupType)
   const allConfiguredItems = items.length > 0
-  const manualNotes = collectManualReviewNotes(group, configuredItems)
 
   if (skipEligibility) {
     return {
@@ -164,10 +128,8 @@ function evaluateSignupGroup({ contest, group, items, signupType, members, skipE
       eligible: false,
       reasons: [],
       score: 99,
-      passedChecks: [],
       eligibleLevels: [],
-      ineligibleLevels: [],
-      manualNotes
+      ineligibleLevels: []
     }
   }
 
@@ -192,7 +154,7 @@ function evaluateSignupGroup({ contest, group, items, signupType, members, skipE
   const ineligibleLevels = []
   for (const [name, levelItems] of levelMap.entries()) {
     if (levelItems.length === 0) {
-      eligibleLevels.push({ name, rules: '', manualNotes: collectManualReviewNotes(group, [{ itemName: name }]) })
+      eligibleLevels.push({ name, rules: '' })
       continue
     }
     const scopeMatched = levelItems.filter(item => allowedScopes.has(normalizeGenderScope(item.genderScope)))
@@ -200,8 +162,7 @@ function evaluateSignupGroup({ contest, group, items, signupType, members, skipE
     if (passed.length > 0) {
       eligibleLevels.push({
         name,
-        rules: describeTeamRules(passed[0]),
-        manualNotes: collectManualReviewNotes(group, passed)
+        rules: describeTeamRules(passed[0])
       })
       continue
     }
@@ -232,25 +193,13 @@ function evaluateSignupGroup({ contest, group, items, signupType, members, skipE
   }
 
   const reasons = uniqueReasons([...ageReasons, ...configurationReasons])
-  const passedChecks = []
-  if (parseGroupYearRange(group.years) && ageReasons.length === 0) {
-    passedChecks.push(`${group.name}的年龄条件符合`)
-  }
-  if (eligibleLevels.length > 0) {
-    passedChecks.push(`${group.name}的人数、性别和报名类型符合`)
-  }
   return {
     group,
     eligible: reasons.length === 0 && eligibleLevels.length > 0,
     reasons,
     score: reasonScore(reasons),
-    passedChecks,
     eligibleLevels,
-    ineligibleLevels,
-    manualNotes: uniqueStrings([
-      ...manualNotes,
-      ...eligibleLevels.flatMap(level => level.manualNotes || [])
-    ])
+    ineligibleLevels
   }
 }
 
@@ -264,7 +213,7 @@ function evaluateMemberSelection(signupType, members) {
     !member?.name ||
     !member?.gender ||
     !getBirthdateForAgeGroup(member) ||
-    Boolean(getIdCardError(member?.idCard))
+    Boolean(getIdCardError(member?.idCard, member?.identityType))
   )
   if (incompleteMembers.length > 0) {
     reasons.push(reason(
@@ -297,19 +246,6 @@ function evaluateMemberSelection(signupType, members) {
     }
   }
   return uniqueReasons(reasons)
-}
-
-function getMemberSelectionPassedChecks(signupType, members, reasons) {
-  if (members.length === 0) return []
-  const codes = new Set(reasons.map(item => item.code))
-  const checks = []
-  if (!codes.has('member-info')) checks.push('已选成员的姓名、性别、出生日期和证件号完整')
-  if (!codes.has('member-count') && !codes.has('mixed-gender')) {
-    if (signupType === 'individual') checks.push('个人报名人数符合')
-    if (signupType === 'team') checks.push('团队报名基础人数符合')
-    if (signupType === 'mixed') checks.push('混双人数和男女组合符合')
-  }
-  return checks
 }
 
 function evaluateGroupAge(contest, group, members, signupType) {
@@ -421,23 +357,6 @@ function getGenderScopeReason(signupType, members, contest, group) {
   )
 }
 
-function collectManualReviewNotes(group, items) {
-  const text = [group?.name, group?.maleItems, group?.femaleItems, ...items.map(item => item?.itemName)]
-    .filter(Boolean)
-    .join(' ')
-  const notes = []
-  if (/体重|重量|公斤|kg|称重/i.test(text)) {
-    notes.push('该项目包含体重或总重量限制；系统没有运动员当前体重，请按规程人工确认。')
-  }
-  if (/替补/.test(text)) {
-    notes.push('该项目涉及替补队员；当前系统未区分正式队员和替补，请人工确认。')
-  }
-  if (/学校|社团/.test(text)) {
-    notes.push('该组别涉及学校或社团资格，系统无法自动确认参赛单位是否满足规程要求。')
-  }
-  return notes
-}
-
 function isContestRelatedToSignupType(groups, items, signupType) {
   if (items.some(item => normalizeSignupType(item.signupType) === signupType)) return true
   if (signupType !== 'individual') return false
@@ -468,51 +387,17 @@ function getAllowedGenderScopes(signupType, members, contest) {
   return scopes
 }
 
-function makeProjectResult(contest, status, {
-  reasons,
-  suggestion,
-  passedChecks = [],
-  eligibleGroups,
-  ineligibleGroups,
-  manualNotes
-}) {
-  const shortReason = status === ELIGIBILITY_STATUS.ELIGIBLE
-    ? `找到${eligibleGroups.length}个符合条件的组别`
-    : status === ELIGIBILITY_STATUS.REVIEW
-      ? manualNotes[0]
-      : reasons[0]?.summary || '当前不可报名'
+function makeProjectResult(contest, status, { reasons, eligibleGroups, ineligibleGroups }) {
+  const eligible = status === ELIGIBILITY_STATUS.ELIGIBLE
   return {
     contest,
     status,
-    selectable: status !== ELIGIBILITY_STATUS.BLOCKED,
-    statusLabel: status === ELIGIBILITY_STATUS.ELIGIBLE
-      ? '可以报名'
-      : status === ELIGIBILITY_STATUS.REVIEW
-        ? '需人工确认'
-        : '当前不可报名',
-    shortReason,
+    statusLabel: eligible ? '可以报名' : '当前不可报名',
+    shortReason: eligible ? '' : reasons[0]?.summary || '当前不可报名',
     reasons,
-    suggestion,
-    passedChecks,
     eligibleGroups,
-    ineligibleGroups,
-    manualNotes
+    ineligibleGroups
   }
-}
-
-function getSuggestion(reasons) {
-  const memberInfo = reasons.find(item => item.code === 'member-info')
-  if (memberInfo) return '先补全提示成员的资料，再重新选择项目。'
-  const age = reasons.find(item => item.code.startsWith('age-'))
-  if (age?.memberIds?.length) return '移出提示的成员，或为他们另选符合出生年份的组别和队伍。'
-  if (age) return '调整成员年龄组合，确保至少有成员符合目标组别要求。'
-  const count = reasons.find(item => item.code === 'member-count' || item.code === 'team-count')
-  if (count) return '按提示增加或移除成员后，系统会立即重新匹配项目。'
-  const gender = reasons.find(item => ['mixed-gender', 'team-male', 'team-female', 'team-same-gender', 'gender-scope'].includes(item.code))
-  if (gender) return '调整男女人数或改选符合当前性别组合的项目。'
-  const duplicate = reasons.find(item => item.code === 'duplicate')
-  if (duplicate) return '先从报名清单删除原项目，再重新选择。'
-  return '请根据上面的条件调整成员，系统会自动重新计算可报名项目。'
 }
 
 function countReason(summary, actual, min, max) {
@@ -559,10 +444,6 @@ function uniqueReasons(reasons) {
     seen.add(key)
     return true
   })
-}
-
-function uniqueStrings(values) {
-  return Array.from(new Set(values.filter(Boolean)))
 }
 
 function reasonScore(reasons) {

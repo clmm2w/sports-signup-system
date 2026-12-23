@@ -17,12 +17,12 @@ public interface DashboardMapper {
           (SELECT COUNT(*) FROM event) AS totalEvents,
           (SELECT COUNT(*) FROM user) AS totalUsers,
           (SELECT COUNT(*) FROM unit) AS totalUnits,
-          (SELECT COUNT(*) FROM signup) AS totalSignups,
+          ((SELECT COUNT(*) FROM signup) + (SELECT COUNT(*) FROM sports_meet_submission WHERE submitted_at IS NOT NULL)) AS totalSignups,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'approved') AS approvedEvents,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'pending') AS pendingEvents,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'rejected') AS rejectedEvents,
-          (SELECT COUNT(*) FROM signup WHERE status = 'pending') AS pendingSignups,
-          (SELECT COUNT(*) FROM signup WHERE YEARWEEK(created_at, 1) = YEARWEEK(CURDATE(), 1)) AS signupsThisWeek,
+          ((SELECT COUNT(*) FROM signup WHERE status = 'pending') + (SELECT COUNT(*) FROM sports_meet_submission WHERE status='pending')) AS pendingSignups,
+          ((SELECT COUNT(*) FROM signup WHERE YEARWEEK(created_at, 1) = YEARWEEK(CURDATE(), 1)) + (SELECT COUNT(*) FROM sports_meet_unit WHERE athlete_count>0 AND YEARWEEK(first_registered_at,1)=YEARWEEK(CURDATE(),1))) AS signupsThisWeek,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'approved' AND NOW() BETWEEN signup_start AND signup_end) AS registrationOpenEvents,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'approved' AND signup_end < NOW() AND game_start > NOW()) AS upcomingEvents,
           (SELECT COUNT(*) FROM event WHERE audit_status = 'approved' AND signup_end < NOW() AND NOW() BETWEEN game_start AND game_end) AS runningEvents,
@@ -35,13 +35,13 @@ public interface DashboardMapper {
         SELECT
           (SELECT COUNT(*) FROM event e WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})) AS totalEvents,
           0 AS totalUsers,
-          (SELECT COUNT(DISTINCT s.unit_id) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})) AS totalUnits,
-          (SELECT COUNT(*) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})) AS totalSignups,
+          (SELECT COUNT(DISTINCT s.unit_id) FROM (SELECT event_id,unit_id FROM signup UNION SELECT event_id,unit_id FROM sports_meet_unit WHERE athlete_count>0) s INNER JOIN event e ON e.id=s.event_id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})) AS totalUnits,
+          ((SELECT COUNT(*) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})) + (SELECT COUNT(*) FROM sports_meet_submission sm INNER JOIN event e ON e.id=sm.event_id WHERE sm.submitted_at IS NOT NULL AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId})))) AS totalSignups,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'approved' AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS approvedEvents,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'pending' AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS pendingEvents,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'rejected' AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS rejectedEvents,
-          (SELECT COUNT(*) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE s.status = 'pending' AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS pendingSignups,
-          (SELECT COUNT(*) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE YEARWEEK(s.created_at, 1) = YEARWEEK(CURDATE(), 1) AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS signupsThisWeek,
+          ((SELECT COUNT(*) FROM signup s INNER JOIN event e ON e.id = s.event_id WHERE s.status = 'pending' AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) + (SELECT COUNT(*) FROM sports_meet_submission s INNER JOIN event e ON e.id=s.event_id WHERE s.status='pending' AND (e.organizer_id=#{organizerId} OR (e.organizer_id IS NULL AND e.creator_id=#{organizerId})))) AS pendingSignups,
+          (SELECT COUNT(*) FROM (SELECT event_id,created_at FROM signup UNION ALL SELECT event_id,first_registered_at AS created_at FROM sports_meet_unit WHERE athlete_count>0) s INNER JOIN event e ON e.id = s.event_id WHERE YEARWEEK(s.created_at, 1) = YEARWEEK(CURDATE(), 1) AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS signupsThisWeek,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'approved' AND NOW() BETWEEN e.signup_start AND e.signup_end AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS registrationOpenEvents,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'approved' AND e.signup_end < NOW() AND e.game_start > NOW() AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS upcomingEvents,
           (SELECT COUNT(*) FROM event e WHERE e.audit_status = 'approved' AND e.signup_end < NOW() AND NOW() BETWEEN e.game_start AND e.game_end AND (e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}))) AS runningEvents,
@@ -61,9 +61,9 @@ public interface DashboardMapper {
                e.signup_end AS signupEnd,
                e.game_start AS gameStart,
                e.game_end AS gameEnd,
-               COALESCE(ss.totalSignups, 0) AS totalSignups,
-               COALESCE(ss.pendingSignups, 0) AS pendingSignups,
-               COALESCE(ss.unitCount, 0) AS unitCount
+               CASE WHEN e.registration_mode='SPORTS_MEET' THEN (SELECT COUNT(*) FROM sports_meet_submission ms WHERE ms.event_id=e.id AND ms.submitted_at IS NOT NULL) ELSE COALESCE(ss.totalSignups,0) END AS totalSignups,
+               CASE WHEN e.registration_mode='SPORTS_MEET' THEN (SELECT COUNT(*) FROM sports_meet_submission ms WHERE ms.event_id=e.id AND ms.status='pending') ELSE COALESCE(ss.pendingSignups,0) END AS pendingSignups,
+               CASE WHEN e.registration_mode='SPORTS_MEET' THEN COALESCE(sm.unit_count,0) ELSE COALESCE(ss.unitCount,0) END AS unitCount
         FROM event e
         LEFT JOIN (
           SELECT event_id,
@@ -73,6 +73,7 @@ public interface DashboardMapper {
           FROM signup
           GROUP BY event_id
         ) ss ON ss.event_id = e.id
+        LEFT JOIN sports_meet sm ON sm.event_id=e.id
         WHERE e.audit_status = 'approved'
           AND e.game_end &gt;= NOW()
           <if test='organizerId != null'>
@@ -94,7 +95,7 @@ public interface DashboardMapper {
     @Select("""
         <script>
         SELECT DATE(s.created_at) AS day, COUNT(*) AS total
-        FROM signup s
+        FROM (SELECT event_id,created_at FROM signup UNION ALL SELECT event_id,first_registered_at AS created_at FROM sports_meet_unit WHERE athlete_count>0) s
         <if test='organizerId != null'>
           INNER JOIN event e ON e.id = s.event_id
         </if>

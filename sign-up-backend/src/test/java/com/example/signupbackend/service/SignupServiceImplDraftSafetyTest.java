@@ -9,6 +9,7 @@ import com.example.signupbackend.entity.Unit;
 import com.example.signupbackend.entity.User;
 import com.example.signupbackend.mapper.EventMapper;
 import com.example.signupbackend.mapper.SignupCoachMapper;
+import com.example.signupbackend.mapper.SignupConcurrencyMapper;
 import com.example.signupbackend.mapper.SignupDetailMapper;
 import com.example.signupbackend.mapper.SignupDraftMapper;
 import com.example.signupbackend.mapper.SignupMapper;
@@ -36,6 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -48,6 +50,8 @@ class SignupServiceImplDraftSafetyTest {
     private SignupDetailMapper signupDetailMapper;
     @Mock
     private SignupDraftMapper signupDraftMapper;
+    @Mock
+    private SignupConcurrencyMapper signupConcurrencyMapper;
     @Mock
     private UnitMapper unitMapper;
     @Mock
@@ -123,12 +127,43 @@ class SignupServiceImplDraftSafetyTest {
         verify(signupDraftMapper, never()).upsert(any());
     }
 
+    @Test
+    void switchingUnitsBlocksStaleDraftAndSubmissionBeforeAnyWrite() {
+        SignupSubmissionRequest request = requestWithExistingItem();
+        request.setExpectedDraftHash("");
+        Event event = new Event();
+        event.setAuditStatus("approved");
+        when(eventMapper.findByIdForShare(request.getEventId())).thenReturn(event);
+        User unitAdmin = unitAdmin(76L);
+
+        assertThrows(SecurityException.class, () -> signupService.saveDraftSignup(request, unitAdmin));
+        assertThrows(SecurityException.class, () -> signupService.saveFullSignup(request, unitAdmin));
+        assertEquals(75L, request.getUnitId());
+        verifyNoInteractions(signupDraftMapper, signupMapper, signupConcurrencyMapper);
+    }
+
+    @Test
+    void omittedUnitIdStillUsesSignedInUnitForDrafts() {
+        SignupSubmissionRequest request = requestWithExistingItem();
+        request.setUnitId(null);
+        Event event = new Event();
+        event.setAuditStatus("approved");
+        when(eventMapper.findByIdForShare(request.getEventId())).thenReturn(event);
+        when(unitMapper.findById(75L)).thenReturn(new Unit());
+
+        signupService.saveDraftSignup(request, unitAdmin(75L));
+
+        ArgumentCaptor<SignupDraft> saved = ArgumentCaptor.forClass(SignupDraft.class);
+        verify(signupDraftMapper).upsert(saved.capture());
+        assertEquals(75L, saved.getValue().getUnitId());
+    }
+
     private void stubScope(SignupSubmissionRequest request, Signup existingSignup) {
         Event event = new Event();
         event.setId(request.getEventId());
         Unit unit = new Unit();
         unit.setId(request.getUnitId());
-        when(eventMapper.findById(request.getEventId())).thenReturn(event);
+        when(eventMapper.findByIdForShare(request.getEventId())).thenReturn(event);
         when(unitMapper.findById(request.getUnitId())).thenReturn(unit);
         when(signupMapper.findByEventIdAndUnitId(request.getEventId(), request.getUnitId()))
                 .thenReturn(existingSignup);
@@ -164,6 +199,14 @@ class SignupServiceImplDraftSafetyTest {
         User user = new User();
         user.setId(1L);
         user.setRole("admin");
+        return user;
+    }
+
+    private User unitAdmin(Long unitId) {
+        User user = new User();
+        user.setId(1L);
+        user.setRole("user");
+        user.setUnitId(unitId);
         return user;
     }
 }

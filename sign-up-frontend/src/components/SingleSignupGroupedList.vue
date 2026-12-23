@@ -110,7 +110,7 @@ function signupTypeLabel(type) {
 <template>
   <div class="signup-grouped-list">
     <div v-if="items.length" class="grouped-list-toolbar">
-      <p><strong>{{ groupedItems.length }} 个比赛项目</strong><span>点击项目查看组别、级别和参赛人员</span></p>
+      <p><strong>{{ groupedItems.length }} 个比赛项目</strong></p>
       <span class="page-count">{{ items.length }} 条</span>
     </div>
 
@@ -128,7 +128,7 @@ function signupTypeLabel(type) {
           @click="toggleProject(project.key)"
         >
           <span class="summary-chevron" aria-hidden="true"></span>
-          <span class="hierarchy-label">比赛项目</span>
+          <span class="sr-only">比赛项目</span>
           <strong>{{ project.name }}</strong>
           <span class="count-badge">{{ project.count }} 条</span>
         </button>
@@ -143,13 +143,13 @@ function signupTypeLabel(type) {
               />
               <span>全选“{{ project.name }}”</span>
             </label>
-            <span>{{ project.groups.length }} 个组别 · {{ project.count }} 条报名</span>
+            <span>{{ project.groups.length }} 个组别</span>
           </div>
 
           <details v-for="group in project.groups" :key="group.key" class="division-group" open>
             <summary class="division-summary">
               <span class="summary-chevron" aria-hidden="true"></span>
-              <span class="hierarchy-label">组别</span>
+              <span class="sr-only">组别</span>
               <strong>{{ group.name }}</strong>
               <span class="division-count">{{ group.count }} 条</span>
             </summary>
@@ -157,7 +157,7 @@ function signupTypeLabel(type) {
             <div class="division-content">
               <section v-for="level in group.levels" :key="level.key" class="level-group">
                 <header class="level-heading">
-                  <span>级别</span>
+                  <span class="sr-only">级别</span>
                   <strong>{{ level.name }}</strong>
                   <small>{{ level.items.length }} 条</small>
                 </header>
@@ -210,7 +210,7 @@ function signupTypeLabel(type) {
 
     <div v-else class="grouped-empty" role="status">
       <strong>{{ loading ? '正在加载参赛数据…' : (hasEvent ? '暂无匹配数据' : '请先选择赛事') }}</strong>
-      <span v-if="!loading">{{ hasEvent ? '可以调整上方筛选条件后重新查询' : '选择赛事后将按项目、组别和级别展示报名信息' }}</span>
+      <span v-if="!loading && hasEvent">可以调整上方筛选条件后重新查询</span>
     </div>
   </div>
 </template>
@@ -222,7 +222,6 @@ function signupTypeLabel(type) {
   --group-ink: #0f172a;
   --group-slate: #475569;
   --group-border: #dbe4ef;
-  --level-accent: #b45309;
 }
 
 .grouped-list-toolbar {
@@ -241,7 +240,6 @@ function signupTypeLabel(type) {
 }
 
 .grouped-list-toolbar p { display: flex; align-items: baseline; gap: 0.65rem; margin: 0; }
-.grouped-list-toolbar p span { color: #64748b; font-size: 0.8rem; }
 .grouped-list-toolbar strong { color: var(--group-ink); font-weight: 650; }
 .project-check { display: inline-flex; align-items: center; gap: 0.48rem; color: var(--group-ink); font-weight: 600; cursor: pointer; }
 .project-check input, .check-column input { width: 16px; height: 16px; accent-color: var(--group-blue); cursor: pointer; }
@@ -255,7 +253,7 @@ function signupTypeLabel(type) {
 .project-summary {
   width: 100%;
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.65rem;
   min-height: 54px;
@@ -266,8 +264,7 @@ function signupTypeLabel(type) {
   font: inherit;
   text-align: left;
 }
-.project-summary strong { min-width: 0; color: var(--group-ink); font-size: 1rem; font-weight: 680; }
-.hierarchy-label { color: #64748b; font-size: 0.75rem; font-weight: 650; letter-spacing: 0.04em; white-space: nowrap; }
+.project-summary strong { min-width: 0; overflow-wrap: anywhere; color: var(--group-ink); font-size: 1rem; font-weight: 680; }
 .count-badge { padding: 0.22rem 0.55rem; border: 1px solid #bfdbfe; border-radius: 999px; background: #fff; color: #1d4ed8; font-size: 0.76rem; font-weight: 650; white-space: nowrap; }
 .summary-chevron { width: 8px; height: 8px; border-right: 2px solid #64748b; border-bottom: 2px solid #64748b; transform: rotate(-45deg); transition: transform 140ms ease; }
 .project-group.is-open > .project-summary .summary-chevron,
@@ -278,19 +275,18 @@ details[open] > summary .summary-chevron { transform: rotate(45deg); }
 .division-group { border: 1px solid var(--group-border); border-radius: 10px; background: #fff; overflow: clip; }
 .division-summary {
   display: grid;
-  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.6rem;
   min-height: 44px;
   padding: 0.62rem 0.8rem;
   background: #fff;
 }
-.division-summary strong { min-width: 0; color: #1e293b; font-size: 0.92rem; }
+.division-summary strong { min-width: 0; overflow-wrap: anywhere; color: #1e293b; font-size: 0.92rem; }
 .division-count { color: #64748b; font-size: 0.76rem; white-space: nowrap; }
 .division-content { display: grid; gap: 0.65rem; padding: 0 0.7rem 0.7rem 2rem; border-top: 1px solid #edf2f7; }
 .level-group { border: 1px solid #e2e8f0; border-radius: 9px; overflow: clip; background: #fff; }
 .level-heading { display: flex; align-items: baseline; gap: 0.55rem; padding: 0.52rem 0.7rem; border-bottom: 1px solid #e2e8f0; background: #fffaf0; }
-.level-heading span { color: var(--level-accent); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.04em; }
 .level-heading strong { color: #78350f; font-size: 0.88rem; }
 .level-heading small { margin-left: auto; color: #92400e; font-size: 0.74rem; }
 
@@ -320,10 +316,6 @@ details[open] > summary .summary-chevron { transform: rotate(45deg); }
 .grouped-empty span { color: #64748b; font-size: 0.86rem; }
 
 @media (max-width: 760px) {
-  .grouped-list-toolbar p { display: grid; gap: 0.2rem; }
-  .project-summary, .division-summary { grid-template-columns: 16px auto 1fr; }
-  .project-summary .count-badge, .division-summary .division-count { grid-column: 3; justify-self: start; }
-  .project-summary strong, .division-summary strong { grid-column: 2 / -1; grid-row: 2; }
   .project-selection-bar { align-items: flex-start; flex-direction: column; }
   .division-content { padding-left: 0.7rem; }
 }

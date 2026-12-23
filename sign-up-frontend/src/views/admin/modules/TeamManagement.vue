@@ -5,7 +5,6 @@
   <div class="panel-card">
     <p class="panel-kicker">人员管理</p>
     <h1>队伍信息管理</h1>
-    <p>当前为第一阶段壳层页面。后续我们会逐个接入该菜单对应的管理页面。</p>
   </div>
 </template>
 

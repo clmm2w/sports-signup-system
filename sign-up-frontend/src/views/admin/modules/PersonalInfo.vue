@@ -135,9 +135,6 @@ async function savePassword() {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">人员管理</p>
-    <h1>个人信息</h1>
-
     <section class="info-card">
       <div class="avatar-panel">
         <button class="admin-avatar" type="button" @click="openAvatarUpload" aria-label="上传或更换头像">
@@ -191,8 +188,6 @@ async function savePassword() {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .info-card { margin-top: 1.2rem; border: 1px solid rgba(148, 163, 184, 0.24); border-radius: 14px; background: rgba(255, 255, 255, 0.85); padding: 1.1rem; display: grid; grid-template-columns: 90px 1fr auto; gap: 1rem; align-items: center; }
 .avatar-panel { display: grid; justify-items: center; gap: 0.45rem; }
 .admin-avatar { width: 90px; height: 90px; border-radius: 14px; border: 1px solid rgba(59, 130, 246, 0.26); background: linear-gradient(145deg, #eff6ff, #dbeafe); color: #1d4ed8; font-weight: 620; display: grid; place-items: center; cursor: pointer; overflow: hidden; padding: 0; }

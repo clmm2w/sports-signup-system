@@ -2,6 +2,7 @@ package com.example.signupbackend.config;
 
 import com.example.signupbackend.utils.Response;
 import com.example.signupbackend.service.SmsServiceException;
+import com.example.signupbackend.service.SignupConflictException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -20,6 +21,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(SecurityException.class)
     public Response<?> handleSecurityException(SecurityException e) {
         return Response.error(403, e.getMessage());
+    }
+
+    @ExceptionHandler(SignupConflictException.class)
+    public Response<?> handleSignupConflict(SignupConflictException e) {
+        return Response.error(409, e.getMessage());
     }
 
     @ExceptionHandler(SmsServiceException.class)

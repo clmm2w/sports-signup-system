@@ -35,6 +35,9 @@ public class UnitCreateRequestServiceImpl implements UnitCreateRequestService {
     @Transactional
     public UnitCreateRequest create(UnitCreateRequest request, User currentUser) {
         requireLogin(currentUser);
+        if ("athlete".equals(currentUser.getUserType())) {
+            throw new IllegalArgumentException("请通过单位管理员注册流程创建单位");
+        }
         if (request == null || request.getName() == null || request.getName().isBlank()) {
             throw new IllegalArgumentException("请填写单位名称");
         }

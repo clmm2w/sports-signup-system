@@ -237,6 +237,7 @@ async function submitLevelForm() {
       signupType: levelForm.signupType,
       genderScope: levelForm.genderScope,
       itemName: levelForm.levelName.trim(),
+      maxAthletesPerUnit: original?.maxAthletesPerUnit ?? null,
       minMembers: levelForm.signupType === 'team' ? Number(levelForm.minMembers) : null,
       maxMembers: levelForm.signupType === 'team' ? Number(levelForm.maxMembers) : null,
       minMale: null,
@@ -288,6 +289,7 @@ function toPersistedItem(item) {
     signupType: item.signupType,
     genderScope: item.genderScope,
     itemName: item.itemName || item.levelName,
+    maxAthletesPerUnit: item.maxAthletesPerUnit ?? null,
     minMembers: item.minMembers ?? null,
     maxMembers: item.maxMembers ?? null,
     minMale: item.minMale ?? null,
@@ -313,18 +315,15 @@ function genderScopeLabel(value) {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>级别管理</h1>
-
     <section class="query-block level-query">
       <div class="level-query-grid">
         <label>
           <span>赛事名称</span>
-          <input v-model="levelFilter.eventName" type="text" placeholder="请输入赛事名称" />
+          <input v-model="levelFilter.eventName" type="text" />
         </label>
         <label>
           <span>组别名称</span>
-          <input v-model="levelFilter.groupName" type="text" placeholder="请输入组别名称" />
+          <input v-model="levelFilter.groupName" type="text" />
         </label>
         <div class="query-actions vertical">
           <button class="btn btn-primary" type="button" @click="queryLevels">查询</button>
@@ -392,7 +391,7 @@ function genderScopeLabel(value) {
     <div class="modal-mask" v-if="showLevelModal" @click.self="closeLevelModal">
       <section class="op-modal">
         <header class="op-head">
-          <h3>级别管理_操作页</h3>
+          <h3>{{ levelModalMode === 'add' ? '添加级别' : '编辑级别' }}</h3>
           <button type="button" class="modal-close" @click="closeLevelModal"><IconX :size="18" aria-hidden="true" /><span class="sr-only">关闭</span></button>
         </header>
 
@@ -460,8 +459,6 @@ function genderScopeLabel(value) {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .level-query .level-query-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .level-query .level-query-grid label { display: grid; gap: 0.35rem; }

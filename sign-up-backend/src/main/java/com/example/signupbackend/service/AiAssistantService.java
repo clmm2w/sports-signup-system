@@ -35,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class AiAssistantService {
     private static final Logger log = LoggerFactory.getLogger(AiAssistantService.class);
-    private static final int MAX_QUESTION_LENGTH = 800;
+    static final int MAX_QUESTION_LENGTH = 800;
     private static final int MAX_HISTORY_MESSAGES = 6;
     private static final int DIRECT_ANSWER_SCORE = 12;
 
@@ -109,7 +109,7 @@ public class AiAssistantService {
         emitter.onCompletion(() -> cancelled.set(true));
         emitter.onTimeout(() -> cancelled.set(true));
         emitter.onError(error -> cancelled.set(true));
-        executor.submit(() -> runStream(normalized, user, emitter, cancelled));
+        executor.submit(() -> runStreamSafely(normalized, user, emitter, cancelled));
         return emitter;
     }
 
@@ -144,6 +144,29 @@ public class AiAssistantService {
 
     public boolean isProviderConfigured() {
         return kimiAiClient.isConfigured();
+    }
+
+    // Preparation (knowledge and business context) can fail before the provider loop starts.
+    // Always finish the emitter so a failed background task cannot leave the client waiting.
+    private void runStreamSafely(
+            NormalizedRequest normalized,
+            User user,
+            SseEmitter emitter,
+            AtomicBoolean cancelled
+    ) {
+        if (cancelled.get()) return;
+        try {
+            runStream(normalized, user, emitter, cancelled);
+        } catch (RuntimeException exception) {
+            log.error("AI assistant task failed", exception);
+            if (cancelled.get()) return;
+            try {
+                send(emitter, "error", Map.of("message", "助手暂时不可用，请稍后重试"));
+                emitter.complete();
+            } catch (RuntimeException sendException) {
+                emitter.completeWithError(sendException);
+            }
+        }
     }
 
     private void runStream(
@@ -218,7 +241,7 @@ public class AiAssistantService {
         }
         long durationMs = System.currentTimeMillis() - startedAt;
         Long logId = saveLog(
-                normalized,
+                normalized.request(),
                 user,
                 answer,
                 answerSource,
@@ -280,13 +303,13 @@ public class AiAssistantService {
         return new NormalizedRequest(request, messageResult.text(), conversationId, history, redacted);
     }
 
-    private void enforceRateLimit(User user) {
+    void enforceRateLimit(User user) {
         String userKey = String.valueOf(user.getId());
         if (!rateLimiter.tryAcquire("ai:minute:" + userKey, minuteLimit, Duration.ofMinutes(1))) {
-            throw new IllegalArgumentException("提问太频繁，请稍后再试");
+            throw new RateLimitExceeded("提问太频繁，请稍后再试");
         }
         if (!rateLimiter.tryAcquire("ai:day:" + userKey, dailyLimit, Duration.ofDays(1))) {
-            throw new IllegalArgumentException("今天的AI助手使用次数已达上限");
+            throw new RateLimitExceeded("今天的AI助手使用次数已达上限");
         }
     }
 
@@ -379,8 +402,8 @@ public class AiAssistantService {
         return unique.values().stream().limit(3).toList();
     }
 
-    private Long saveLog(
-            NormalizedRequest request,
+    Long saveLog(
+            AiChatRequest request,
             User user,
             String answer,
             String source,
@@ -390,13 +413,13 @@ public class AiAssistantService {
             String errorCode
     ) {
         AiChatLog chatLog = new AiChatLog();
-        chatLog.setConversationId(request.conversationId());
+        chatLog.setConversationId(request.getConversationId());
         chatLog.setUserId(user.getId());
         chatLog.setUserRole(user.getRole());
         chatLog.setUnitId(user.getUnitId());
-        chatLog.setEventId(request.request().getEventId());
-        chatLog.setCurrentPath(request.request().getCurrentPath());
-        chatLog.setQuestion(request.message());
+        chatLog.setEventId(request.getEventId());
+        chatLog.setCurrentPath(request.getCurrentPath());
+        chatLog.setQuestion(request.getMessage());
         chatLog.setAnswer(truncate(answer, 5000));
         chatLog.setAnswerSource(source);
         chatLog.setKnowledgeMatched(knowledgeMatched);
@@ -461,7 +484,7 @@ public class AiAssistantService {
         return value.substring(0, maxLength);
     }
 
-    private void validateUser(User user) {
+    void validateUser(User user) {
         if (user == null || user.getId() == null || user.getEnabled() == null || user.getEnabled() != 1) {
             throw new SecurityException("请先登录");
         }
@@ -470,6 +493,12 @@ public class AiAssistantService {
     @PreDestroy
     public void shutdown() {
         executor.shutdownNow();
+    }
+
+    public static final class RateLimitExceeded extends IllegalArgumentException {
+        RateLimitExceeded(String message) {
+            super(message);
+        }
     }
 
     private record NormalizedRequest(

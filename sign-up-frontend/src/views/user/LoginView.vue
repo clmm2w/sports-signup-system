@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, BadgeCheck, Building2, CalendarCheck2, ShieldCheck } from '@lucide/vue'
+import { ArrowLeft } from '@lucide/vue'
 import { useAuth } from '../../composables/useAuth'
 import { userApi } from '../../utils/api'
 import BrandMark from '../../components/ui/BrandMark.vue'
@@ -20,6 +20,7 @@ const { currentUser, loginWithTestAccount, logout } = useAuth()
 const authMode = ref('login')
 const role = ref('user')
 const errorText = ref('')
+const submitting = ref(false)
 const successText = ref('')
 const roleOptions = [
   { id: 'user', label: '报名方' },
@@ -59,9 +60,8 @@ const resetCountdown = ref(0)
 let registerCountdownTimer = null
 let resetCountdownTimer = null
 
-const roleLabel = computed(() => roleOptions.find((item) => item.id === role.value)?.label || '用户')
-
 function switchAuthMode(mode) {
+  if (submitting.value) return
   authMode.value = mode
   errorText.value = ''
   successText.value = ''
@@ -109,6 +109,7 @@ function startCountdown(purpose) {
 }
 
 async function requestSmsCode(purpose, rawPhone) {
+  if (submitting.value) return
   errorText.value = ''
   successText.value = ''
   const phone = rawPhone.trim()
@@ -128,46 +129,54 @@ async function requestSmsCode(purpose, rawPhone) {
 }
 
 function switchRole(nextRole) {
+  if (submitting.value) return
   role.value = nextRole
   errorText.value = ''
   successText.value = ''
 }
 
 function goBack() {
+  if (submitting.value) return
   router.replace(getRegistrationHomePath(currentUser.value))
 }
 
 async function handleLogin() {
-  errorText.value = ''
-  successText.value = ''
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    errorText.value = ''
+    successText.value = ''
 
-  const result = await loginWithTestAccount({
-    account: loginForm.value.account,
-    password: loginForm.value.password,
-    role: role.value,
-  })
+    const result = await loginWithTestAccount({
+      account: loginForm.value.account,
+      password: loginForm.value.password,
+      role: role.value,
+    })
 
-  if (!result.ok) {
-    errorText.value = result.message
-    return
+    if (!result.ok) {
+      errorText.value = result.message
+      return
+    }
+
+    const roleError = getWebLoginRoleError(result.user, role.value)
+    if (roleError) {
+      logout()
+      errorText.value = roleError
+      return
+    }
+
+    const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
+    const redirect = getSafePostLoginRedirect(rawRedirect, result.user)
+    router.replace(redirect)
+  } finally {
+    submitting.value = false
   }
-
-  const roleError = getWebLoginRoleError(result.user, role.value)
-  if (roleError) {
-    logout()
-    errorText.value = roleError
-    return
-  }
-
-  const rawRedirect = typeof route.query.redirect === 'string' ? route.query.redirect : ''
-  const redirect = getSafePostLoginRedirect(rawRedirect, result.user)
-  router.replace(redirect)
 }
 
 async function handleRegister() {
+  if (submitting.value) return
   errorText.value = ''
   successText.value = ''
-  
   const {
     realName,
     phone,
@@ -186,12 +195,10 @@ async function handleRegister() {
     errorText.value = '请输入负责人姓名'
     return
   }
-  
   if (!phone.trim()) {
     errorText.value = '请输入手机号'
     return
   }
-  
   if (!/^1[3-9]\d{9}$/.test(phone.trim())) {
     errorText.value = '请输入正确的手机号格式'
     return
@@ -229,22 +236,20 @@ async function handleRegister() {
     errorText.value = '请输入正确的联系电话'
     return
   }
-  
   if (!password) {
     errorText.value = '请输入密码'
     return
   }
-  
   if (password.length < 6) {
     errorText.value = '密码长度不能少于6位'
     return
   }
-  
   if (password !== confirmPassword) {
     errorText.value = '两次输入的密码不一致'
     return
   }
 
+  submitting.value = true
   try {
     await userApi.registerUnitApplicant({
       realName: realName.trim(),
@@ -265,10 +270,13 @@ async function handleRegister() {
   } catch (error) {
     console.error('单位注册申请失败:', error)
     errorText.value = error.message || '单位注册申请失败，请稍后重试'
+  } finally {
+    submitting.value = false
   }
 }
 
 async function handleResetPassword() {
+  if (submitting.value) return
   errorText.value = ''
   successText.value = ''
   const { phone, smsCode, newPassword, confirmPassword } = resetForm.value
@@ -294,6 +302,7 @@ async function handleResetPassword() {
     return
   }
 
+  submitting.value = true
   try {
     await userApi.resetPasswordBySms({
       phone: phone.trim(),
@@ -306,6 +315,8 @@ async function handleResetPassword() {
     successText.value = '密码重置成功，请使用新密码登录'
   } catch (error) {
     errorText.value = error.message || '密码重置失败，请稍后重试'
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -342,7 +353,7 @@ function getWebLoginRoleError(user, selectedRole) {
 
 <template>
   <main class="login-page">
-    <button type="button" class="back-up" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
+    <button type="button" class="back-up" :disabled="submitting" @click="goBack" aria-label="返回上级"><ArrowLeft :size="20" /></button>
     <div class="ambient ambient-left" aria-hidden="true"></div>
     <div class="ambient ambient-right" aria-hidden="true"></div>
 
@@ -350,23 +361,7 @@ function getWebLoginRoleError(user, selectedRole) {
       <aside class="brand-panel glass">
         <div class="brand-content">
           <BrandMark />
-          <p class="brand-kicker">EVENT ACCESS · 赛事通行证</p>
-          <h1>报名信息清楚，<br>上场更从容。</h1>
-          <p class="brand-description">一个账号完成单位管理、赛事报名与审核跟进。</p>
-          <div class="credential-preview" aria-hidden="true">
-            <div class="credential-edge"></div>
-            <div class="credential-copy">
-              <span>BOYUE / ACCESS</span>
-              <strong>参赛单位通行证</strong>
-              <small>REGISTRATION VERIFIED</small>
-            </div>
-            <BadgeCheck :size="34" />
-          </div>
-          <ul class="brand-benefits">
-            <li><Building2 :size="18" /><span>统一维护单位与运动员</span></li>
-            <li><CalendarCheck2 :size="18" /><span>集中跟进赛事报名状态</span></li>
-            <li><ShieldCheck :size="18" /><span>清晰区分报名与审核结果</span></li>
-          </ul>
+          <h1>赛事报名与管理</h1>
         </div>
       </aside>
 
@@ -376,6 +371,7 @@ function getWebLoginRoleError(user, selectedRole) {
             <button
               type="button"
               class="mode-btn"
+              :disabled="submitting"
               role="tab"
               :aria-selected="authMode === 'login' || authMode === 'reset'"
               :class="{ active: authMode === 'login' || authMode === 'reset' }"
@@ -386,6 +382,7 @@ function getWebLoginRoleError(user, selectedRole) {
             <button
               type="button"
               class="mode-btn"
+              :disabled="submitting"
               role="tab"
               :aria-selected="authMode === 'register'"
               :class="{ active: authMode === 'register' }"
@@ -394,10 +391,6 @@ function getWebLoginRoleError(user, selectedRole) {
               注册账号
             </button>
           </div>
-
-          <p class="auth-note" v-if="authMode === 'login'">当前：{{ roleLabel }}登录</p>
-          <p class="auth-note" v-else-if="authMode === 'register'">注册单位账号后，系统会自动创建单位并通过审核。</p>
-          <p class="auth-note" v-else>通过手机号验证后设置新的登录密码。</p>
         </div>
 
         <form v-if="authMode === 'login'" class="form" @submit.prevent="handleLogin">
@@ -407,18 +400,19 @@ function getWebLoginRoleError(user, selectedRole) {
               :key="item.id"
               type="button"
               class="role-btn"
+              :disabled="submitting"
               role="tab"
               :aria-selected="role === item.id"
               :class="{ active: role === item.id }"
               @click="switchRole(item.id)"
             >
-              {{ item.label }}登录
+              {{ item.label }}
             </button>
           </div>
 
           <label class="field">
             <span>账号</span>
-            <input v-model="loginForm.account" type="text" placeholder="请输入证件号 / 手机号 / 用户名" autocomplete="username" />
+            <input v-model="loginForm.account" type="text" placeholder="证件号 / 手机号 / 用户名" autocomplete="username" />
           </label>
 
           <label class="field">
@@ -426,7 +420,6 @@ function getWebLoginRoleError(user, selectedRole) {
             <input
               v-model="loginForm.password"
               type="password"
-              placeholder="请输入登录密码"
               autocomplete="current-password"
             />
           </label>
@@ -441,25 +434,25 @@ function getWebLoginRoleError(user, selectedRole) {
 
           <p class="success-text" v-if="successText">{{ successText }}</p>
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
-          <button type="submit" class="primary-btn">{{ roleLabel }}登录</button>
+          <button type="submit" class="primary-btn" :disabled="submitting" :aria-busy="submitting">{{ submitting ? '正在登录…' : '登录' }}</button>
         </form>
 
         <form v-else-if="authMode === 'register'" class="form" @submit.prevent="handleRegister">
           <label class="field">
             <span>负责人姓名</span>
-            <input v-model="registerForm.realName" type="text" placeholder="请输入负责人姓名" autocomplete="name" />
+            <input v-model="registerForm.realName" type="text" autocomplete="name" />
           </label>
 
           <div class="sms-row">
             <label class="field">
-              <span>手机号</span>
-              <input v-model="registerForm.phone" type="tel" placeholder="请输入负责人手机号" autocomplete="tel" inputmode="numeric" />
+              <span>负责人手机号</span>
+              <input v-model="registerForm.phone" type="tel" autocomplete="tel" inputmode="numeric" />
             </label>
             <button
               type="button"
               class="sms-btn"
-              :disabled="registerCountdown > 0"
-              :aria-disabled="registerCountdown > 0"
+              :disabled="submitting || registerCountdown > 0"
+              :aria-disabled="submitting || registerCountdown > 0"
               @click="requestSmsCode('register', registerForm.phone)"
             >
               {{ registerCountdown > 0 ? `${registerCountdown} 秒后重新获取` : '获取验证码' }}
@@ -468,12 +461,12 @@ function getWebLoginRoleError(user, selectedRole) {
 
           <label class="field">
             <span>短信验证码</span>
-            <input v-model="registerForm.smsCode" type="text" placeholder="请输入6位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
+            <input v-model="registerForm.smsCode" type="text" placeholder="6 位数字" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
           </label>
 
           <label class="field">
             <span>单位名称</span>
-            <input v-model="registerForm.unitName" type="text" placeholder="请输入单位名称" autocomplete="organization" />
+            <input v-model="registerForm.unitName" type="text" autocomplete="organization" />
           </label>
 
           <label class="field">
@@ -493,7 +486,7 @@ function getWebLoginRoleError(user, selectedRole) {
 
           <label class="field">
             <span>详细地址</span>
-            <input v-model="registerForm.address" type="text" placeholder="请输入详细地址" autocomplete="street-address" />
+            <input v-model="registerForm.address" type="text" autocomplete="street-address" />
           </label>
 
           <label class="field">
@@ -511,7 +504,7 @@ function getWebLoginRoleError(user, selectedRole) {
             <input
               v-model="registerForm.password"
               type="password"
-              placeholder="请输入6位及以上密码"
+              placeholder="至少 6 位"
               autocomplete="new-password"
             />
           </label>
@@ -521,26 +514,25 @@ function getWebLoginRoleError(user, selectedRole) {
             <input
               v-model="registerForm.confirmPassword"
               type="password"
-              placeholder="请再次输入密码"
               autocomplete="new-password"
             />
           </label>
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
-          <button type="submit" class="primary-btn">注册并创建单位</button>
+          <button type="submit" class="primary-btn" :disabled="submitting" :aria-busy="submitting">{{ submitting ? '正在创建…' : '注册并创建单位' }}</button>
         </form>
 
         <form v-else class="form" @submit.prevent="handleResetPassword">
           <div class="sms-row">
             <label class="field">
-              <span>手机号</span>
-              <input v-model="resetForm.phone" type="tel" placeholder="请输入注册手机号" autocomplete="tel" inputmode="numeric" />
+              <span>注册手机号</span>
+              <input v-model="resetForm.phone" type="tel" autocomplete="tel" inputmode="numeric" />
             </label>
             <button
               type="button"
               class="sms-btn"
-              :disabled="resetCountdown > 0"
-              :aria-disabled="resetCountdown > 0"
+              :disabled="submitting || resetCountdown > 0"
+              :aria-disabled="submitting || resetCountdown > 0"
               @click="requestSmsCode('reset_password', resetForm.phone)"
             >
               {{ resetCountdown > 0 ? `${resetCountdown} 秒后重新获取` : '获取验证码' }}
@@ -549,21 +541,21 @@ function getWebLoginRoleError(user, selectedRole) {
 
           <label class="field">
             <span>短信验证码</span>
-            <input v-model="resetForm.smsCode" type="text" placeholder="请输入6位验证码" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
+            <input v-model="resetForm.smsCode" type="text" placeholder="6 位数字" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
           </label>
 
           <label class="field">
             <span>新密码</span>
-            <input v-model="resetForm.newPassword" type="password" placeholder="请输入6位及以上新密码" autocomplete="new-password" />
+            <input v-model="resetForm.newPassword" type="password" placeholder="至少 6 位" autocomplete="new-password" />
           </label>
 
           <label class="field">
             <span>确认新密码</span>
-            <input v-model="resetForm.confirmPassword" type="password" placeholder="请再次输入新密码" autocomplete="new-password" />
+            <input v-model="resetForm.confirmPassword" type="password" autocomplete="new-password" />
           </label>
 
           <p class="error-text" v-if="errorText">{{ errorText }}</p>
-          <button type="submit" class="primary-btn">重置密码</button>
+          <button type="submit" class="primary-btn" :disabled="submitting" :aria-busy="submitting">{{ submitting ? '正在重置…' : '重置密码' }}</button>
           <button type="button" class="text-btn back-login-btn" @click="switchAuthMode('login')">返回登录</button>
         </form>
       </section>
@@ -695,15 +687,6 @@ function getWebLoginRoleError(user, selectedRole) {
   justify-items: center;
   gap: 1.05rem;
   transform: translateY(-0.5rem);
-}
-
-.brand-kicker {
-  margin: 0;
-  font-size: 0.78rem;
-  color: #9a3412;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  font-weight: 560;
 }
 
 .brand-panel h1 {
@@ -908,6 +891,7 @@ function getWebLoginRoleError(user, selectedRole) {
     border-radius: 18px;
   }
 }
+.primary-btn:disabled, .mode-btn:disabled, .role-btn:disabled { opacity: .65; cursor: wait; }
 </style>
 
 <style scoped>
@@ -966,11 +950,9 @@ function getWebLoginRoleError(user, selectedRole) {
 .brand-panel::after { content: ''; position: absolute; right: -40px; bottom: 54px; width: 180px; height: 16px; border-radius: 99px; background: var(--finish); transform: rotate(-16deg); }
 .brand-content { position: relative; z-index: 1; width: 100%; text-align: left; }
 .brand-content :deep(.brand-mark) { color: #fff; }.brand-content :deep(.brand-copy small) { color: rgba(255,255,255,.58); }
-.brand-kicker { margin: 3.4rem 0 0; color: #9bc2ff; font: 760 .68rem/1 var(--font-data); letter-spacing: .12em; text-transform: uppercase; }
-.brand-content h1 { margin: 1rem 0 0; color: #fff; font-size: clamp(2rem,4vw,3.35rem); line-height: 1.06; letter-spacing: -.055em; }
+.brand-content h1 { margin: .5rem 0 0; color: #fff; font-size: clamp(2rem,4vw,3.35rem); line-height: 1.12; letter-spacing: -.045em; }
 .brand-description { max-width: 380px; margin: 1.15rem 0 0; color: rgba(255,255,255,.66); font-size: .95rem; line-height: 1.7; }
 .brand-line { display: none; }
-.credential-preview { position: relative; margin-top: 2rem; min-height: 112px; border: 1px solid rgba(255,255,255,.17); border-radius: 16px; padding: 1rem 1rem 1rem 1.65rem; display: flex; align-items: center; gap: 1rem; background: rgba(255,255,255,.08); box-shadow: inset 0 1px rgba(255,255,255,.1); }.credential-edge { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; background: linear-gradient(var(--brand) 0 55%,var(--finish) 55% 78%,var(--coral) 78%); }.credential-copy { min-width: 0; flex: 1; display: grid; gap: .28rem; }.credential-copy span,.credential-copy small { color: rgba(255,255,255,.58); font: 700 .58rem/1 var(--font-data); letter-spacing: .1em; }.credential-copy strong { font-size: 1rem; }.credential-preview > svg { color: var(--finish); }
 .brand-benefits { margin: 1.65rem 0 0; padding: 0; display: grid; gap: .72rem; list-style: none; }.brand-benefits li { display: flex; align-items: center; gap: .65rem; color: rgba(255,255,255,.72); font-size: .82rem; }.brand-benefits svg { color: #9bc2ff; }
 
 .auth-panel { min-height: 100%; padding: clamp(1.4rem,4vw,3rem); background: #fff; }
@@ -993,7 +975,8 @@ function getWebLoginRoleError(user, selectedRole) {
 .primary-btn { min-height: 50px; border: 0; border-radius: 12px; background: var(--brand); color: #fff; font-weight: 740; box-shadow: 0 9px 22px rgba(33,102,243,.22); transition: transform var(--duration-press) var(--ease-out), background var(--duration-fast) ease, box-shadow var(--duration-fast) ease; }.primary-btn:hover { background: var(--brand-strong); box-shadow: 0 12px 28px rgba(33,102,243,.28); }.primary-btn:active { transform: scale(.97); }
 .error-text,.success-text { border-radius: 10px; padding: .7rem .8rem; font-size: .82rem; }.error-text { color: #9f2924; background: #fff1f0; }.success-text { color: #176b3a; background: #effbea; }
 
-@media (max-width: 860px) { .shell { min-height: auto; grid-template-columns: 1fr; }.brand-panel { min-height: auto; padding: 1.4rem; }.brand-panel::after,.brand-benefits,.credential-preview,.brand-description { display: none; }.brand-kicker { margin-top: 2rem; }.brand-content h1 { margin-top: .65rem; font-size: 2rem; }.auth-panel { padding: 1.35rem; } }
-@media (max-width: 540px) { .login-page { display: block; padding: 4.5rem .5rem .75rem; }.shell { border-radius: 20px; }.brand-panel { padding: 1rem; }.brand-kicker { margin-top: 1.2rem; }.brand-content h1 { font-size: 1.65rem; }.role-switch { grid-template-columns: repeat(3,1fr); }.role-btn { padding-inline: .3rem; font-size: .76rem; }.form-row { gap: .65rem; flex-direction: column; }.help-text { max-width: none; text-align: left; }.sms-row { grid-template-columns: 1fr; }.sms-btn { width: 100%; }.auth-panel { padding: 1rem; } }
+@media (max-width: 860px) { .shell { min-height: auto; grid-template-columns: 1fr; }.brand-panel { min-height: auto; padding: 1.4rem; }.brand-panel::after,.brand-benefits,.brand-description { display: none; }.brand-content h1 { font-size: 2rem; }.auth-panel { padding: 1.35rem; } }
+@media (max-width: 540px) { .login-page { display: block; padding: 4.5rem .5rem .75rem; }.shell { border-radius: 20px; }.brand-panel { padding: 1rem; }.brand-content h1 { font-size: 1.65rem; }.role-switch { grid-template-columns: repeat(3,1fr); }.role-btn { padding-inline: .3rem; font-size: .76rem; }.form-row { gap: .65rem; flex-direction: column; }.help-text { max-width: none; text-align: left; }.sms-row { grid-template-columns: 1fr; }.sms-btn { width: 100%; }.auth-panel { padding: 1rem; } }
 @media (prefers-reduced-motion: reduce) { .glass { transition: border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease; }.glass:hover { transform: none; }.back-up,.primary-btn { transition: none; } }
+.primary-btn:disabled, .mode-btn:disabled, .role-btn:disabled { opacity: .65; cursor: wait; }
 </style>

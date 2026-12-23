@@ -29,7 +29,7 @@ public interface EventAthleteUnitClaimMapper {
     @Select("SELECT (" +
             "  (SELECT COUNT(*) FROM signup_intention si " +
             "   INNER JOIN athlete a ON a.id = si.athlete_id " +
-            "   WHERE si.event_id = #{eventId} AND si.unit_id = #{unitId} " +
+            "   WHERE #{includeIntentions} AND si.event_id = #{eventId} AND si.unit_id = #{unitId} " +
             "     AND a.id_card = #{identityKey} AND si.status IN ('pending', 'approved')) + " +
             "  (SELECT COUNT(*) FROM signup s " +
             "   INNER JOIN signup_detail sd ON sd.signup_id = s.id " +
@@ -45,12 +45,13 @@ public interface EventAthleteUnitClaimMapper {
             ")")
     int countEffectiveRepresentation(@Param("eventId") Long eventId,
                                      @Param("unitId") Long unitId,
-                                     @Param("identityKey") String identityKey);
+                                     @Param("identityKey") String identityKey,
+                                     @Param("includeIntentions") boolean includeIntentions);
 
     @Select("SELECT represented.unit_id FROM (" +
             "  SELECT si.unit_id FROM signup_intention si " +
             "  INNER JOIN athlete a ON a.id = si.athlete_id " +
-            "  WHERE si.event_id = #{eventId} AND a.id_card = #{identityKey} " +
+            "  WHERE #{includeIntentions} AND si.event_id = #{eventId} AND a.id_card = #{identityKey} " +
             "    AND si.status IN ('pending', 'approved') " +
             "  UNION " +
             "  SELECT s.unit_id FROM signup s " +
@@ -68,5 +69,6 @@ public interface EventAthleteUnitClaimMapper {
             ") represented WHERE represented.unit_id != #{unitId} LIMIT 1")
     Long findOtherEffectiveUnit(@Param("eventId") Long eventId,
                                 @Param("unitId") Long unitId,
-                                @Param("identityKey") String identityKey);
+                                @Param("identityKey") String identityKey,
+                                @Param("includeIntentions") boolean includeIntentions);
 }

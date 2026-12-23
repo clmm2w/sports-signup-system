@@ -3,6 +3,8 @@ import { computed, reactive, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '../../../composables/useToast'
 import { eventApi } from '../../../utils/api'
+import { aiEventBuilderEnabled, aiEventBuilderV2Enabled } from '../../../utils/eventBuilder'
+import BuilderAuditReview from '../builder/BuilderAuditReview.vue'
 
 const { showToast } = useToast()
 const route = useRoute()
@@ -18,6 +20,7 @@ const checkedAuditIds = ref([])
 const showAuditModal = ref(false)
 const currentAuditEvent = ref(null)
 const auditComment = ref('')
+const auditing = ref(false)
 const auditEvents = ref([])
 const loading = ref(false)
 
@@ -133,41 +136,26 @@ function viewAuditEvent(event) {
 }
 
 function closeAuditModal() {
-  showToast('审核模态框已关闭', 'success')
+  if (auditing.value) return
   showAuditModal.value = false
   currentAuditEvent.value = null
   auditComment.value = ''
 }
 
-async function approveAuditEvent() {
-  if (!currentAuditEvent.value) return
+async function decideAudit(status) {
+  const event = currentAuditEvent.value
+  if (auditing.value || !event) return
+  auditing.value = true
   try {
-    await eventApi.audit(currentAuditEvent.value.id, 'approved')
-    const index = auditEvents.value.findIndex(item => item.id === currentAuditEvent.value.id)
-    if (index !== -1) {
-      auditEvents.value[index].auditStatus = 'approved'
-    }
-    showToast('审核通过', 'success')
-  } catch (error) {
-    showToast('审核失败', 'error')
-  } finally {
+    await eventApi.audit(event.id, status, status === 'rejected' ? auditComment.value : undefined)
+    event.auditStatus = status
+    showToast(status === 'approved' ? '审核通过' : '已驳回赛事', 'success')
+    auditing.value = false
     closeAuditModal()
-  }
-}
-
-async function rejectAuditEvent() {
-  if (!currentAuditEvent.value) return
-  try {
-    await eventApi.audit(currentAuditEvent.value.id, 'rejected', auditComment.value)
-    const index = auditEvents.value.findIndex(item => item.id === currentAuditEvent.value.id)
-    if (index !== -1) {
-      auditEvents.value[index].auditStatus = 'rejected'
-    }
-    showToast('已驳回赛事', 'success')
   } catch (error) {
-    showToast('驳回失败', 'error')
+    showToast(error.message || '审核失败', 'error')
   } finally {
-    closeAuditModal()
+    auditing.value = false
   }
 }
 
@@ -198,14 +186,11 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
 
 <template>
   <div class="panel-card">
-    <p class="panel-kicker">系统管理</p>
-    <h1>赛事审核</h1>
-
     <section class="query-block audit-query">
       <div class="audit-query-grid">
         <label>
           <span>赛事名称</span>
-          <input v-model="auditFilter.eventName" type="text" placeholder="请输入赛事名称" />
+          <input v-model="auditFilter.eventName" type="text" />
         </label>
         <label>
           <span>审核状态</span>
@@ -320,14 +305,18 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
             'reject': currentAuditEvent?.auditStatus === 'rejected' 
           }">{{ auditStatusLabel(currentAuditEvent?.auditStatus) }}</span>
         </label>
+        <BuilderAuditReview
+          v-if="(aiEventBuilderEnabled || aiEventBuilderV2Enabled) && currentAuditEvent?.hasRegulation && currentAuditEvent.registrationMode !== 'SPORTS_MEET'"
+          :event="currentAuditEvent"
+        />
         <label class="full-row">
           <span>驳回原因（选填）</span>
           <textarea v-model="auditComment" rows="3" placeholder="可填写需要修改的内容"></textarea>
         </label>
       </div>
       <div class="modal-actions roomy-actions">
-        <button class="btn btn-primary" type="button" @click="approveAuditEvent">通过</button>
-        <button class="btn btn-danger" type="button" @click="rejectAuditEvent">驳回</button>
+        <button class="btn btn-primary" type="button" :disabled="auditing" @click="decideAudit('approved')">通过</button>
+        <button class="btn btn-danger" type="button" :disabled="auditing" @click="decideAudit('rejected')">驳回</button>
         <button class="btn btn-outline" type="button" @click="closeAuditModal">取消</button>
       </div>
     </section>
@@ -336,8 +325,6 @@ watch(() => [route.query.auditStatus, route.query.eventId], () => {
 
 <style scoped>
 .panel-card { min-height: calc(100vh - 62px - 2rem); border: 1px solid rgba(148, 163, 184, 0.24); background: rgba(255, 255, 255, 0.82); border-radius: 16px; box-shadow: 0 10px 26px rgba(15, 23, 42, 0.07); padding: 1.25rem; }
-.panel-kicker { font-size: 0.82rem; color: #64748b; margin-bottom: 0.45rem; text-transform: uppercase; letter-spacing: 0.08em; }
-.panel-card h1 { font-size: 1.6rem; color: #0f172a; }
 .query-block { margin-top: 1rem; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 12px; background: rgba(248, 250, 252, 0.75); padding: 1rem; }
 .audit-query .audit-query-grid { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.85rem; align-items: end; }
 .audit-query .audit-query-grid label { max-width: 430px; display: grid; gap: 0.35rem; }

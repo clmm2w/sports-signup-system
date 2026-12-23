@@ -19,7 +19,9 @@
     "xlsx-js-style": "^1.2.0"
   },
   "devDependencies": {
+    "@vitejs/plugin-legacy": "^8.2.3",
     "@vitejs/plugin-vue": "^6.0.5",
+    "terser": "^5.51.2",
     "vite": "^8.0.3",
     "vite-plugin-vue-devtools": "^8.1.1"
   },

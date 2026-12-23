@@ -28,7 +28,8 @@ class SignupDetailSqlProviderTest {
         assertTrue(sql.contains("u.name LIKE"));
         assertTrue(sql.contains("c.id = #{contestId}"));
         assertTrue(sql.contains("a.gender = #{gender}"));
-        assertTrue(sql.contains("e.organizer_id = #{organizerId}"));
+        assertTrue(sql.contains("e.organizer_id = #{organizerId} OR e.creator_id = #{organizerId}"));
+        assertFalse(sql.contains("e.organizer_id IS NULL"));
         assertTrue(sql.contains("ORDER BY c.project_code IS NULL, c.project_code, c.name, cg.name"));
         assertTrue(sql.contains("COALESCE(NULLIF(sd.item, ''), cg.name), u.name, COALESCE(sp.delegation_no, 1), sp.participant_number, sd.id"));
         assertTrue(sql.contains("COALESCE(sp.delegation_no, 1) AS delegation_no"));

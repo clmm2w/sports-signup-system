@@ -17,15 +17,25 @@ public interface SignupMapper {
     @Options(useGeneratedKeys = true, keyProperty = "id")
     void insert(Signup signup);
 
-    @Update("UPDATE signup SET status = #{status}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE signup SET status = #{status}, revision = revision + 1, updated_at = NOW() WHERE id = #{id}")
     void update(Signup signup);
 
-    @Update("UPDATE signup SET status = #{status}, updated_at = NOW() WHERE id = #{id}")
+    @Update("UPDATE signup SET status = #{status}, revision = revision + 1, updated_at = NOW() WHERE id = #{id}")
     void updateStatus(@Param("id") Long id, @Param("status") String status);
+
+    @Update("UPDATE signup SET revision = revision + 1, updated_at = NOW() WHERE id = #{id}")
+    void bumpRevision(Long id);
+
+    @Update("""
+            UPDATE signup SET status = 'pending', reject_reason = NULL, audited_by = NULL, audited_at = NULL,
+                revision = revision + 1, revision_required = revision_required OR #{amendment}, updated_at = NOW()
+            WHERE id = #{id}
+            """)
+    void resetForSubmission(@Param("id") Long id, @Param("amendment") boolean amendment);
 
     @Update("UPDATE signup SET status = #{status}, " +
             "reject_reason = CASE WHEN #{status} = 'approved' THEN NULL ELSE #{rejectReason} END, " +
-            "audited_by = #{auditedBy}, audited_at = NOW(), updated_at = NOW() WHERE id = #{id}")
+            "audited_by = #{auditedBy}, audited_at = NOW(), revision = revision + 1, updated_at = NOW() WHERE id = #{id}")
     void updateAuditStatus(@Param("id") Long id,
                            @Param("status") String status,
                            @Param("rejectReason") String rejectReason,
@@ -34,9 +44,17 @@ public interface SignupMapper {
     @Select("SELECT * FROM signup WHERE id = #{id}")
     Signup findById(Long id);
 
+    @Select("SELECT * FROM signup WHERE id = #{id} FOR UPDATE")
+    Signup findByIdForUpdate(Long id);
+
     @Select("<script>SELECT * FROM signup WHERE id IN " +
             "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     List<Signup> findByIds(@Param("ids") List<Long> ids);
+
+    @Select("<script>SELECT * FROM signup WHERE id IN " +
+            "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach> " +
+            "ORDER BY event_id, unit_id, id FOR UPDATE</script>")
+    List<Signup> findByIdsForUpdate(@Param("ids") List<Long> ids);
 
     @Select("SELECT * FROM signup WHERE event_id = #{eventId}")
     List<Signup> findByEventId(Long eventId);
@@ -82,8 +100,24 @@ public interface SignupMapper {
             "</script>")
     int countByConditions(@Param("eventId") Long eventId, @Param("unitId") Long unitId, @Param("status") String status);
 
-    @Select("SELECT s.* FROM signup s INNER JOIN event e ON s.event_id = e.id WHERE e.organizer_id = #{organizerId} OR (e.organizer_id IS NULL AND e.creator_id = #{organizerId}) ORDER BY s.created_at DESC")
+    @Select("SELECT s.* FROM signup s INNER JOIN event e ON s.event_id = e.id WHERE e.organizer_id = #{organizerId} OR e.creator_id = #{organizerId} ORDER BY s.created_at DESC")
     List<Signup> findByEventOrganizerId(Long organizerId);
+
+    String SCOPED_WHERE = " FROM signup s WHERE 1=1"
+            + "<if test='eventId != null'> AND s.event_id = #{eventId}</if>"
+            + "<if test='unitId != null'> AND s.unit_id = #{unitId}</if>"
+            + "<if test='status != null and status != \"\"'> AND s.status = #{status}</if>"
+            + "<if test='organizerId != null'> AND EXISTS (SELECT 1 FROM event e WHERE e.id = s.event_id"
+            + " AND (e.organizer_id = #{organizerId} OR e.creator_id = #{organizerId}))</if>";
+
+    @Select("<script>SELECT s.*" + SCOPED_WHERE + " ORDER BY s.created_at DESC, s.id DESC LIMIT #{offset}, #{limit}</script>")
+    List<Signup> findScopedPage(@Param("eventId") Long eventId, @Param("unitId") Long unitId,
+                                @Param("status") String status, @Param("organizerId") Long organizerId,
+                                @Param("offset") int offset, @Param("limit") int limit);
+
+    @Select("<script>SELECT COUNT(*)" + SCOPED_WHERE + "</script>")
+    int countScoped(@Param("eventId") Long eventId, @Param("unitId") Long unitId,
+                    @Param("status") String status, @Param("organizerId") Long organizerId);
 
     @Delete("DELETE FROM signup WHERE id = #{id}")
     void delete(Long id);
@@ -91,12 +125,12 @@ public interface SignupMapper {
     @Delete("<script>DELETE FROM signup WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     void deleteBatch(List<Long> ids);
 
-    @Update("<script>UPDATE signup SET status = #{status}, updated_at = NOW() WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
+    @Update("<script>UPDATE signup SET status = #{status}, revision = revision + 1, updated_at = NOW() WHERE id IN <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     void updateStatusBatch(@Param("ids") List<Long> ids, @Param("status") String status);
 
     @Update("<script>UPDATE signup SET status = #{status}, " +
             "reject_reason = CASE WHEN #{status} = 'approved' THEN NULL ELSE #{rejectReason} END, " +
-            "audited_by = #{auditedBy}, audited_at = NOW(), updated_at = NOW() WHERE id IN " +
+            "audited_by = #{auditedBy}, audited_at = NOW(), revision = revision + 1, updated_at = NOW() WHERE id IN " +
             "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></script>")
     void updateAuditStatusBatch(@Param("ids") List<Long> ids,
                                 @Param("status") String status,
